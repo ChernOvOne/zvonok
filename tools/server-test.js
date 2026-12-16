@@ -162,9 +162,53 @@ function client(id, name, p = pass) {
   c.send({ t: 'history', room: dmId });
   check((await c.wait((m) => m.t === 'history' && m.room === dmId)).denied === true, 'чужой личный чат недоступен');
   check(!c.inbox.some((m) => m.t === 'msg' && m.m.room === dmId), 'личные сообщения не уходят посторонним');
+  const st = await a.wait((m) => m.t === 'dms' && m.dms.some((d) => d.id === dmId && d.otherDelivered >= dmb.m.ts));
+  check(!!st, 'статус «доставлено» для онлайн-собеседника');
+  b.send({ t: 'read', room: dmId, ts: dmb.m.ts });
+  const rd2 = await a.wait((m) => m.t === 'read' && m.room === dmId);
+  check(rd2.id === 'userBBBBBB' && rd2.ts === dmb.m.ts, 'статус «прочитано» приходит автору');
+  c.send({ t: 'read', room: dmId, ts: Date.now() });
   b.send({ t: 'del', room: dmId, id: dmb.m.id });
   check(!!(await a.wait((m) => m.t === 'del' && m.id === dmb.m.id)), 'в личном чате можно удалить сообщение собеседника');
   c.ws.close();
+
+  // личный звонок
+  a.send({ t: 'join_voice', room: dmId });
+  const ring = await b.wait((m) => m.t === 'ring');
+  check(ring.room === dmId && ring.from.name === 'Вася', 'личный звонок: собеседнику приходит вызов');
+  b.send({ t: 'ring_end', room: dmId, reason: 'decline' });
+  check((await a.wait((m) => m.t === 'ring_end')).reason === 'decline', 'отклонённый звонок виден звонящему');
+  a.send({ t: 'leave_voice' });
+  a.send({ t: 'join_voice', room: dmId });
+  await b.wait((m) => m.t === 'ring');
+  a.send({ t: 'leave_voice' });
+  check((await b.wait((m) => m.t === 'ring_end')).reason === 'cancel', 'звонящий положил трубку — вызов пропадает');
+  await new Promise((r) => setTimeout(r, 100));
+
+  // ответ, пересылка, реакции
+  a.send({ t: 'msg', room: 'general', text: 'исходное' });
+  const src = await b.wait((m) => m.t === 'msg' && m.m.text === 'исходное');
+  b.send({ t: 'msg', room: 'general', text: 'ответ', reply: src.m.id });
+  const rp = await a.wait((m) => m.t === 'msg' && m.m.text === 'ответ');
+  check(rp.m.reply && rp.m.reply.id === src.m.id && rp.m.reply.text === 'исходное', 'ответ на сообщение с цитатой');
+  const fup = await fetch(base + '/api/upload?name=f.txt', { method: 'POST', body: Buffer.from('x'), headers: { 'x-zv-key': wa.filesKey, 'content-type': 'text/plain' } });
+  const fmeta = await fup.json();
+  a.send({ t: 'msg', room: 'general', text: 'с файлом', files: [fmeta.id] });
+  const wf = await b.wait((m) => m.t === 'msg' && m.m.text === 'с файлом');
+  b.send({ t: 'msg', room: dmId, fwd: { room: 'general', id: wf.m.id } });
+  const fw = await a.wait((m) => m.t === 'msg' && m.m.room === dmId && m.m.fwd);
+  check(fw.m.fwd.name === 'Вася' && fw.m.text === 'с файлом' && fw.m.files[0].id === fmeta.id, 'пересылка с подписью «от кого» и файлом');
+  a.send({ t: 'del', room: 'general', id: wf.m.id });
+  await b.wait((m) => m.t === 'del' && m.id === wf.m.id);
+  check((await fetch(`${base}/f/${fmeta.id}?k=${wa.filesKey}`)).status === 200, 'файл живёт, пока есть пересланная копия');
+  b.send({ t: 'msg', room: dmId, fwd: { room: 'nope', id: 'x' } });
+  b.send({ t: 'react', room: 'general', id: src.m.id, emoji: '🔥' });
+  const re = await a.wait((m) => m.t === 'react' && m.id === src.m.id);
+  check(re.reactions['🔥'] && re.reactions['🔥'][0] === 'userBBBBBB', 'реакция ставится');
+  b.send({ t: 'react', room: 'general', id: src.m.id, emoji: '🔥' });
+  const re2 = await a.wait((m) => m.t === 'react' && m.id === src.m.id);
+  check(!re2.reactions['🔥'], 'повторное нажатие снимает реакцию');
+  b.send({ t: 'react', room: 'general', id: src.m.id, emoji: '<script>' });
 
   const a2 = await client('userAAAAAA', 'Вася (второе окно)');
   const rep = await a.wait((m) => m.t === 'error');

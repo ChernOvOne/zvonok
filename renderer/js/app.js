@@ -25,7 +25,7 @@ const S = {
   muted: false, deaf: false, focused: document.hasFocus(),
   unlockWait: new Map(), createNonce: null, lastState: '', onboarding: false,
   speakingSeen: new Set(), pttHeld: false,
-  dms: [], rec: null,
+  dms: [], rec: null, replyTo: null, readSent: {}, ring: null, calling: null,
 };
 
 const user = (id) => S.users.find((u) => u.id === id);
@@ -38,6 +38,8 @@ function dmConv(id) {
   return { id: d.id, name: w.name, dm: true, with: w, online: !!live, access: true, locked: false, lastTs: d.lastTs };
 }
 const room = (id) => S.rooms.find((r) => r.id === id) || dmConv(id);
+const dmById = (id) => S.dms.find((d) => d.id === id);
+const REACTS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀'];
 const hiddenSet = (id) => new Set((S.cfg.hidden || {})[id] || []);
 const chat = (id) => { if (!S.chats.has(id)) S.chats.set(id, { list: [], more: false, loaded: false, loading: false }); return S.chats.get(id); };
 const canUse = (r) => r && (!r.locked || r.access);
@@ -92,12 +94,12 @@ function openModal(html, { onClose, wide } = {}) {
 }
 function closeModal() { modalClose?.(); }
 
-function openMenu(anchor, items, { pop } = {}) {
+function openMenu(anchor, items, { pop, head } = {}) {
   const menu = $('#menu');
   menu.className = pop ? 'menu pop' : 'menu';
   if (typeof items === 'string') menu.innerHTML = items;
   else {
-    menu.innerHTML = items.map((it, i) => (it === '-' ? '<div class="sep"></div>'
+    menu.innerHTML = (head || '') + items.map((it, i) => (it === '-' ? '<div class="sep"></div>'
       : `<button type="button" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon, 16) : ''}${esc(it.label)}</button>`)).join('');
     menu.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (!b) return; closeMenu(); items[+b.dataset.i].fn(); };
   }
@@ -250,6 +252,7 @@ function markRead(id) {
   const ts = Math.max(last?.ts || 0, room(id)?.lastTs || 0);
   S.cfg.lastRead = { ...(S.cfg.lastRead || {}), [id]: ts };
   saveReadSoon();
+  if (room(id)?.dm && ts > (S.readSent[id] || 0) && S.focused && !document.hidden && net.send({ t: 'read', room: id, ts })) S.readSent[id] = ts;
   if (S.unread.has(id)) { S.unread.delete(id); renderRooms(); updateUnread(); }
 }
 function updateUnread() {
@@ -262,7 +265,7 @@ function updateUnread() {
 // ---------- голос ----------
 async function joinVoice(id) {
   const r = room(id);
-  if (!r || r.dm || S.joining) return;
+  if (!r || S.joining) return;
   if (!canUse(r) && !(await askUnlock(r))) return;
   if (S.voiceRoom === id) return;
   if (S.voiceRoom) leaveVoice(true);
@@ -280,12 +283,14 @@ async function joinVoice(id) {
   sounds.join();
   S.joining = false;
   voice.sync(S.users);
+  if (r.dm) startCalling(r);
   renderAll();
 }
 function leaveVoice(silent) {
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
   stopShare(true); closeWatch();
+  stopCalling();
   voice.stop();
   S.voiceRoom = null;
   mic.unuse('voice');
@@ -394,7 +399,7 @@ function renderDms() {
     const badge = un > 0 ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : un ? '<span class="udot"></span>' : '';
     return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="Личный чат: ${esc(r.name)}">
       <span class="dm-av${r.online ? ' on' : ''}">${avatar(r.with, 30)}</span>
-      <span class="room-name">${esc(r.name)}</span>${badge}</div>`;
+      <span class="room-name">${esc(r.name)}<small>${S.voiceRoom === r.id ? 'звонок' : S.users.some((u) => u.id === r.with.id && u.voice === r.id) ? 'звонит вам' : r.online ? 'в сети' : esc(U.fmtSeen(dmById(r.id)?.with.lastSeen).replace('был(а) в сети ', ''))}</small></span>${badge}</div>`;
   }).join('') : '<div class="dm-empty">Нажмите на человека в списке справа, чтобы написать ему лично</div>';
 }
 function openDm(uid) {
@@ -409,8 +414,14 @@ function renderHeader() {
   const r = room(S.sel);
   if (!r) { $('#chead').innerHTML = ''; return; }
   if (r.dm) {
+    const inCall = S.voiceRoom === r.id;
+    const partnerIn = S.users.some((u) => u.id === r.with.id && u.voice === r.id);
+    const sub = inCall ? (partnerIn ? 'идёт звонок' : 'звоним…') : r.online ? 'в сети' : U.fmtSeen(dmById(r.id)?.with.lastSeen);
     $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
-      <span class="sub">${r.online ? 'в сети' : 'не в сети'} · личные сообщения видите только вы двое</span>`;
+      <span class="sub${r.online ? ' on' : ''}">${esc(sub)}</span>
+      ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 16)}Завершить</button>`
+        : `<button type="button" class="join" id="h-call" ${r.online ? '' : 'disabled title="Собеседник не в сети"'}>${icon('phone', 16)}Позвонить</button>`}`;
+    const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
     return;
   }
   const n = S.users.filter((u) => u.voice === r.id).length;
@@ -484,7 +495,7 @@ function renderVpanel() {
     const r = room(S.voiceRoom);
     const peers = [...voice.peers.values()];
     const connected = peers.filter((p) => p.state === 'connected').length;
-    let label = 'Голос подключён', wait = false;
+    let label = r?.dm ? 'Идёт звонок' : 'Голос подключён', wait = false;
     if (S.joining || (peers.length && !connected && !voice.netProblem())) { label = 'Подключение…'; wait = true; }
     else if (voice.netProblem()) { label = 'Нет связи с участниками'; wait = true; }
     const rtt = voice.avgRtt();
@@ -520,6 +531,7 @@ function renderPeople() {
   $('#people').innerHTML = `<span class="eyebrow">В сети — ${list.length}</span>` + list.map((u) => {
     let line = 'в сети', c = '';
     if (u.problem && u.voice) { line = PROBLEM_TEXT[u.problem].toLowerCase(); c = 'w'; }
+    else if (u.voice && u.voice.startsWith('dm_')) line = 'в личном звонке';
     else if (u.voice) { const r = room(u.voice); line = `в голосе · ${r ? r.name : ''}`; }
     const me = u.id === S.me.id;
     return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}</span><small class="${c}">${esc(line)}</small></div>
@@ -559,14 +571,34 @@ function msgHtml(m, prev) {
   const cont = prev && prev.author.id === m.author.id && m.ts - prev.ts < 7 * 60e3 && U.dayKey(prev.ts) === U.dayKey(m.ts);
   const mine = m.author.id === S.me.id;
   const files = m.voice && m.files?.length === 1 && !m.files[0].expired ? voiceHtml(m) : (m.files || []).map(fileHtml).join('');
-  return `<div class="msg${cont ? ' cont' : ''}${S.editing === m.id ? ' editing' : ''}" data-id="${m.id}">
-    ${cont ? `<span class="msg-time">${U.fmtTime(m.ts)}</span>` : avatar(m.author, 36)}
+  const r = room(m.room);
+  // статус в личке: ✓ отправлено, ✓✓ доставлено, оранжевые ✓✓ прочитано
+  let tick = '';
+  if (r?.dm && mine) {
+    const d = dmById(m.room) || {};
+    const st = m.ts <= (d.otherRead || 0) ? 'read' : m.ts <= (d.otherDelivered || 0) ? 'got' : 'sent';
+    tick = `<span class="tick ${st}" title="${{ read: 'Прочитано', got: 'Доставлено', sent: 'Отправлено' }[st]}">${st === 'sent' ? '✓' : '✓✓'}</span>`;
+  }
+  const rp = m.reply ? `<button type="button" class="reply-q" data-jump="${m.reply.id}" style="--c:${esc(m.reply.author.color)}"><b>${esc(m.reply.author.name)}</b><span>${esc(U.plain(m.reply.text) || { voice: 'Голосовое сообщение', photo: 'Фото', video: 'Видео', file: m.reply.fname || 'Файл' }[m.reply.kind] || 'Сообщение')}</span></button>` : '';
+  const fw = m.fwd ? `<div class="fwd">${icon('send', 12, 2.4)}Переслано от <b style="color:${esc(m.fwd.color)}">${esc(m.fwd.name)}</b></div>` : '';
+  const rs = Object.entries(m.reactions || {}).filter(([, l]) => l.length);
+  const reacts = rs.length ? `<div class="reacts">${rs.map(([e, l]) => `<button type="button" class="react${l.includes(S.me.id) ? ' mine' : ''}" data-react="${e}" title="${esc(l.map((id) => user(id)?.name || (id === m.author.id ? m.author.name : '…')).join(', '))}">${e}<b>${l.length}</b></button>`).join('')}</div>` : '';
+  const cont2 = cont && !m.reply && !m.fwd;
+  return `<div class="msg${cont2 ? ' cont' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
+    ${cont2 ? `<span class="msg-time">${U.fmtTime(m.ts)}</span>` : avatar(m.author, 36)}
     <div class="msg-body">
-      ${cont ? '' : `<div class="mh"><b>${esc(m.author.name)}</b><time title="${new Date(m.ts).toLocaleString('ru-RU')}">${U.fmtTime(m.ts)}</time></div>`}
+      ${cont2 ? '' : `<div class="mh"><b>${esc(m.author.name)}</b><time title="${new Date(m.ts).toLocaleString('ru-RU')}">${U.fmtTime(m.ts)}</time></div>`}
+      ${fw}${rp}
       ${m.text ? `<div class="mt">${U.fmt(m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${files ? `<div class="atts">${files}</div>` : ''}
+      ${reacts}
     </div>
-    <div class="actions">${mine && m.text ? `<button type="button" data-act="edit" title="Изменить">${icon('edit', 15)}</button>` : ''}<button type="button" data-act="del" class="danger" title="Удалить">${icon('trash', 15)}</button></div>
+    ${tick}
+    <div class="actions">
+      <button type="button" data-act="react" title="Реакция">${icon('smile', 15)}</button>
+      <button type="button" data-act="reply" title="Ответить">${icon('reply', 15)}</button>
+      <button type="button" data-act="more" title="Ещё">${icon('dots', 15)}</button>
+    </div>
   </div>`;
 }
 function feedHtml(id) {
@@ -719,11 +751,12 @@ async function send() {
     }
     for (const it of S.pending) if (it.thumb) URL.revokeObjectURL(it.thumb);
     S.pending = []; S.sending = false;
-    net.send({ t: 'msg', room: roomId, text, files: ids });
+    net.send({ t: 'msg', room: roomId, text, files: ids, reply: S.replyTo?.id });
   } else {
-    net.send({ t: 'msg', room: roomId, text });
+    net.send({ t: 'msg', room: roomId, text, reply: S.replyTo?.id });
   }
   ta.value = ''; autosize(); renderTray();
+  if (S.replyTo) cancelReply();
   typingSent = 0;
 }
 function startEdit(id) {
@@ -744,6 +777,156 @@ function cancelEdit() {
   $('#edit-bar').hidden = true;
   $('#msg').value = ''; autosize();
   renderFeed('keep');
+}
+
+// ---------- ответ, пересылка, реакции, меню сообщения ----------
+function findMsg(id) { return chat(S.sel).list.find((x) => x.id === id); }
+function startReply(id) {
+  const m = findMsg(id); if (!m) return;
+  if (S.editing) cancelEdit();
+  S.replyTo = m;
+  const bar = $('#edit-bar');
+  bar.hidden = false;
+  bar.innerHTML = `${icon('reply', 14)}<span class="rb-t">Ответ <b>${esc(m.author.name)}</b>: ${esc(U.plain(m.text) || (m.voice ? 'голосовое' : m.files?.[0]?.name || ''))}</span><button type="button" id="reply-x">Esc — отмена</button>`;
+  $('#reply-x').onclick = cancelReply;
+  $('#msg').focus();
+  renderFeed('keep');
+}
+function cancelReply() {
+  if (!S.replyTo) return;
+  S.replyTo = null;
+  if (!S.editing) $('#edit-bar').hidden = true;
+  renderFeed('keep');
+}
+function jumpTo(id) {
+  const el = $(`#feed .msg[data-id="${CSS.escape(id)}"]`);
+  if (!el) { toast('Сообщение выше — загрузите ранние сообщения', 'info'); return; }
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+}
+function reactMenu(anchor, id) {
+  openMenu(anchor, `<div class="react-pick">${REACTS.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')}</div>`, { pop: true });
+  $('#menu').onclick = (e) => { const b = e.target.closest('[data-e]'); if (!b) return; closeMenu(); net.send({ t: 'react', room: S.sel, id, emoji: b.dataset.e }); };
+}
+function msgMenu(anchor, id) {
+  const m = findMsg(id); if (!m) return;
+  const mine = m.author.id === S.me.id;
+  const items = [
+    { label: 'Ответить', icon: 'reply', fn: () => startReply(id) },
+    { label: 'Переслать', icon: 'send', fn: () => forwardDialog(m) },
+  ];
+  if (m.text) items.push({ label: 'Копировать текст', icon: 'copy', fn: () => { zv.copy(m.text); toast('Текст скопирован', 'ok'); } });
+  if (mine && m.text) items.push({ label: 'Изменить', icon: 'edit', fn: () => startEdit(id) });
+  items.push('-', { label: 'Удалить', icon: 'trash', danger: true, fn: () => delDialog(id) });
+  openMenu(anchor, items, { head: `<div class="react-pick in-menu">${REACTS.slice(0, 7).map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')}</div>` });
+  const menu = $('#menu'); const prev = menu.onclick;
+  menu.onclick = (e) => {
+    const b = e.target.closest('[data-e]');
+    if (b) { closeMenu(); net.send({ t: 'react', room: S.sel, id, emoji: b.dataset.e }); return; }
+    prev?.(e);
+  };
+}
+function forwardDialog(m) {
+  const fromRoom = S.sel;
+  const targets = [
+    ...S.rooms.filter(canUse).map((r) => ({ key: r.id, room: r.id, name: r.name, ico: icon('speaker', 16) })),
+    ...S.dms.map((d) => dmConv(d.id)).map((r) => ({ key: r.id, room: r.id, name: r.name, ico: avatar(r.with, 24) })),
+    ...S.users.filter((u) => u.id !== S.me.id && !S.dms.some((d) => d.with.id === u.id)).map((u) => ({ key: 'u:' + u.id, uid: u.id, name: u.name, ico: avatar(u, 24) })),
+  ];
+  openModal(`<div class="dlg fwd-dlg" role="dialog" aria-label="Переслать">
+    <h3>Переслать сообщение</h3>
+    <input class="txt" id="fw-q" placeholder="Поиск" autofocus>
+    <div class="fw-list" id="fw-list">${targets.map((t) => `<button type="button" data-k="${esc(t.key)}">${t.ico}<span>${esc(t.name)}</span></button>`).join('')}</div>
+    <div class="dlg-btns"><button type="button" class="btn" id="fw-x">Отмена</button></div></div>`);
+  $('#fw-x').onclick = closeModal;
+  $('#fw-q').oninput = (e) => { const q = e.target.value.toLowerCase(); for (const b of $('#fw-list').children) b.hidden = !b.textContent.toLowerCase().includes(q); };
+  $('#fw-list').onclick = async (e) => {
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    const t = targets.find((x) => x.key === b.dataset.k);
+    closeModal();
+    let to = t.room;
+    if (!to) to = await ensureDm(t.uid);
+    if (!to) return toast('Не удалось открыть чат', 'warn');
+    net.send({ t: 'msg', room: to, fwd: { room: fromRoom, id: m.id } });
+    toast(`Переслано: ${t.name}`, 'ok', { label: 'Открыть', fn: () => selectRoom(to) });
+  };
+}
+function ensureDm(uid) {
+  const ex = S.dms.find((d) => d.with.id === uid);
+  if (ex) return Promise.resolve(ex.id);
+  return new Promise((res) => {
+    const off = net.on('dms', (m) => { const d = (m.dms || []).find((x) => x.with.id === uid); if (d) { off?.(); res(d.id); } });
+    net.send({ t: 'dm_open', with: uid });
+    setTimeout(() => { off?.(); res(S.dms.find((d) => d.with.id === uid)?.id || null); }, 4000);
+  });
+}
+function wrapSel(ta, mark) {
+  const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
+  if (mark === '> ') {
+    const ls = v.lastIndexOf('\n', a - 1) + 1;
+    const sel = v.slice(ls, b).split('\n').map((l) => (l.startsWith('>') ? l.replace(/^>\s?/, '') : '> ' + l)).join('\n');
+    ta.value = v.slice(0, ls) + sel + v.slice(b);
+    ta.setSelectionRange(ls, ls + sel.length);
+  } else {
+    const inner = v.slice(a, b);
+    ta.value = v.slice(0, a) + mark + inner + mark + v.slice(b);
+    ta.setSelectionRange(a + mark.length, b + mark.length);
+  }
+  autosize();
+}
+
+// ---------- личные звонки ----------
+function startCalling(r) {
+  if (S.users.some((u) => u.id === r.with.id && u.voice === r.id)) return; // принимаем звонок, а не звоним
+  S.calling = { room: r.id, answered: false };
+  sounds.ringback(true);
+  S.calling.timer = setTimeout(() => {
+    if (S.calling?.room === r.id) { leaveVoice(true); sounds.leave(); toast(`${r.name} не отвечает`, 'warn'); }
+  }, 45000);
+}
+function stopCalling() {
+  if (!S.calling) return;
+  clearTimeout(S.calling.timer);
+  sounds.ringback(false);
+  S.calling = null;
+}
+function showRing(m) {
+  if (S.voiceRoom === m.room) return;
+  hideRing();
+  S.ring = { room: m.room, from: m.from };
+  sounds.ringtone(true);
+  zv.showWindow(); zv.attention();
+  const el = document.createElement('div');
+  el.className = 'ring'; el.id = 'ring';
+  el.innerHTML = `<div class="ring-card" role="alertdialog" aria-label="Входящий звонок">
+    <div class="ring-av">${avatar(m.from, 84)}</div>
+    <b>${esc(m.from.name)}</b><span>звонит вам${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
+    <div class="ring-btns">
+      <button type="button" class="ring-no" id="ring-no" title="Отклонить">${icon('hang', 24, 2.2)}</button>
+      <button type="button" class="ring-yes" id="ring-yes" title="Принять">${icon('phone', 24, 2.2)}</button>
+    </div></div>`;
+  document.body.append(el);
+  $('#ring-yes').onclick = async () => {
+    const room2 = m.room; hideRing();
+    if (!dmById(room2)) await ensureDm(m.from.id);
+    await selectRoom(room2);
+    joinVoice(room2);
+  };
+  $('#ring-no').onclick = () => { net.send({ t: 'ring_end', room: m.room, reason: 'decline' }); hideRing(); };
+  if ((S.cfg.app || {}).notify !== false && !S.focused) {
+    try { const n = new Notification(`${m.from.name} звонит`, { body: 'Личный звонок в Созвоне', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
+  }
+  S.ring.timer = setTimeout(() => { if (S.ring?.room === m.room) { hideRing(); missedCall(m.room, m.from); } }, 50000);
+}
+function hideRing() {
+  if (!S.ring) return;
+  clearTimeout(S.ring.timer);
+  sounds.ringtone(false);
+  S.ring = null;
+  $('#ring')?.remove();
+}
+function missedCall(roomId, from) {
+  toast(`Пропущенный звонок от ${from?.name || 'собеседника'}`, 'warn', { label: 'Перезвонить', fn: async () => { await selectRoom(roomId); joinVoice(roomId); } }, 12000);
 }
 
 // ---------- удаление: у себя или у всех ----------
@@ -1372,6 +1555,17 @@ net.on('presence', (m) => {
     }
   }
   for (const id of [...S.speaking]) if (!user(id)?.voice) S.speaking.delete(id);
+  if (S.calling) {
+    const r = room(S.calling.room);
+    if (r?.dm && S.users.some((u) => u.id === r.with.id && u.voice === r.id)) stopCalling();
+    else if (r?.dm && S.calling.answered === false && !S.users.some((u) => u.id === r.with.id)) { leaveVoice(true); toast(`${r.name} вышел(а) из сети`, 'warn'); }
+  }
+  if (S.voiceRoom && room(S.voiceRoom)?.dm) {
+    // собеседник положил трубку после разговора
+    const r = room(S.voiceRoom);
+    const wasIn = prev.get(r.with.id)?.voice === r.id;
+    if (wasIn && !S.users.some((u) => u.id === r.with.id && u.voice === r.id)) { leaveVoice(true); sounds.leave(); toast('Звонок завершён'); }
+  }
   voice.sync(S.users);
   renderAll();
 });
@@ -1436,6 +1630,30 @@ net.on('typing', (m) => {
   if (m.room === S.sel) renderTyping();
 });
 net.on('notice', (m) => toast(m.text, 'warn'));
+net.on('react', (m) => {
+  const msg = chat(m.room).list.find((x) => x.id === m.id);
+  if (!msg) return;
+  msg.reactions = m.reactions;
+  if (m.room === S.sel) renderFeed('keep');
+});
+net.on('read', (m) => {
+  const d = dmById(m.room); if (!d) return;
+  d.otherRead = Math.max(d.otherRead || 0, m.ts);
+  d.otherDelivered = Math.max(d.otherDelivered || 0, m.ts);
+  if (m.room === S.sel) renderFeed('keep');
+});
+net.on('ring', (m) => showRing(m));
+net.on('ring_end', (m) => {
+  if (S.ring?.room === m.room) {
+    hideRing();
+    if (m.reason === 'cancel') missedCall(m.room, m.from);
+  }
+  if (S.voiceRoom === m.room && room(m.room)?.dm) {
+    const name = room(m.room)?.name || 'Собеседник';
+    const txt = { decline: `${name} отклонил(а) звонок`, offline: `${name} не в сети`, busy: `${name} сейчас занят(а)` }[m.reason];
+    if (txt) { leaveVoice(true); sounds.leave(); toast(txt, 'warn'); }
+  }
+});
 
 // ---------- события интерфейса ----------
 function wireStatic() {
@@ -1452,6 +1670,12 @@ function wireStatic() {
   ta.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     if (e.key === 'Escape' && S.editing) { e.preventDefault(); cancelEdit(); }
+    else if (e.key === 'Escape' && S.replyTo) { e.preventDefault(); cancelReply(); }
+    const k = e.code;
+    const fmtKey = e.ctrlKey && !e.altKey && (
+      (!e.shiftKey && { KeyB: '**', KeyI: '_', KeyU: '__' }[k]) ||
+      (e.shiftKey && { KeyX: '~~', KeyP: '||', KeyM: '`', Period: '> ' }[k]));
+    if (fmtKey) { e.preventDefault(); wrapSel(ta, fmtKey); }
     if (e.key === 'ArrowUp' && !ta.value && !S.editing) {
       const mine = [...chat(S.sel).list].reverse().find((m) => m.author.id === S.me.id && m.text);
       if (mine) { e.preventDefault(); startEdit(mine.id); }
@@ -1481,16 +1705,29 @@ function wireStatic() {
     const img = e.target.closest('[data-img]'); if (img) return openLightbox(img.dataset.img, img.dataset.name);
     const dl = e.target.closest('[data-dl]'); if (dl) { zv.download(fileUrl(dl.dataset.dl, true), dl.dataset.name); toast(`Скачиваю «${dl.dataset.name}»…`); return; }
     if (e.target.closest('#more')) { const c = chat(S.sel); loadHistory(S.sel, c.list[0]?.id); return; }
+    const sp = e.target.closest('.spoiler'); if (sp) { sp.classList.add('open'); return; }
+    const jm = e.target.closest('[data-jump]'); if (jm) { jumpTo(jm.dataset.jump); return; }
+    const rc = e.target.closest('[data-react]'); if (rc) { net.send({ t: 'react', room: S.sel, id: rc.closest('.msg').dataset.id, emoji: rc.dataset.react }); return; }
     const act = e.target.closest('[data-act]');
     if (act) {
       const id = act.closest('.msg').dataset.id;
-      if (act.dataset.act === 'edit') startEdit(id);
-      if (act.dataset.act === 'del') delDialog(id);
+      if (act.dataset.act === 'react') reactMenu(act, id);
+      if (act.dataset.act === 'reply') startReply(id);
+      if (act.dataset.act === 'more') msgMenu(act, id);
+      return;
     }
     if (e.target.closest('[data-vspeed]')) { cycleRate(); return; }
     const vp = e.target.closest('[data-vplay]'); if (vp) { playVoice(vp.closest('.vmsg')); return; }
     const vw = e.target.closest('.vwave'); if (vw) { seekVoice(vw.closest('.vmsg'), e); return; }
   };
+  feed.oncontextmenu = (e) => {
+    const m = e.target.closest('.msg'); if (!m || e.target.closest('a, video, audio')) return;
+    if (window.getSelection()?.toString()) return; // даём скопировать выделенное
+    e.preventDefault();
+    const pt = { getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) };
+    msgMenu(pt, m.dataset.id);
+  };
+  feed.ondblclick = (e) => { const m = e.target.closest('.msg'); if (m && !e.target.closest('button, a, .mt, video, audio')) startReply(m.dataset.id); };
   feed.onscroll = () => {
     if (feed.scrollTop < 120) { const c = chat(S.sel); if (c.more && !c.loading) loadHistory(S.sel, c.list[0]?.id); }
     if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80) $('#jump').hidden = true;
@@ -1713,11 +1950,24 @@ async function runTest(T) {
     const u = S.users.find((x) => x.name === T.dm);
     if (u) { openDm(u.id); await sleep(800); net.send({ t: 'msg', room: S.sel, text: 'Привет лично' }); }
     if (T.voiceMsg) { await sleep(500); await startRec(); await sleep(2500); await stopRec(true); await sleep(1500); }
+    if (T.rich) {
+      const first = chat(S.sel).list[0];
+      net.send({ t: 'msg', room: S.sel, text: '**Жирный**, _курсив_, ~~зачёркнутый~~ и ||спойлер||\n> цитата из Telegram', reply: first?.id });
+      await sleep(600);
+      if (first) net.send({ t: 'react', room: S.sel, id: first.id, emoji: '🔥' });
+      if (first) net.send({ t: 'msg', room: 'general', fwd: { room: S.sel, id: first.id } });
+      await sleep(800);
+    }
+    if (T.call) { await joinVoice(S.sel); }
   }
   if (T.share) {
     await sleep(2500);
     const src = (await zv.screen.sources()).find((s) => s.screen);
     if (src) await startShare(src.id, false, T.share);
+  }
+  if (T.answer) {
+    for (let i = 0; i < 30 && !S.ring; i++) await sleep(300);
+    if (S.ring) { await sleep(1200); $('#ring-yes').click(); }
   }
   if (T.watch) {
     for (let i = 0; i < 20 && !S.watch; i++) {

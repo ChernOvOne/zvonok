@@ -21,16 +21,47 @@ export const inviteLink = (code) => `https://chernovone.github.io/zvonok/#${code
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// разметка как в Telegram: **жирный**, _курсив_, __подчёркнутый__, ~~зачёркнутый~~, ||спойлер||, `код`, > цитата
 function inline(s) {
-  let out = esc(s);
-  out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  const codes = [];
+  let out = esc(s).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0001${codes.length - 1}\u0001`; });
+  out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (_, p, u) => { codes.push(`\u0002${u}`); return `${p}\u0001${codes.length - 1}\u0001`; });
+  out = out.replace(/\|\|([^|\n](?:[^\n]*?[^|\n])?)\|\|/g, '<span class="spoiler" tabindex="0" title="Спойлер — нажмите, чтобы показать">$1</span>');
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
-  out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '$1<a href="$2" data-ext>$2</a>');
-  return out;
+  out = out.replace(/__([^_\n]+)__/g, '<u>$1</u>');
+  out = out.replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
+  out = out.replace(/(^|[\s(>"«])_([^_\n]+)_(?=$|[\s).,!?:;<"»])/g, '$1<i>$2</i>');
+  return out.replace(/\u0001(\d+)\u0001/g, (_, i) => {
+    const c = codes[+i];
+    return c[0] === '\u0002' ? `<a href="${c.slice(1)}" data-ext>${c.slice(1)}</a>` : `<code>${c}</code>`;
+  });
+}
+function blocks(p) {
+  const out = []; let quote = [], text = [];
+  const flushT = () => { if (text.length) { out.push(inline(text.join('\n'))); text = []; } };
+  const flushQ = () => { if (quote.length) { out.push(`<blockquote>${inline(quote.join('\n'))}</blockquote>`); quote = []; } };
+  for (const line of p.split('\n')) {
+    const m = /^>\s?(.*)$/.exec(line);
+    if (m) { flushT(); quote.push(m[1]); } else { flushQ(); text.push(line); }
+  }
+  flushT(); flushQ();
+  return out.join('');
 }
 export function fmt(text) {
   const parts = String(text || '').split('```');
-  return parts.map((p, i) => (i % 2 ? `<pre><code>${esc(p.replace(/^[\w-]*\n/, ''))}</code></pre>` : inline(p))).join('');
+  return parts.map((p, i) => (i % 2 ? `<pre><code>${esc(p.replace(/^[\w-]*\n/, ''))}</code></pre>` : blocks(p))).join('');
+}
+/** Текст без разметки — для цитат и уведомлений. */
+export const plain = (t) => String(t || '').replace(/\|\|[^|]*\|\|/g, '▒▒▒').replace(/\*\*|__|~~|`/g, '').replace(/^>\s?/gm, '');
+export function fmtSeen(ts) {
+  if (!ts) return 'не в сети';
+  const d = Date.now() - ts;
+  if (d < 60e3) return 'был(а) в сети только что';
+  if (d < 3600e3) return `был(а) в сети ${Math.round(d / 60e3)} мин назад`;
+  const t = new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (dayKey(ts) === dayKey(Date.now())) return `был(а) в сети сегодня в ${t}`;
+  if (dayKey(ts) === dayKey(Date.now() - 864e5)) return `был(а) в сети вчера в ${t}`;
+  return `был(а) в сети ${new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`;
 }
 
 export const initials = (name) => {

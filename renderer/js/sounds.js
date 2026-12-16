@@ -33,4 +33,19 @@ export class Sounds {
   undeaf() { this._play([[392, 0, 0.1, 'triangle', 0.2], [523.25, 0.07, 0.14, 'triangle', 0.2]]); }
   message() { this._play([[880, 0, 0.09, 'sine', 0.09], [1174.66, 0.06, 0.16, 'sine', 0.09]]); }
   error() { this._play([[220, 0, 0.16, 'square', 0.06]]); }
+  // входящий звонок: мелодия повторяется, пока не ответят
+  ringtone(on) {
+    clearInterval(this.ringT); this.ringT = null;
+    if (!on) return;
+    const once = () => this._play([[659.25, 0, 0.16, 'sine', 0.22], [783.99, 0.16, 0.16, 'sine', 0.22], [987.77, 0.32, 0.28, 'sine', 0.22],
+      [659.25, 0.9, 0.16, 'sine', 0.22], [783.99, 1.06, 0.16, 'sine', 0.22], [987.77, 1.22, 0.28, 'sine', 0.22]]);
+    once(); this.ringT = setInterval(once, 3000);
+  }
+  // гудки у звонящего
+  ringback(on) {
+    clearInterval(this.backT); this.backT = null;
+    if (!on) return;
+    const once = () => this._play([[425, 0, 1.0, 'sine', 0.07]]);
+    once(); this.backT = setInterval(once, 4000);
+  }
 }

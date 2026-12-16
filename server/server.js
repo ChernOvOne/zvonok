@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -82,13 +82,31 @@ const saveDms = () => fsp.writeFile(DMS_FILE, JSON.stringify(dms)).catch((e) => 
 const dmIdFor = (a, b) => 'dm_' + crypto.createHash('sha256').update([a, b].sort().join('|')).digest('base64url').slice(0, 20);
 const dmRoom = (id) => (dms[id] ? { id, dm: dms[id].who } : null);
 const roomById = (id) => rooms.find((r) => r.id === id) || (typeof id === 'string' && id.startsWith('dm_') ? dmRoom(id) : null);
+// когда человек был в сети последний раз
+const SEEN_FILE = path.join(CFG.data, 'seen.json');
+let seen = {};
+try { seen = JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
+const saveSeen = () => fsp.writeFile(SEEN_FILE, JSON.stringify(seen)).catch(() => {});
+// разослать свежий список личных чатов всем онлайн-собеседникам пользователя
+function pushDmsToPartners(uid) {
+  for (const d of Object.values(dms)) {
+    if (!d.who.includes(uid)) continue;
+    const other = d.who.find((x) => x !== uid);
+    const u = other && users.get(other);
+    if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) });
+  }
+}
 function dmsPayload(u) {
   const out = [];
   for (const [id, d] of Object.entries(dms)) {
     if (!d.who.includes(u.id)) continue;
     const other = d.who.find((x) => x !== u.id) || u.id;
     const h = hist(id); const last = h[h.length - 1];
-    out.push({ id, with: { id: other, ...(d.names[other] || { name: 'Без имени', color: '#888888' }) }, lastTs: last ? last.ts : d.ts });
+    out.push({
+      id, with: { id: other, ...(d.names[other] || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(other) ? 0 : (seen[other] || 0) },
+      lastTs: last ? last.ts : d.ts,
+      otherRead: (d.read || {})[other] || 0, otherDelivered: (d.delivered || {})[other] || 0,
+    });
   }
   return out;
 }
@@ -134,6 +152,17 @@ for (const f of fs.readdirSync(DIR_FILES)) if (f.endsWith('.part')) fs.rm(path.j
 const INLINE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
   'video/mp4', 'video/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/mp4', 'audio/flac']);
 
+// файл может быть в нескольких сообщениях (пересылка): удаляем, когда ссылок не осталось
+function addRef(id) {
+  const meta = files.get(id); if (!meta) return;
+  meta.refs = (meta.refs || 1) + 1;
+  fsp.writeFile(path.join(DIR_FILES, id + '.json'), JSON.stringify(meta)).catch(() => {});
+}
+function releaseFile(id) {
+  const meta = files.get(id); if (!meta) return;
+  if ((meta.refs || 1) > 1) { meta.refs -= 1; fsp.writeFile(path.join(DIR_FILES, id + '.json'), JSON.stringify(meta)).catch(() => {}); return; }
+  removeFile(id);
+}
 async function removeFile(id) {
   files.delete(id);
   await fsp.rm(path.join(DIR_FILES, id), { force: true });
@@ -296,6 +325,7 @@ function broadcast(obj, except) {
 }
 const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen) });
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
+const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀']);
 const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id)));
 const presence = () => [...users.values()].map(pub);
 const broadcastPresence = () => broadcast({ t: 'presence', users: presence() });
@@ -310,6 +340,15 @@ function broadcastRoom(roomId, obj, except) {
   for (const u of users.values()) if (u !== except && canAccess(u, r) && u.ws.readyState === 1) u.ws.send(s);
 }
 
+function leaveVoice(user) {
+  const was = user.voice;
+  user.voice = null; user.screen = false;
+  // звонивший положил трубку до ответа — убираем звонок у собеседника
+  if (was && was.startsWith('dm_') && dms[was]) {
+    const other = users.get(dms[was].who.find((x) => x !== user.id));
+    if (other && other.voice !== was) send(other.ws, { t: 'ring_end', room: was, reason: 'cancel', from: pub(user) });
+  }
+}
 function iceFor(uid) {
   if (!CFG.publicIp || !CFG.turnSecret) return [{ urls: ['stun:stun.l.google.com:19302'] }];
   const username = `${Math.floor(Date.now() / 1000) + 48 * 3600}:${uid}`;
@@ -337,15 +376,32 @@ function handle(user, m) {
       return send(user.ws, { t: 'rooms', rooms: roomsPayload(user) });
     }
     case 'join_voice': {
-      if (!roomById(m.room) || roomById(m.room).dm) return;
-      if (!canAccess(user, roomById(m.room))) return send(user.ws, { t: 'notice', text: 'Нужен пароль комнаты' });
-      user.voice = m.room; user.muted = !!m.muted; user.deaf = !!m.deaf;
+      const r = roomById(m.room);
+      if (!r) return;
+      if (!canAccess(user, r)) return send(user.ws, { t: 'notice', text: r.dm ? 'Это не ваш чат' : 'Нужен пароль комнаты' });
+      let callee = null;
+      if (r.dm) {
+        // личный звонок: собеседник должен быть в сети, ему уходит «звонок»
+        callee = users.get(r.dm.find((x) => x !== user.id));
+        if (!callee) return send(user.ws, { t: 'ring_end', room: r.id, reason: 'offline' });
+      }
+      if (user.voice && user.voice !== r.id) leaveVoice(user);
+      user.voice = r.id; user.muted = !!m.muted; user.deaf = !!m.deaf;
+      if (callee && callee.voice !== r.id) send(callee.ws, { t: 'ring', room: r.id, from: pub(user) });
       return broadcastPresence();
     }
     case 'leave_voice': {
       if (!user.voice) return;
-      user.voice = null; user.screen = false;
+      leaveVoice(user);
       return broadcastPresence();
+    }
+    case 'ring_end': {
+      // собеседник отклонил звонок
+      const r = roomById(m.room);
+      if (!r || !r.dm || !canAccess(user, r)) return;
+      const other = users.get(r.dm.find((x) => x !== user.id));
+      if (other && other.voice === r.id) send(other.ws, { t: 'ring_end', room: r.id, reason: m.reason === 'busy' ? 'busy' : 'decline' });
+      return;
     }
     case 'state': {
       user.muted = !!m.muted; user.deaf = !!m.deaf;
@@ -365,12 +421,33 @@ function handle(user, m) {
     case 'msg': {
       const room = roomById(m.room);
       if (!canAccess(user, room)) return;
-      const text = cleanText(m.text, 4000).replace(/^\s+|\s+$/g, '');
-      const fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10)
+      let text = cleanText(m.text, 4000).replace(/^\s+|\s+$/g, '');
+      let fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10)
         .map((id) => files.get(id)).filter(Boolean)
         .map(({ id, name, size, mime, w, h }) => ({ id, name, size, mime, w, h }));
+      // пересылка: копируем текст, файлы и голосовое из сообщения, к которому есть доступ
+      let fwd = null, src = null;
+      if (m.fwd && typeof m.fwd === 'object') {
+        const sr = roomById(m.fwd.room);
+        src = canAccess(user, sr) && hist(sr.id).find((x) => x.id === m.fwd.id);
+        if (!src) return;
+        fwd = src.fwd || { name: src.author.name, color: src.author.color };
+        text = src.text || '';
+        fl = (src.files || []).filter((f) => !f.expired && files.has(f.id)).map((f) => ({ ...f }));
+        for (const f of fl) addRef(f.id);
+      }
       if (!text && !fl.length) return;
       const msg = { id: newId(), room: room.id, ts: Date.now(), author: { id: user.id, name: user.name, color: user.color }, text, files: fl };
+      if (fwd) { msg.fwd = { name: cleanName(fwd.name), color: cleanColor(fwd.color) }; if (src.voice) msg.voice = src.voice; }
+      // ответ: снимок исходного сообщения из этой же переписки
+      if (typeof m.reply === 'string') {
+        const o = hist(room.id).find((x) => x.id === m.reply);
+        if (o) {
+          const f0 = (o.files || [])[0];
+          const kind = o.voice ? 'voice' : f0 ? (/^image\//.test(f0.mime || '') ? 'photo' : /^video\//.test(f0.mime || '') ? 'video' : 'file') : '';
+          msg.reply = { id: o.id, author: { id: o.author.id, name: o.author.name, color: o.author.color }, text: (o.text || '').slice(0, 200), kind, fname: f0 ? f0.name : '' };
+        }
+      }
       // голосовое: длительность и форма волны (до 64 столбиков 0..31)
       if (m.voice && fl.length === 1 && /^audio\//.test(fl[0].mime || '')) {
         const dur = Math.max(0, Math.min(3600, Number(m.voice.dur) || 0));
@@ -380,6 +457,10 @@ function handle(user, m) {
       hist(room.id).push(msg); markDirty(room.id);
       if (room.dm) {
         // собеседник мог ещё не знать про этот чат — обновим список у обоих
+        const d = dms[room.id];
+        d.delivered = d.delivered || {}; d.read = d.read || {};
+        d.read[user.id] = msg.ts; // своё сообщение — значит, всё до него прочитано
+        for (const id of room.dm) if (id !== user.id && users.has(id)) d.delivered[id] = msg.ts;
         dmTouch(room.id, user);
         for (const id of room.dm) { const u = users.get(id); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) }); }
       }
@@ -408,12 +489,36 @@ function handle(user, m) {
       // своё — всегда; в личном чате можно удалить у обоих и чужое
       if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm)) return;
       const [msg] = h.splice(i, 1); markDirty(m.room);
-      for (const f of msg.files || []) removeFile(f.id);
+      for (const f of msg.files || []) releaseFile(f.id);
       return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
     }
     case 'typing': {
       if (!canAccess(user, roomById(m.room))) return;
       return broadcastRoom(m.room, { t: 'typing', room: m.room, id: user.id }, user);
+    }
+    case 'react': {
+      const r = roomById(m.room);
+      if (!canAccess(user, r) || !REACTIONS.has(m.emoji)) return;
+      const msg = hist(r.id).find((x) => x.id === m.id);
+      if (!msg) return;
+      const rs = msg.reactions || {};
+      const list = rs[m.emoji] || [];
+      const i = list.indexOf(user.id);
+      if (i >= 0) list.splice(i, 1); else list.push(user.id);
+      if (list.length) rs[m.emoji] = list; else delete rs[m.emoji];
+      msg.reactions = rs; markDirty(r.id);
+      return broadcastRoom(r.id, { t: 'react', room: r.id, id: msg.id, reactions: rs });
+    }
+    case 'read': {
+      const r = roomById(m.room);
+      if (!r || !r.dm || !canAccess(user, r)) return;
+      const d = dms[r.id]; d.read = d.read || {};
+      const ts = Math.min(Number(m.ts) || 0, Date.now());
+      if (ts <= (d.read[user.id] || 0)) return;
+      d.read[user.id] = ts; saveDms();
+      const other = users.get(r.dm.find((x) => x !== user.id));
+      if (other) send(other.ws, { t: 'read', room: r.id, id: user.id, ts });
+      return;
     }
     case 'dm_open': {
       if (!ID_RE.test(m.with || '') || m.with === user.id) return;
@@ -504,6 +609,14 @@ wss.on('connection', (ws, req) => {
       });
       broadcastPresence();
       log('вошёл', user.name, ip);
+      // всё, что пришло в личку, пока человека не было, теперь доставлено
+      for (const [id, d] of Object.entries(dms)) {
+        if (!d.who.includes(user.id)) continue;
+        const h = hist(id); const last = h[h.length - 1];
+        if (last) { d.delivered = d.delivered || {}; d.delivered[user.id] = last.ts; }
+      }
+      saveDms();
+      pushDmsToPartners(user.id);
       return;
     }
     try { handle(user, m); } catch (e) { log('handle', m.t, e.message); }
@@ -513,7 +626,10 @@ wss.on('connection', (ws, req) => {
     clearTimeout(helloTimer);
     if (user && users.get(user.id) === user) {
       users.delete(user.id);
+      if (user.voice) leaveVoice(user);
+      seen[user.id] = Date.now(); saveSeen();
       broadcastPresence();
+      pushDmsToPartners(user.id);
       log('вышел', user.name);
     }
   });

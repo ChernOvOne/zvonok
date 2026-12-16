@@ -420,3 +420,58 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 
 .vspeed { height: 24px; min-width: 38px; padding: 0 7px; border-radius: 999px; background: var(--bg4); color: var(--tx2); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
 .vspeed:hover { color: var(--tx); background: var(--line2); }
+
+/* ---------- разметка ---------- */
+.mt blockquote { margin: 3px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--acc); color: var(--tx2); white-space: pre-wrap; }
+.spoiler { background: var(--line2); color: transparent; border-radius: 4px; cursor: pointer; transition: background .2s, color .2s; padding: 0 2px; }
+.spoiler * { color: transparent !important; }
+.spoiler.open { background: rgba(255, 255, 255, .07); color: inherit; cursor: text; }
+.spoiler.open * { color: inherit !important; }
+.mt u { text-underline-offset: 2px; }
+
+/* ---------- ответы, пересылка, реакции, статусы ---------- */
+.reply-q { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-width: min(420px, 100%); margin: 3px 0 4px; padding: 4px 10px 5px; border-left: 3px solid var(--c, var(--acc)); background: rgba(255, 255, 255, .04); border-radius: 0 8px 8px 0; text-align: left; font-size: 12.5px; }
+.reply-q:hover { background: rgba(255, 255, 255, .07); }
+.reply-q b { color: var(--c, var(--acc)); font-weight: 600; }
+.reply-q span { color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.fwd { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--tx3); margin: 1px 0 2px; }
+.reacts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.react { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--bg3); border: 1px solid var(--line2); font-size: 14px; }
+.react b { font-size: 12px; font-weight: 600; color: var(--tx2); font-variant-numeric: tabular-nums; }
+.react:hover { border-color: #4a5160; }
+.react.mine { background: var(--acc-soft); border-color: rgba(240, 137, 59, .55); }
+.react.mine b { color: var(--acc-hi); }
+.react-pick { display: flex; gap: 2px; padding: 2px; }
+.react-pick button { width: 34px; height: 34px; border-radius: 8px; font-size: 19px; display: grid; place-items: center; transition: transform .1s; }
+.react-pick button:hover { background: var(--bg3); transform: scale(1.18); }
+.react-pick.in-menu { border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 6px; }
+.tick { position: absolute; right: 18px; bottom: 6px; font-size: 11px; letter-spacing: -3px; color: var(--tx3); font-weight: 700; padding-right: 3px; }
+.tick.read { color: var(--acc); }
+.msg.replying { background: var(--acc-soft); }
+.msg.flash { animation: flash 1.4s ease-out; }
+@keyframes flash { 0%, 30% { background: rgba(240, 137, 59, .22); } 100% { background: transparent; } }
+.edit-bar .rb-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tx2); }
+.edit-bar .rb-t b { color: var(--acc-hi); }
+.fwd-dlg { width: 420px; }
+.fw-list { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; margin: 0 -6px; }
+.fw-list button { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; text-align: left; color: var(--tx); }
+.fw-list button:hover { background: var(--bg3); }
+.fw-list button > svg { width: 24px; color: var(--tx3); }
+.fw-list .av { width: 24px; height: 24px; font-size: 9px; }
+.room.dm .room-name small { display: block; font-size: 11.5px; color: var(--tx3); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chead .sub.on { color: var(--voice); }
+.chead .join[disabled] { opacity: .45; cursor: default; }
+
+/* ---------- входящий звонок ---------- */
+.ring { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(8, 9, 12, .55); backdrop-filter: blur(6px); }
+.ring-card { width: 300px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 22px; padding: 30px 24px 26px; display: flex; flex-direction: column; align-items: center; gap: 6px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.ring-av { margin-bottom: 10px; border-radius: 50%; animation: ringpulse 1.6s ease-out infinite; }
+@keyframes ringpulse { 0% { box-shadow: 0 0 0 0 rgba(70, 209, 126, .45); } 100% { box-shadow: 0 0 0 26px rgba(70, 209, 126, 0); } }
+.ring-card > b { font-size: 19px; font-weight: 600; }
+.ring-card > span { color: var(--tx2); font-size: 13px; text-align: center; }
+.ring-btns { display: flex; gap: 46px; margin-top: 22px; }
+.ring-btns button { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; color: #fff; transition: transform .12s, filter .12s; }
+.ring-btns button:hover { transform: scale(1.07); filter: brightness(1.1); }
+.ring-no { background: var(--off); }
+.ring-yes { background: var(--voice); color: #0b1a10 !important; }
+@media (prefers-reduced-motion: reduce) { .ring-av, .msg.flash { animation: none; } }
