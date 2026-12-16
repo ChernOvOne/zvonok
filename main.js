@@ -357,7 +357,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     };
     ses.setCertificateVerifyProc(verify);
     session.fromPartition('electron-updater', { cache: false }).setCertificateVerifyProc(verify);
-    const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection', 'display-capture']);
+    const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection', 'display-capture', 'fullscreen']);
     // трансляция экрана: источник выбирается в окне Созвона, сюда приходит готовый выбор
     ses.setDisplayMediaRequestHandler(async (_req, cb) => {
       const pick = screenPick; screenPick = null;

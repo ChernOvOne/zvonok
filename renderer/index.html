@@ -19,7 +19,11 @@
         <span class="eyebrow">Комнаты</span>
         <button class="icon-btn" id="add-room" type="button" title="Новая комната"></button>
       </div>
-      <div class="rooms" id="rooms"></div>
+      <div class="side-scroll">
+        <div class="rooms" id="rooms"></div>
+        <div class="side-head dm-head"><span class="eyebrow">Личные сообщения</span></div>
+        <div class="rooms" id="dms"></div>
+      </div>
       <div class="vpanel" id="vpanel"></div>
     </aside>
 
@@ -39,6 +43,8 @@
         <div class="input">
           <button class="icon-btn" id="attach" type="button" title="Прикрепить файл"></button>
           <textarea id="msg" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
+          <div class="recbar" id="recbar" hidden></div>
+          <button class="icon-btn rec" id="rec" type="button" title="Записать голосовое"></button>
           <button class="send" id="send" type="button" title="Отправить"></button>
         </div>
         <input type="file" id="file-in" multiple hidden>

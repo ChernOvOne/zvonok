@@ -146,6 +146,26 @@ function client(id, name, p = pass) {
   const gone = await fetch(`${base}/f/${meta.id}?k=${wa.filesKey}`);
   check(gone.status === 404, 'удаление сообщения удаляет и файл');
 
+  // личные чаты
+  a.send({ t: 'dm_open', with: 'userBBBBBB' });
+  const dmo = await a.wait((m) => m.t === 'dms' && m.open);
+  const dmId = dmo.open;
+  check(dmo.dms.some((d) => d.id === dmId && d.with.name === 'Петя'), 'личный чат открывается');
+  const vup = await fetch(base + '/api/upload?name=voice.webm', { method: 'POST', body: Buffer.alloc(300, 1), headers: { 'x-zv-key': wa.filesKey, 'content-type': 'audio/webm' } });
+  const vmeta = await vup.json();
+  a.send({ t: 'msg', room: dmId, text: 'лично', files: [vmeta.id], voice: { dur: 3.2, wave: [1, 5, 9, 31, 40] } });
+  const dmb = await b.wait((m) => m.t === 'msg' && m.m.room === dmId);
+  check(dmb.m.text === 'лично' && dmb.m.voice && dmb.m.voice.dur === 3.2 && dmb.m.voice.wave[4] === 31, 'личное сообщение и данные голосового дошли');
+  check(!!(await b.wait((m) => m.t === 'dms' && m.dms.some((d) => d.id === dmId && d.with.name === 'Вася'))), 'собеседник видит новый личный чат');
+  const c = await client('userCCCCCC', 'Чужой');
+  await c.wait((m) => m.t === 'welcome');
+  c.send({ t: 'history', room: dmId });
+  check((await c.wait((m) => m.t === 'history' && m.room === dmId)).denied === true, 'чужой личный чат недоступен');
+  check(!c.inbox.some((m) => m.t === 'msg' && m.m.room === dmId), 'личные сообщения не уходят посторонним');
+  b.send({ t: 'del', room: dmId, id: dmb.m.id });
+  check(!!(await a.wait((m) => m.t === 'del' && m.id === dmb.m.id)), 'в личном чате можно удалить сообщение собеседника');
+  c.ws.close();
+
   const a2 = await client('userAAAAAA', 'Вася (второе окно)');
   const rep = await a.wait((m) => m.t === 'error');
   check(rep.code === 'replaced', 'повторный вход вытесняет старое подключение');

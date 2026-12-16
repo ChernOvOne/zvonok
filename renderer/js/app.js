@@ -25,10 +25,20 @@ const S = {
   muted: false, deaf: false, focused: document.hasFocus(),
   unlockWait: new Map(), createNonce: null, lastState: '', onboarding: false,
   speakingSeen: new Set(), pttHeld: false,
+  dms: [], rec: null,
 };
 
-const room = (id) => S.rooms.find((r) => r.id === id);
 const user = (id) => S.users.find((u) => u.id === id);
+// личный чат выглядит для остального кода как комната с пометкой dm
+function dmConv(id) {
+  const d = S.dms.find((x) => x.id === id);
+  if (!d) return null;
+  const live = user(d.with.id);
+  const w = live ? { id: live.id, name: live.name, color: live.color } : d.with;
+  return { id: d.id, name: w.name, dm: true, with: w, online: !!live, access: true, locked: false, lastTs: d.lastTs };
+}
+const room = (id) => S.rooms.find((r) => r.id === id) || dmConv(id);
+const hiddenSet = (id) => new Set((S.cfg.hidden || {})[id] || []);
 const chat = (id) => { if (!S.chats.has(id)) S.chats.set(id, { list: [], more: false, loaded: false, loading: false }); return S.chats.get(id); };
 const canUse = (r) => r && (!r.locked || r.access);
 const fileUrl = (id, dl) => `${net.base}/f/${id}?k=${encodeURIComponent(S.filesKey)}${dl ? '&dl=1' : ''}`;
@@ -252,7 +262,7 @@ function updateUnread() {
 // ---------- голос ----------
 async function joinVoice(id) {
   const r = room(id);
-  if (!r || S.joining) return;
+  if (!r || r.dm || S.joining) return;
   if (!canUse(r) && !(await askUnlock(r))) return;
   if (S.voiceRoom === id) return;
   if (S.voiceRoom) leaveVoice(true);
@@ -374,11 +384,35 @@ function renderRooms() {
       </span>
     </div>${vus ? `<div class="in-voice">${vus}</div>` : ''}`;
   }).join('');
+  renderDms();
+}
+function renderDms() {
+  const list = [...S.dms].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)).map((d) => dmConv(d.id));
+  $('#dms').innerHTML = list.length ? list.map((r) => {
+    const un = S.unread.get(r.id);
+    const cls = ['room', 'dm', r.id === S.sel && 'sel', un && 'unread'].filter(Boolean).join(' ');
+    const badge = un > 0 ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : un ? '<span class="udot"></span>' : '';
+    return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="Личный чат: ${esc(r.name)}">
+      <span class="dm-av${r.online ? ' on' : ''}">${avatar(r.with, 30)}</span>
+      <span class="room-name">${esc(r.name)}</span>${badge}</div>`;
+  }).join('') : '<div class="dm-empty">Нажмите на человека в списке справа, чтобы написать ему лично</div>';
+}
+function openDm(uid) {
+  if (uid === S.me.id) return;
+  const ex = S.dms.find((d) => d.with.id === uid);
+  if (ex) return selectRoom(ex.id);
+  S.dmWant = uid;
+  net.send({ t: 'dm_open', with: uid });
 }
 
 function renderHeader() {
   const r = room(S.sel);
   if (!r) { $('#chead').innerHTML = ''; return; }
+  if (r.dm) {
+    $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
+      <span class="sub">${r.online ? 'в сети' : 'не в сети'} · личные сообщения видите только вы двое</span>`;
+    return;
+  }
   const n = S.users.filter((u) => u.voice === r.id).length;
   let btn;
   if (!canUse(r)) btn = `<button type="button" class="join" id="h-unlock">${icon('unlock', 16)}Ввести пароль</button>`;
@@ -487,7 +521,9 @@ function renderPeople() {
     let line = 'в сети', c = '';
     if (u.problem && u.voice) { line = PROBLEM_TEXT[u.problem].toLowerCase(); c = 'w'; }
     else if (u.voice) { const r = room(u.voice); line = `в голосе · ${r ? r.name : ''}`; }
-    return `<div class="person" data-uid="${u.id}">${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${u.id === S.me.id ? ' (вы)' : ''}</span><small class="${c}">${esc(line)}</small></div></div>`;
+    const me = u.id === S.me.id;
+    return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}</span><small class="${c}">${esc(line)}</small></div>
+      ${me ? '' : `<span class="dm-go">${icon('chat', 15)}</span>`}</div>`;
   }).join('');
 }
 
@@ -502,7 +538,7 @@ function renderComposer() {
   const r = room(S.sel);
   const ok = r && canUse(r);
   $('#composer').hidden = !ok;
-  $('#msg').placeholder = r ? `Написать в «${r.name}» — Enter отправить, Shift+Enter новая строка` : '';
+  $('#msg').placeholder = r ? (r.dm ? `Написать ${r.name} — Enter отправить, Shift+Enter новая строка` : `Написать в «${r.name}» — Enter отправить, Shift+Enter новая строка`) : '';
 }
 
 // ---------- лента ----------
@@ -522,7 +558,7 @@ function fileHtml(f) {
 function msgHtml(m, prev) {
   const cont = prev && prev.author.id === m.author.id && m.ts - prev.ts < 7 * 60e3 && U.dayKey(prev.ts) === U.dayKey(m.ts);
   const mine = m.author.id === S.me.id;
-  const files = (m.files || []).map(fileHtml).join('');
+  const files = m.voice && m.files?.length === 1 && !m.files[0].expired ? voiceHtml(m) : (m.files || []).map(fileHtml).join('');
   return `<div class="msg${cont ? ' cont' : ''}${S.editing === m.id ? ' editing' : ''}" data-id="${m.id}">
     ${cont ? `<span class="msg-time">${U.fmtTime(m.ts)}</span>` : avatar(m.author, 36)}
     <div class="msg-body">
@@ -530,7 +566,7 @@ function msgHtml(m, prev) {
       ${m.text ? `<div class="mt">${U.fmt(m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${files ? `<div class="atts">${files}</div>` : ''}
     </div>
-    ${mine ? `<div class="actions">${m.text ? `<button type="button" data-act="edit" title="Изменить">${icon('edit', 15)}</button>` : ''}<button type="button" data-act="del" class="danger" title="Удалить">${icon('trash', 15)}</button></div>` : ''}
+    <div class="actions">${mine && m.text ? `<button type="button" data-act="edit" title="Изменить">${icon('edit', 15)}</button>` : ''}<button type="button" data-act="del" class="danger" title="Удалить">${icon('trash', 15)}</button></div>
   </div>`;
 }
 function feedHtml(id) {
@@ -538,9 +574,12 @@ function feedHtml(id) {
   const c = chat(id);
   let html = '';
   if (c.more) html += `<button type="button" class="feed-more" id="more">Загрузить ранние сообщения</button>`;
+  else if (c.loaded && r?.dm) html += `<div class="feed-top"><b>${esc(r.name)}</b>Начало вашей личной переписки. Её видите только вы двое — можно слать файлы, фото и голосовые.</div>`;
   else if (c.loaded) html += `<div class="feed-top"><b>${esc(r?.name || '')}</b>Здесь начинается история комнаты. Пишите, кидайте фото и файлы до ${Math.round(S.maxFile / 1048576)} МБ.</div>`;
   let prev = null;
+  const hid = hiddenSet(id);
   for (const m of c.list) {
+    if (hid.has(m.id)) continue;
     if (!prev || U.dayKey(prev.ts) !== U.dayKey(m.ts)) { html += `<div class="day">${U.fmtDay(m.ts)}</div>`; prev = null; }
     html += msgHtml(m, prev);
     prev = m;
@@ -653,6 +692,7 @@ function upload(it) {
   });
 }
 async function send() {
+  if (S.rec) return stopRec(true);
   const ta = $('#msg');
   const text = ta.value.trim();
   if (S.sending) return;
@@ -704,6 +744,158 @@ function cancelEdit() {
   $('#edit-bar').hidden = true;
   $('#msg').value = ''; autosize();
   renderFeed('keep');
+}
+
+// ---------- удаление: у себя или у всех ----------
+function delDialog(id) {
+  const r = room(S.sel);
+  const m = chat(S.sel).list.find((x) => x.id === id);
+  if (!m || !r) return;
+  const forAll = m.author.id === S.me.id || r.dm;
+  openModal(`<div class="dlg" role="dialog" aria-label="Удалить сообщение">
+    <span class="dlg-ico danger">${icon('trash', 22)}</span>
+    <h3>Удалить сообщение?</h3>
+    <p>${forAll ? (r.dm && m.author.id !== S.me.id ? `«У всех» — сообщение ${esc(m.author.name)} исчезнет и у вас, и у него.` : '«У всех» — исчезнет у всех, файлы удалятся с сервера.') + ' «У себя» — только скроется у вас.' : 'Сообщение скроется только у вас — удалить у всех может только автор.'}</p>
+    <div class="dlg-btns"><button type="button" class="btn" id="dd-cancel">Отмена</button>
+      <button type="button" class="btn" id="dd-me">У себя</button>
+      ${forAll ? '<button type="button" class="btn danger" id="dd-all">У всех</button>' : ''}</div></div>`);
+  $('#dd-cancel').onclick = closeModal;
+  $('#dd-me').onclick = () => {
+    const h = { ...(S.cfg.hidden || {}) };
+    h[S.sel] = [...(h[S.sel] || []), id].slice(-500);
+    saveCfg({ hidden: h });
+    closeModal(); renderFeed('keep');
+  };
+  const all = $('#dd-all'); if (all) all.onclick = () => { net.send({ t: 'del', room: S.sel, id }); closeModal(); };
+}
+
+// ---------- голосовые сообщения ----------
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function voiceHtml(m) {
+  const f = m.files[0];
+  const wave = m.voice.wave?.length ? m.voice.wave : Array(40).fill(6);
+  return `<div class="vmsg" data-src="${f.id}" data-dur="${m.voice.dur}">
+    <button type="button" class="vplay" data-vplay title="Слушать">${icon('play', 16)}</button>
+    <div class="vwave" title="Перемотать">${wave.map((v) => `<i style="height:${Math.max(3, Math.round((v / 31) * 26))}px"></i>`).join('')}</div>
+    <span class="vdur">${fmtDur(m.voice.dur)}</span></div>`;
+}
+let vp = null; // { audio, el, raf }
+function vpUpdate() {
+  if (!vp) return;
+  const el = document.querySelector(`.vmsg[data-src="${vp.id}"]`);
+  const dur = Number(el?.dataset.dur) || vp.audio.duration || 1;
+  const pos = vp.audio.currentTime;
+  if (el) {
+    const bars = el.querySelectorAll('.vwave i');
+    const k = Math.min(1, pos / dur) * bars.length;
+    bars.forEach((b, i) => b.classList.toggle('on', i < k));
+    el.querySelector('.vdur').textContent = vp.audio.paused && pos === 0 ? fmtDur(dur) : fmtDur(pos);
+    el.classList.toggle('playing', !vp.audio.paused);
+    el.querySelector('.vplay').innerHTML = icon(vp.audio.paused ? 'play' : 'pause', 16);
+  }
+  if (!vp.audio.paused) vp.raf = requestAnimationFrame(vpUpdate);
+}
+function playVoice(el) {
+  const id = el.dataset.src;
+  if (vp && vp.id === id) {
+    if (vp.audio.paused) vp.audio.play().catch(() => {}); else vp.audio.pause();
+    return vpUpdate();
+  }
+  if (vp) { vp.audio.pause(); const old = vp; vp = null; old.audio.currentTime = 0; resetVoiceEl(old.id); }
+  const a = new Audio(fileUrl(id));
+  const out = S.cfg.audio.outputId; if (out && out !== 'default') a.setSinkId(out).catch(() => {});
+  a.volume = Math.min(1, S.cfg.audio.master ?? 1);
+  vp = { id, audio: a };
+  a.onplay = vpUpdate; a.onpause = vpUpdate;
+  a.onended = () => { const id2 = vp?.id; vp = null; resetVoiceEl(id2); };
+  a.onerror = () => { toast('Не удалось воспроизвести голосовое', 'warn'); vp = null; resetVoiceEl(id); };
+  a.play().catch(() => {});
+}
+function resetVoiceEl(id) {
+  const el = document.querySelector(`.vmsg[data-src="${id}"]`); if (!el) return;
+  el.classList.remove('playing');
+  el.querySelectorAll('.vwave i').forEach((b) => b.classList.remove('on'));
+  el.querySelector('.vdur').textContent = fmtDur(Number(el.dataset.dur) || 0);
+  el.querySelector('.vplay').innerHTML = icon('play', 16);
+}
+function seekVoice(el, e) {
+  const w = el.querySelector('.vwave').getBoundingClientRect();
+  const k = Math.max(0, Math.min(1, (e.clientX - w.left) / w.width));
+  if (!vp || vp.id !== el.dataset.src) { playVoice(el); }
+  const dur = Number(el.dataset.dur) || 0;
+  if (vp) { try { vp.audio.currentTime = k * dur; } catch { /* */ } vpUpdate(); }
+}
+
+async function startRec() {
+  if (S.rec || S.sending) return;
+  const r = room(S.sel); if (!r || !canUse(r)) return;
+  if (net.state !== 'online') return toast('Нет связи с сервером', 'warn');
+  let stream;
+  try {
+    const dev = S.cfg.audio.inputId;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      deviceId: dev && dev !== 'default' ? { exact: dev } : undefined, channelCount: 1,
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch { toast('Нет доступа к микрофону', 'warn'); return; }
+  const mr = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 64000 });
+  const ctx = new AudioContext();
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  const rec = { mr, stream, ctx, chunks: [], levels: [], t0: performance.now(), room: S.sel };
+  mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
+  rec.timer = setInterval(() => {
+    an.getFloatTimeDomainData(buf);
+    let s = 0; for (const x of buf) s += x * x;
+    rec.levels.push(Math.sqrt(s / buf.length));
+    const sec = (performance.now() - rec.t0) / 1000;
+    const t = $('#rec-time'); if (t) t.textContent = fmtDur(sec);
+    const w = $('#rec-wave');
+    if (w) w.innerHTML = rec.levels.slice(-60).map((v) => `<i style="height:${Math.max(3, Math.min(26, Math.round(Math.sqrt(v) * 80)))}px"></i>`).join('');
+    if (sec >= 300) stopRec(true);
+  }, 100);
+  mr.start(250);
+  S.rec = rec;
+  renderRec();
+}
+function renderRec() {
+  const on = !!S.rec;
+  $('.input').classList.toggle('recording', on);
+  $('#recbar').hidden = !on;
+  $('#recbar').innerHTML = on ? `<span class="rec-dot"></span><span class="rec-time" id="rec-time">0:00</span><div class="rec-wave" id="rec-wave"></div><span class="hint">Enter — отправить · Esc — отмена</span>` : '';
+  $('#rec').innerHTML = icon(on ? 'x' : 'mic', 18);
+  $('#rec').title = on ? 'Отменить запись' : 'Записать голосовое';
+  $('#rec').classList.toggle('on', on);
+  if (on) $('#send').focus();
+}
+async function stopRec(sendIt) {
+  const r = S.rec; if (!r) return;
+  S.rec = null;
+  clearInterval(r.timer);
+  await new Promise((res) => { r.mr.onstop = res; try { r.mr.stop(); } catch { res(); } });
+  r.stream.getTracks().forEach((t) => t.stop());
+  r.ctx.close().catch(() => {});
+  renderRec();
+  if (!sendIt) return;
+  const dur = (performance.now() - r.t0) / 1000;
+  if (dur < 0.8) return toast('Слишком короткое голосовое — держите запись хотя бы секунду', 'warn');
+  // форма волны: 48 столбиков 0..31
+  const N = 48, L = r.levels.length || 1, wave = [];
+  for (let i = 0; i < N; i++) {
+    const a = Math.floor((i * L) / N), b = Math.max(a + 1, Math.floor(((i + 1) * L) / N));
+    wave.push(Math.max(...r.levels.slice(a, b), 0));
+  }
+  const peak = Math.max(...wave, 1e-4);
+  const w31 = wave.map((v) => Math.round(Math.sqrt(v / peak) * 31));
+  const blob = new Blob(r.chunks, { type: 'audio/webm' });
+  const d = new Date();
+  const it = { key: U.uid(), file: blob, name: `Голосовое ${d.toLocaleDateString('ru-RU')} ${U.fmtTime(d)}.webm`.replace(/[/:]/g, '-'), size: blob.size, mime: 'audio/webm', progress: 0 };
+  S.sending = true; renderTray();
+  try {
+    const meta = await upload(it);
+    net.send({ t: 'msg', room: r.room, text: '', files: [meta.id], voice: { dur: Math.round(dur * 10) / 10, wave: w31 } });
+  } catch (e) { if (e.message !== 'abort') toast(`Голосовое не отправлено: ${e.message}`, 'warn'); }
+  S.sending = false; renderTray();
 }
 
 // ---------- просмотр картинок ----------
@@ -812,8 +1004,6 @@ async function voiceTab(body) {
       <div class="sw"><div>Автоусиление микрофона<small>Выравнивает громкость, но сжимает динамику голоса. По умолчанию выключено</small></div>${tg('agc', a.agc)}</div>
       <div class="sw"><div>Качество голоса<small>Сколько данных уходит на ваш голос. 96 кбит/с — чистый звук без пережатия</small></div>
         <div class="seg2" id="br">${[64, 96, 128].map((v) => `<button type="button" data-v="${v}" class="${a.bitrate === v ? 'sel' : ''}">${v} кбит/с</button>`).join('')}</div></div>
-      <div class="sw"><div>Соединение с собеседниками<small>«Авто» — напрямую, а если не выходит, через ваш сервер. «Через сервер» — всегда через него: стабильнее в мобильных и строгих сетях и не раскрывает ваш IP, но задержка чуть выше и тратится трафик сервера</small></div>
-        <div class="seg2" id="route"><button type="button" data-v="auto" class="${a.route !== 'relay' ? 'sel' : ''}">Авто</button><button type="button" data-v="relay" class="${a.route === 'relay' ? 'sel' : ''}">Через сервер</button></div></div>
       <div class="sw"><div>Звуки входа, выхода и сообщений</div>${tg('snd', a.sounds)}</div>
     </div>`;
 
@@ -843,13 +1033,6 @@ async function voiceTab(body) {
     const b = e.target.closest('button'); if (!b) return;
     for (const x of $('#mode').children) x.classList.toggle('sel', x === b);
     updateAudio({ mode: b.dataset.v }); modeBody();
-  };
-  $('#route').onclick = (e) => {
-    const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
-    for (const x of $('#route').children) x.classList.toggle('sel', x === b);
-    updateAudio({ route: b.dataset.v });
-    voice.relayOnly = b.dataset.v === 'relay';
-    if (voice.room) { voice.rebuild(); toast('Переподключаю голос…'); }
   };
   $('#ns').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -959,6 +1142,12 @@ function serverTab(body) {
   const s = S.server;
   body.innerHTML = `<h2>Сервер и приглашение</h2>
     <div class="kv"><span>Сервер</span><span>${esc(s.host)}:${s.port}</span><span>Состояние</span><span>${esc($('#srv').textContent)}</span><span>Задержка</span><span>${net.rtt != null ? net.rtt + ' мс' : '—'}</span></div>
+    <div class="group"><span class="lbl">Как соединяться с собеседниками</span>
+      <div class="seg two" id="route">
+        <button type="button" data-v="auto" class="${S.cfg.audio.route !== 'relay' ? 'sel' : ''}"><b>Авто</b><small>Напрямую, а если не выходит — через сервер. Самая маленькая задержка</small></button>
+        <button type="button" data-v="relay" class="${S.cfg.audio.route === 'relay' ? 'sel' : ''}"><b>Всегда через сервер</b><small>Стабильнее в мобильных и строгих сетях, ваш IP не виден собеседникам. Тратит трафик сервера</small></button>
+      </div>
+      <span class="hint">Касается голоса и трансляции экрана. Сейчас ${(() => { const ps = [...voice.peers.values()].filter((p) => p.state === 'connected'); return ps.length ? `через сервер: ${ps.filter((p) => p.relay).length} из ${ps.length}` : 'вы ни с кем не соединены'; })()}</span></div>
     <div class="group"><span class="lbl">Ссылка-приглашение</span>
       <div class="code-box"><code id="code">${esc(U.inviteLink(s.code).slice(0, 44))}••••••••</code>
       <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small primary" id="code-copy">${icon('copy', 14)}Копировать</button></div>
@@ -967,6 +1156,13 @@ function serverTab(body) {
       <textarea class="txt" id="new-code" placeholder="Вставьте ссылку-приглашение на другой сервер"></textarea>
       <span class="dlg-err" id="new-err"></span>
       <div><button type="button" class="btn" id="new-go">Подключиться к новому серверу</button></div></div>`;
+  $('#route').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
+    for (const x of $('#route').children) x.classList.toggle('sel', x === b);
+    updateAudio({ route: b.dataset.v });
+    voice.relayOnly = b.dataset.v === 'relay';
+    if (voice.room) { voice.rebuild(); toast('Переподключаю голос…'); } else toast('Сохранено', 'ok');
+  };
   $('#code-show').onclick = (e) => { $('#code').textContent = U.inviteLink(s.code); e.target.remove(); };
   $('#code-copy').onclick = () => { zv.copy(U.inviteLink(s.code)); toast('Ссылка-приглашение скопирована', 'ok'); };
   if (S.inviteDraft) { $('#new-code').value = U.inviteLink(S.inviteDraft); S.inviteDraft = null; $('#new-go').focus?.(); }
@@ -1092,7 +1288,7 @@ net.on('status', (s) => {
 });
 net.on('welcome', (m) => {
   finishWelcome(true);
-  S.rooms = m.rooms; S.users = m.users;
+  S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || [];
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
   voice.myId = m.you; voice.ice = m.ice;
   S.lastState = '';
@@ -1104,7 +1300,7 @@ net.on('welcome', (m) => {
     });
   }
   const lr = S.cfg.lastRead || {};
-  for (const r of S.rooms) if (r.access && r.lastTs > (lr[r.id] || 0) && r.id !== S.sel && !S.unread.has(r.id)) S.unread.set(r.id, -1);
+  for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.lastTs > (lr[r.id] || 0) && r.id !== S.sel && !S.unread.has(r.id)) S.unread.set(r.id, -1);
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
   if (S.voiceRoom) {
     if (canUse(room(S.voiceRoom))) { net.send({ t: 'join_voice', room: S.voiceRoom, muted: S.muted, deaf: S.deaf }); sendState(); }
@@ -1128,6 +1324,15 @@ net.on('rooms', (m) => {
     if (!r.access && r.locked) { S.chats.delete(r.id); S.unread.delete(r.id); }
   }
   renderAll(); renderFeed('keep');
+});
+net.on('dms', (m) => {
+  const known = new Set(S.dms.map((d) => d.id));
+  S.dms = m.dms || [];
+  const lr = S.cfg.lastRead || {};
+  for (const d of S.dms) if (!known.has(d.id) && d.lastTs > (lr[d.id] || 0) && d.id !== S.sel && !S.unread.has(d.id)) S.unread.set(d.id, -1);
+  if (m.open && S.dmWant) { S.dmWant = null; selectRoom(m.open); }
+  renderDms(); if (room(S.sel)?.dm) renderHeader();
+  updateUnread();
 });
 net.on('room_created', (m) => {
   if (m.nonce && m.nonce === S.createNonce) {
@@ -1176,7 +1381,8 @@ net.on('msg', (m) => {
   const msg = m.m;
   const c = chat(msg.room);
   const r = room(msg.room);
-  if (r) r.lastTs = msg.ts;
+  if (r && !r.dm) r.lastTs = msg.ts;
+  const dmx = S.dms.find((x) => x.id === msg.room); if (dmx) dmx.lastTs = msg.ts;
   if (c.loaded) {
     c.list.push(msg);
     if (msg.room === S.sel) appendMsg(msg);
@@ -1191,8 +1397,8 @@ net.on('msg', (m) => {
     zv.attention();
     if ((S.cfg.app || {}).notify !== false && !S.focused) {
       try {
-        const n = new Notification(`${msg.author.name} · ${r?.name || ''}`, {
-          body: msg.text || (msg.files?.length ? `Файл: ${msg.files[0].name}` : ''), silent: true, icon: 'img/icon.png',
+        const n = new Notification(r?.dm ? `${msg.author.name} · лично` : `${msg.author.name} · ${r?.name || ''}`, {
+          body: msg.text || (msg.voice ? 'Голосовое сообщение' : msg.files?.length ? `Файл: ${msg.files[0].name}` : ''), silent: true, icon: 'img/icon.png',
         });
         n.onclick = () => { zv.showWindow(); selectRoom(msg.room); };
       } catch { /* уведомления недоступны */ }
@@ -1246,6 +1452,11 @@ function wireStatic() {
     const mo = e.target.closest('[data-more]'); if (mo) { e.stopPropagation(); roomMenu(mo, room(mo.dataset.more)); return; }
     const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room);
   };
+  $('#dms').onclick = (e) => { const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room); };
+  $('#dms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
+  $('#people').onclick = (e) => { const p = e.target.closest('[data-dm]'); if (p) openDm(p.dataset.dm); };
+  $('#rec').innerHTML = icon('mic', 18);
+  $('#rec').onclick = () => (S.rec ? stopRec(false) : startRec());
   $('#rooms').ondblclick = (e) => { const r = e.target.closest('[data-room]'); if (r && !e.target.closest('button')) joinVoice(r.dataset.room); };
   $('#rooms').oncontextmenu = (e) => { const r = e.target.closest('[data-room]'); if (r) { e.preventDefault(); roomMenu(r, room(r.dataset.room)); } };
   $('#rooms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
@@ -1262,8 +1473,10 @@ function wireStatic() {
     if (act) {
       const id = act.closest('.msg').dataset.id;
       if (act.dataset.act === 'edit') startEdit(id);
-      if (act.dataset.act === 'del') dialog({ title: 'Удалить сообщение?', ico: 'trash', danger: true, ok: 'Удалить', text: 'Его не увидит никто, файлы тоже удалятся с сервера.', onOk: () => { net.send({ t: 'del', room: S.sel, id }); } });
+      if (act.dataset.act === 'del') delDialog(id);
     }
+    const vp = e.target.closest('[data-vplay]'); if (vp) { playVoice(vp.closest('.vmsg')); return; }
+    const vw = e.target.closest('.vwave'); if (vw) { seekVoice(vw.closest('.vmsg'), e); return; }
   };
   feed.onscroll = () => {
     if (feed.scrollTop < 120) { const c = chat(S.sel); if (c.more && !c.loading) loadHistory(S.sel, c.list[0]?.id); }
@@ -1285,6 +1498,7 @@ function wireStatic() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (S.rec) return stopRec(false);
     if (!$('#lightbox').hidden) return closeLightbox();
     if (!$('#menu').hidden) return closeMenu();
     if (modalClose) return closeModal();
@@ -1475,6 +1689,12 @@ async function runTest(T) {
   if (r) await selectRoom(r.id);
   if (T.msg) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
+  if (T.dm) {
+    await sleep(1500);
+    const u = S.users.find((x) => x.name === T.dm);
+    if (u) { openDm(u.id); await sleep(800); net.send({ t: 'msg', room: S.sel, text: 'Привет лично' }); }
+    if (T.voiceMsg) { await sleep(500); await startRec(); await sleep(2500); await stopRec(true); await sleep(1500); }
+  }
   if (T.share) {
     await sleep(2500);
     const src = (await zv.screen.sources()).find((s) => s.screen);
@@ -1496,6 +1716,7 @@ async function runTest(T) {
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
     micLevel: Math.round(mic.level), micOpen: mic.open, sharing: !!S.share, watchers: voice.watchers(),
+    dms: S.dms.map((d) => ({ with: d.with.name, unread: S.unread.get(d.id) || 0, msgs: chat(d.id).list.map((m) => (m.voice ? `голосовое ${m.voice.dur}с` : m.text)) })),
     watch: S.watch ? { info: voice.peers.get(S.watch)?.screenInfo, frames: voice.peers.get(S.watch)?.framesIn, w: $('#scr-video')?.videoWidth, h: $('#scr-video')?.videoHeight } : null, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),
   });
 }

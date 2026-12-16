@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -73,7 +73,29 @@ function checkRoomPass(room, pass) {
 }
 const cleanPass = (p) => (typeof p === 'string' ? p.slice(0, 64) : '');
 const saveRooms = () => fsp.writeFile(ROOMS_FILE, JSON.stringify(rooms, null, 1)).catch((e) => log('rooms save', e.message));
-const roomById = (id) => rooms.find((r) => r.id === id);
+// ---------- личные чаты ----------
+// id = dm_ + хеш пары участников; комнатой их не считаем, но история и файлы — те же
+const DMS_FILE = path.join(CFG.data, 'dms.json');
+let dms = {};
+try { dms = JSON.parse(fs.readFileSync(DMS_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
+const saveDms = () => fsp.writeFile(DMS_FILE, JSON.stringify(dms)).catch((e) => log('dms save', e.message));
+const dmIdFor = (a, b) => 'dm_' + crypto.createHash('sha256').update([a, b].sort().join('|')).digest('base64url').slice(0, 20);
+const dmRoom = (id) => (dms[id] ? { id, dm: dms[id].who } : null);
+const roomById = (id) => rooms.find((r) => r.id === id) || (typeof id === 'string' && id.startsWith('dm_') ? dmRoom(id) : null);
+function dmsPayload(u) {
+  const out = [];
+  for (const [id, d] of Object.entries(dms)) {
+    if (!d.who.includes(u.id)) continue;
+    const other = d.who.find((x) => x !== u.id) || u.id;
+    const h = hist(id); const last = h[h.length - 1];
+    out.push({ id, with: { id: other, ...(d.names[other] || { name: 'Без имени', color: '#888888' }) }, lastTs: last ? last.ts : d.ts });
+  }
+  return out;
+}
+function dmTouch(id, ...us) {
+  for (const u of us) if (u) dms[id].names[u.id] = { name: u.name, color: u.color };
+  saveDms();
+}
 
 // ---------- история чата ----------
 const history = new Map(); // roomId -> [msg]
@@ -119,7 +141,7 @@ async function removeFile(id) {
 }
 function markExpired(ids) {
   const set = new Set(ids);
-  for (const r of rooms) {
+  for (const r of [...rooms, ...Object.keys(dms).map((id) => ({ id }))]) {
     let changed = false;
     for (const m of hist(r.id)) for (const f of m.files || []) if (set.has(f.id) && !f.expired) { f.expired = true; changed = true; }
     if (changed) markDirty(r.id);
@@ -274,7 +296,7 @@ function broadcast(obj, except) {
 }
 const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen) });
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
-const canAccess = (u, r) => !!r && (!r.hash || u.unlocked.has(r.id));
+const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id)));
 const presence = () => [...users.values()].map(pub);
 const broadcastPresence = () => broadcast({ t: 'presence', users: presence() });
 const roomsPayload = (u) => rooms.map((r) => {
@@ -315,7 +337,7 @@ function handle(user, m) {
       return send(user.ws, { t: 'rooms', rooms: roomsPayload(user) });
     }
     case 'join_voice': {
-      if (!roomById(m.room)) return;
+      if (!roomById(m.room) || roomById(m.room).dm) return;
       if (!canAccess(user, roomById(m.room))) return send(user.ws, { t: 'notice', text: 'Нужен пароль комнаты' });
       user.voice = m.room; user.muted = !!m.muted; user.deaf = !!m.deaf;
       return broadcastPresence();
@@ -349,7 +371,18 @@ function handle(user, m) {
         .map(({ id, name, size, mime, w, h }) => ({ id, name, size, mime, w, h }));
       if (!text && !fl.length) return;
       const msg = { id: newId(), room: room.id, ts: Date.now(), author: { id: user.id, name: user.name, color: user.color }, text, files: fl };
+      // голосовое: длительность и форма волны (до 64 столбиков 0..31)
+      if (m.voice && fl.length === 1 && /^audio\//.test(fl[0].mime || '')) {
+        const dur = Math.max(0, Math.min(3600, Number(m.voice.dur) || 0));
+        const wave = (Array.isArray(m.voice.wave) ? m.voice.wave : []).slice(0, 64).map((x) => Math.max(0, Math.min(31, Math.round(Number(x) || 0))));
+        msg.voice = { dur: Math.round(dur * 10) / 10, wave };
+      }
       hist(room.id).push(msg); markDirty(room.id);
+      if (room.dm) {
+        // собеседник мог ещё не знать про этот чат — обновим список у обоих
+        dmTouch(room.id, user);
+        for (const id of room.dm) { const u = users.get(id); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) }); }
+      }
       return broadcastRoom(room.id, { t: 'msg', m: msg, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
     }
     case 'history': {
@@ -372,7 +405,8 @@ function handle(user, m) {
     case 'del': {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
       const i = h ? h.findIndex((x) => x.id === m.id) : -1;
-      if (i < 0 || h[i].author.id !== user.id) return;
+      // своё — всегда; в личном чате можно удалить у обоих и чужое
+      if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm)) return;
       const [msg] = h.splice(i, 1); markDirty(m.room);
       for (const f of msg.files || []) removeFile(f.id);
       return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
@@ -380,6 +414,17 @@ function handle(user, m) {
     case 'typing': {
       if (!canAccess(user, roomById(m.room))) return;
       return broadcastRoom(m.room, { t: 'typing', room: m.room, id: user.id }, user);
+    }
+    case 'dm_open': {
+      if (!ID_RE.test(m.with || '') || m.with === user.id) return;
+      const other = users.get(m.with);
+      const id = dmIdFor(user.id, m.with);
+      if (!dms[id]) {
+        if (!other) return send(user.ws, { t: 'notice', text: 'Собеседник не в сети' });
+        dms[id] = { who: [user.id, m.with].sort(), names: {}, ts: Date.now() };
+      }
+      dmTouch(id, user, other);
+      return send(user.ws, { t: 'dms', dms: dmsPayload(user), open: id });
     }
     case 'room_create': {
       if (rooms.length >= CFG.maxRooms) return send(user.ws, { t: 'notice', text: 'Слишком много комнат' });
@@ -396,7 +441,7 @@ function handle(user, m) {
     }
     case 'room_update': {
       const r = roomById(m.id);
-      if (!canAccess(user, r)) return;
+      if (!canAccess(user, r) || r.dm) return;
       const name = cleanText(m.name ?? r.name, 40).trim();
       if (name) r.name = name;
       if ('pass' in m) {
@@ -410,7 +455,7 @@ function handle(user, m) {
     }
     case 'room_delete': {
       const r = roomById(m.id);
-      if (!canAccess(user, r) || rooms.length <= 1) return;
+      if (!canAccess(user, r) || r.dm || rooms.length <= 1) return;
       if ([...users.values()].some((u) => u.voice === r.id)) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор, удалить нельзя' });
       rooms = rooms.filter((x) => x !== r); saveRooms();
       for (const msg of hist(r.id)) for (const f of msg.files || []) removeFile(f.id);
@@ -452,8 +497,9 @@ wss.on('connection', (ws, req) => {
       if (old) { old.replaced = true; send(old.ws, { t: 'error', code: 'replaced' }); old.ws.close(4005, 'replaced'); }
       user = { id: m.id, name: cleanName(m.name), color: cleanColor(m.color), ws, voice: null, muted: false, deaf: false, problem: null, unlocked: new Set() };
       users.set(user.id, user);
+      for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
-        t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), users: presence(),
+        t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(),
         ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
       });
       broadcastPresence();
