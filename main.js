@@ -376,7 +376,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
       } catch { cb({}); }
     });
     ses.setPermissionRequestHandler((_wc, perm, cb, details) => {
-      if (perm === 'media') return cb(!details.mediaTypes || details.mediaTypes.every((t) => t === 'audio'));
+      if (perm === 'media') return cb(!details.mediaTypes || details.mediaTypes.every((t) => t === 'audio' || t === 'video'));
       cb(allowed.has(perm));
     });
     ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));

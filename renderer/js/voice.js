@@ -32,7 +32,8 @@ export class Voice {
     this.deaf = false;
     this.userVol = {};
     this.relayOnly = false;
-    this.share = null;      // моя трансляция экрана: { video, audio, fps, kbps, motion }
+    this.share = null;
+    this.cam = null;        // моя камера (видеодорожка)      // моя трансляция экрана: { video, audio, fps, kbps, motion }
     this.watching = null;   // чью трансляцию смотрю я
     this.screenVol = 1;
     this.listeners = new Set();
@@ -82,6 +83,7 @@ export class Voice {
         mic: pc.addTransceiver(this.mic.track, { direction: 'sendrecv', streams: [p.localStream] }),
         vid: pc.addTransceiver('video', { direction: 'sendrecv' }),
         sa: pc.addTransceiver('audio', { direction: 'sendrecv' }),
+        cam: pc.addTransceiver('video', { direction: 'sendrecv' }),
       };
       p.sender = p.tx.mic.sender;
     }
@@ -106,6 +108,7 @@ export class Voice {
         p.since = performance.now(); this._applyBitrate(p);
         if (this.watching === id) this._signal(id, { watch: true });
         this._applyScreen(p);
+        this._applyCam(p);
       }
       if (p.state === 'failed') this._restart(p);
       if (p.state === 'disconnected') setTimeout(() => { if (pc.connectionState === 'disconnected') this._restart(p); }, 3000);
@@ -163,7 +166,7 @@ export class Voice {
           // отвечающая сторона: отдаём свой микрофон в полученный канал, остальные открываем на отправку
           const all = pc.getTransceivers();
           const byMid = (m) => all.find((x) => x.mid === m);
-          p.tx = { mic: byMid('0') || all.find((x) => x.receiver.track.kind === 'audio'), vid: byMid('1'), sa: byMid('2') };
+          p.tx = { mic: byMid('0') || all.find((x) => x.receiver.track.kind === 'audio'), vid: byMid('1'), sa: byMid('2'), cam: byMid('3') };
           const tr = p.tx.mic;
           if (tr) {
             tr.direction = 'sendrecv';
@@ -173,6 +176,7 @@ export class Voice {
           }
           if (p.tx.vid) p.tx.vid.direction = 'sendrecv';
           if (p.tx.sa) p.tx.sa.direction = 'sendrecv';
+          if (p.tx.cam) p.tx.cam.direction = 'sendrecv';
         }
         const ans = await pc.createAnswer();
         ans.sdp = tuneOpus(ans.sdp, this.bitrate);
@@ -313,7 +317,7 @@ export class Voice {
   /** Начать/остановить свою трансляцию. Отправляется только тем, кто нажал «Смотреть». */
   setShare(share) {
     this.share = share;
-    for (const p of this.peers.values()) this._applyScreen(p);
+    for (const p of this.peers.values()) { this._applyScreen(p); this._applyCam(p); }
     this._changed();
   }
   watchers() { return [...this.peers.values()].filter((p) => p.watching).length; }
@@ -367,6 +371,32 @@ export class Voice {
     if (!this.screenAudio) return;
     this.screenAudio.muted = this.deaf;
     this.screenAudio.volume = Math.max(0, Math.min(1, this.screenVol * this.master));
+  }
+  // ---------- камера ----------
+  setCam(track) {
+    this.cam = track || null;
+    for (const p of this.peers.values()) this._applyCam(p);
+  }
+  async _applyCam(p) {
+    if (!p.tx?.cam) return;
+    try {
+      await p.tx.cam.sender.replaceTrack(this.cam);
+      if (!this.cam) return;
+      const params = p.tx.cam.sender.getParameters();
+      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+      // при трансляции экрана камере достаётся меньше, чтобы не забить канал
+      params.encodings[0].maxBitrate = (this.share ? 500 : 1200) * 1000;
+      params.encodings[0].maxFramerate = 30;
+      params.degradationPreference = 'balanced';
+      await p.tx.cam.sender.setParameters(params);
+    } catch (e) { console.warn('cam', e); }
+  }
+  /** Видео с камеры участника (поток живёт, пока живо соединение). */
+  camStream(id) {
+    const p = this.peers.get(id);
+    if (!p?.tx?.cam) return null;
+    if (!p.camStream || p.camStream.getVideoTracks()[0] !== p.tx.cam.receiver.track) p.camStream = new MediaStream([p.tx.cam.receiver.track]);
+    return p.camStream;
   }
   /** Пересоздать все соединения (например, сменился способ связи). */
   rebuild() {

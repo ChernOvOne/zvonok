@@ -25,7 +25,7 @@ const S = {
   muted: false, deaf: false, focused: document.hasFocus(),
   unlockWait: new Map(), createNonce: null, lastState: '', onboarding: false,
   speakingSeen: new Set(), pttHeld: false,
-  dms: [], rec: null, replyTo: null, readSent: {}, ring: null, calling: null,
+  dms: [], rec: null, cam: null, camEls: new Map(), replyTo: null, readSent: {}, ring: null, calling: null,
 };
 
 const user = (id) => S.users.find((u) => u.id === id);
@@ -263,7 +263,7 @@ function updateUnread() {
 }
 
 // ---------- голос ----------
-async function joinVoice(id) {
+async function joinVoice(id, { video = false } = {}) {
   const r = room(id);
   if (!r || S.joining) return;
   if (!canUse(r) && !(await askUnlock(r))) return;
@@ -277,7 +277,7 @@ async function joinVoice(id) {
   voice.setDeaf(S.deaf);
   S.voiceRoom = id;
   voice.start(id);
-  net.send({ t: 'join_voice', room: id, muted: S.muted, deaf: S.deaf });
+  net.send({ t: 'join_voice', room: id, muted: S.muted, deaf: S.deaf, video });
   S.lastState = '';
   sendState();
   sounds.join();
@@ -285,11 +285,12 @@ async function joinVoice(id) {
   voice.sync(S.users);
   if (r.dm) startCalling(r);
   renderAll();
+  if (video) startCam();
 }
 function leaveVoice(silent) {
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
-  stopShare(true); closeWatch();
+  stopShare(true); closeWatch(); stopCam(true);
   stopCalling();
   voice.stop();
   S.voiceRoom = null;
@@ -305,7 +306,7 @@ function currentProblem() {
   return voice.netProblem() ? 'net' : null;
 }
 function sendState() {
-  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share };
+  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share, cam: !!S.cam };
   const key = JSON.stringify(st);
   if (key === S.lastState) return;
   if (net.send({ t: 'state', ...st })) S.lastState = key;
@@ -420,8 +421,10 @@ function renderHeader() {
     $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
       <span class="sub${r.online ? ' on' : ''}">${esc(sub)}</span>
       ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 16)}Завершить</button>`
-        : `<button type="button" class="join" id="h-call" ${r.online ? '' : 'disabled title="Собеседник не в сети"'}>${icon('phone', 16)}Позвонить</button>`}`;
+        : `<div class="call-btns"><button type="button" class="join" id="h-call" ${r.online ? '' : 'disabled title="Собеседник не в сети"'}>${icon('phone', 16)}Позвонить</button>
+           <button type="button" class="join icon-only" id="h-vcall" ${r.online ? 'title="Видеозвонок"' : 'disabled title="Собеседник не в сети"'}>${icon('video', 17)}</button></div>`}`;
     const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
+    const hv = $('#h-vcall'); if (hv) hv.onclick = () => joinVoice(r.id, { video: true });
     return;
   }
   const n = S.users.filter((u) => u.voice === r.id).length;
@@ -470,10 +473,11 @@ function renderStage() {
     const [q, qc] = peerLine(u);
     const vol = voice.userVol[u.id];
     const volTxt = vol?.mute ? 'заглушён' : vol?.vol != null && vol.vol !== 1 ? `${Math.round(vol.vol * 100)}%` : '';
-    return `<div class="tile${me ? '' : ' other'}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
+    const cam = u.cam && S.voiceRoom === r.id && (me ? !!S.cam : true);
+    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
       ${volTxt ? `<span class="tile-vol">${volTxt}</span>` : ''}
       ${statusIcons(u) ? `<span class="tile-st">${statusIcons(u)}</span>` : ''}
-      ${avatar(u, 54)}
+      ${cam ? `<div class="tile-cam" data-cam="${u.id}"></div><button type="button" class="cam-fs" data-camfs="${u.id}" title="Во весь экран">${icon('expand', 14)}</button>` : avatar(u, 54)}
       <span class="tile-name">${esc(u.name)}${me ? ' (вы)' : ''}</span>
       ${u.problem ? `<span class="tile-alert">${icon('warn', 12, 2.2)}${PROBLEM_TEXT[u.problem]}</span>` : `<span class="tile-q ${qc}">${esc(q)}</span>`}
       ${u.screen ? `<span class="tile-live">${icon('screen', 11, 2.4)}В эфире</span>` : ''}
@@ -482,6 +486,55 @@ function renderStage() {
         : '<span class="tile-q">зайдите в голос, чтобы смотреть</span>') : ''}
     </div>`;
   }).join('')}</div>`;
+  placeCams(st);
+}
+// видео не пересоздаём при каждой перерисовке: переносим готовые элементы в новые плитки
+function camEl(id) {
+  let v = S.camEls.get(id);
+  const stream = id === S.me.id ? S.cam : voice.camStream(id);
+  if (!stream) return null;
+  if (!v) {
+    v = document.createElement('video');
+    v.autoplay = true; v.muted = true; v.playsInline = true;
+    if (id === S.me.id) v.className = 'mirror';
+    S.camEls.set(id, v);
+  }
+  if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); }
+  return v;
+}
+function placeCams(st) {
+  const seen = new Set();
+  for (const box of st.querySelectorAll('[data-cam]')) {
+    const v = camEl(box.dataset.cam);
+    if (v) { box.append(v); seen.add(box.dataset.cam); if (v.paused) v.play().catch(() => {}); }
+  }
+  for (const [id, v] of S.camEls) if (!seen.has(id)) { v.srcObject = null; S.camEls.delete(id); }
+}
+async function startCam() {
+  if (!S.voiceRoom || S.cam || S.camStarting) return;
+  S.camStarting = true;
+  const want = S.cfg.audio.camId;
+  const v = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+  let stream = null;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: want && want !== 'default' ? { ...v, deviceId: { exact: want } } : v }); }
+  catch { try { stream = await navigator.mediaDevices.getUserMedia({ video: v }); } catch (e) { console.warn('cam', e); } }
+  S.camStarting = false;
+  if (!stream) { toast('Камера не найдена или занята другой программой', 'warn', { label: 'Настройки', fn: () => openSettings('voice') }); return; }
+  if (!S.voiceRoom) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const track = stream.getVideoTracks()[0];
+  track.contentHint = 'motion';
+  track.onended = () => stopCam();
+  S.cam = stream;
+  voice.setCam(track);
+  sendState(); renderAll();
+}
+function stopCam(silent) {
+  if (!S.cam) return;
+  S.cam.getTracks().forEach((t) => t.stop());
+  S.cam = null;
+  voice.setCam(null);
+  sendState();
+  if (!silent) renderAll();
 }
 
 function pingBars(rtt) {
@@ -501,6 +554,7 @@ function renderVpanel() {
     const rtt = voice.avgRtt();
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
     vc = `<div class="vconn${wait ? ' wait' : ''}"><div><b>${pingBars(wait ? 0 : rtt)}${label}</b><small>${esc(sub)}</small></div>
+      <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
       <button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>
       <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>
       ${S.share ? `<div class="live-line"><i></i>Вы показываете экран · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
@@ -524,6 +578,7 @@ function renderVpanel() {
   $('#v-set').onclick = () => openSettings('voice');
   const h = $('#v-hang'); if (h) h.onclick = () => leaveVoice();
   const sh = $('#v-share'); if (sh) sh.onclick = () => (S.share ? stopShare() : openSharePicker());
+  const vc2 = $('#v-cam'); if (vc2) vc2.onclick = () => (S.cam ? stopCam() : startCam());
 }
 
 function renderPeople() {
@@ -900,18 +955,21 @@ function showRing(m) {
   el.className = 'ring'; el.id = 'ring';
   el.innerHTML = `<div class="ring-card" role="alertdialog" aria-label="Входящий звонок">
     <div class="ring-av">${avatar(m.from, 84)}</div>
-    <b>${esc(m.from.name)}</b><span>звонит вам${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
+    <b>${esc(m.from.name)}</b><span>${m.video ? 'видеозвонок' : 'звонит вам'}${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
     <div class="ring-btns">
       <button type="button" class="ring-no" id="ring-no" title="Отклонить">${icon('hang', 24, 2.2)}</button>
-      <button type="button" class="ring-yes" id="ring-yes" title="Принять">${icon('phone', 24, 2.2)}</button>
+      <button type="button" class="ring-yes" id="ring-yes" title="Принять без видео">${icon('phone', 24, 2.2)}</button>
+      <button type="button" class="ring-yes" id="ring-vid" title="Принять с видео">${icon('video', 24, 2.2)}</button>
     </div></div>`;
   document.body.append(el);
-  $('#ring-yes').onclick = async () => {
+  const accept = async (video) => {
     const room2 = m.room; hideRing();
     if (!dmById(room2)) await ensureDm(m.from.id);
     await selectRoom(room2);
-    joinVoice(room2);
+    joinVoice(room2, { video });
   };
+  $('#ring-yes').onclick = () => accept(false);
+  $('#ring-vid').onclick = () => accept(true);
   $('#ring-no').onclick = () => { net.send({ t: 'ring_end', room: m.room, reason: 'decline' }); hideRing(); };
   if ((S.cfg.app || {}).notify !== false && !S.focused) {
     try { const n = new Notification(`${m.from.name} звонит`, { body: 'Личный звонок в Созвоне', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
@@ -1180,6 +1238,8 @@ async function voiceTab(body) {
     <div class="row2">
       <label class="field"><span class="lbl">Микрофон</span><select class="select" id="in-dev"><option>Загрузка…</option></select></label>
       <label class="field"><span class="lbl">Вывод звука</span><select class="select" id="out-dev"><option>Загрузка…</option></select></label>
+      <label class="field"><span class="lbl">Камера</span><select class="select" id="cam-dev"><option>Загрузка…</option></select></label>
+      <div class="field"></div>
       <div class="field"><span class="lbl">Громкость микрофона</span>${rng('in-gain', 0, 200, 5, Math.round(a.gain * 100), '%', 'Громкость микрофона')}</div>
       <div class="field"><span class="lbl">Общая громкость звука</span>${rng('out-vol', 0, 100, 5, Math.round(a.master * 100), '%', 'Громкость звука')}</div>
     </div>
@@ -1258,11 +1318,15 @@ async function voiceTab(body) {
     $('#out-dev').innerHTML = opt(outputs, S.cfg.audio.outputId);
     if (!inputs.some((d) => d.id === S.cfg.audio.inputId)) $('#in-dev').value = inputs[0]?.id || 'default';
     if (!outputs.some((d) => d.id === S.cfg.audio.outputId)) $('#out-dev').value = outputs[0]?.id || 'default';
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput')
+      .map((d, i) => ({ id: d.deviceId, label: d.label || `Камера ${i + 1}` }));
+    $('#cam-dev').innerHTML = cams.length ? opt(cams, S.cfg.audio.camId) : '<option value="">Камера не найдена</option>';
   };
   await fill();
   if (!$('#in-dev')) return;
   $('#in-dev').onchange = (e) => updateAudio({ inputId: e.target.value });
   $('#out-dev').onchange = (e) => updateAudio({ outputId: e.target.value });
+  $('#cam-dev').onchange = (e) => { updateAudio({ camId: e.target.value }); if (S.cam) { stopCam(true); startCam(); } };
 
   const loop = () => {
     const lvl = $('#m-lvl');
@@ -1898,6 +1962,8 @@ function updateScreenInfo() {
 }
 voice.onChange(updateScreenInfo);
 document.addEventListener('click', (e) => {
+  const fs = e.target.closest('[data-camfs]');
+  if (fs) { e.stopPropagation(); fs.closest('.tile')?.querySelector('video')?.requestFullscreen?.().catch(() => {}); return; }
   const b = e.target.closest('[data-watch]'); if (!b) return;
   e.stopPropagation();
   const id = b.dataset.watch;
@@ -1952,13 +2018,13 @@ async function runTest(T) {
     if (T.voiceMsg) { await sleep(500); await startRec(); await sleep(2500); await stopRec(true); await sleep(1500); }
     if (T.rich) {
       const first = chat(S.sel).list[0];
-      net.send({ t: 'msg', room: S.sel, text: '**Жирный**, _курсив_, ~~зачёркнутый~~ и ||спойлер||\n> цитата из Telegram', reply: first?.id });
+      net.send({ t: 'msg', room: S.sel, text: '**Жирный**, _курсив_, ~~зачёркнутый~~ и ||спойлер 🔥😂||\n> цитата из Telegram', reply: first?.id });
       await sleep(600);
       if (first) net.send({ t: 'react', room: S.sel, id: first.id, emoji: '🔥' });
       if (first) net.send({ t: 'msg', room: 'general', fwd: { room: S.sel, id: first.id } });
       await sleep(800);
     }
-    if (T.call) { await joinVoice(S.sel); }
+    if (T.call) { await joinVoice(S.sel, { video: !!T.video }); }
   }
   if (T.share) {
     await sleep(2500);
@@ -1967,7 +2033,7 @@ async function runTest(T) {
   }
   if (T.answer) {
     for (let i = 0; i < 30 && !S.ring; i++) await sleep(300);
-    if (S.ring) { await sleep(1200); $('#ring-yes').click(); }
+    if (S.ring) { await sleep(1200); $(T.video ? '#ring-vid' : '#ring-yes').click(); }
   }
   if (T.watch) {
     for (let i = 0; i < 20 && !S.watch; i++) {
@@ -1984,6 +2050,7 @@ async function runTest(T) {
   zv.test.report({
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
+    cams: [...S.camEls].map(([id, v]) => `${user(id)?.name}: ${v.videoWidth}×${v.videoHeight}`), camOn: !!S.cam,
     micLevel: Math.round(mic.level), micOpen: mic.open, sharing: !!S.share, watchers: voice.watchers(),
     dms: S.dms.map((d) => ({ with: d.with.name, unread: S.unread.get(d.id) || 0, msgs: chat(d.id).list.map((m) => (m.voice ? `голосовое ${m.voice.dur}с` : m.text)) })),
     watch: S.watch ? { info: voice.peers.get(S.watch)?.screenInfo, frames: voice.peers.get(S.watch)?.framesIn, w: $('#scr-video')?.videoWidth, h: $('#scr-video')?.videoHeight } : null, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),

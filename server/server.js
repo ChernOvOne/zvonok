@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -323,7 +323,7 @@ function broadcast(obj, except) {
   const s = JSON.stringify(obj);
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
-const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen) });
+const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam) });
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
 const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀']);
 const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id)));
@@ -342,7 +342,7 @@ function broadcastRoom(roomId, obj, except) {
 
 function leaveVoice(user) {
   const was = user.voice;
-  user.voice = null; user.screen = false;
+  user.voice = null; user.screen = false; user.cam = false;
   // звонивший положил трубку до ответа — убираем звонок у собеседника
   if (was && was.startsWith('dm_') && dms[was]) {
     const other = users.get(dms[was].who.find((x) => x !== user.id));
@@ -387,7 +387,7 @@ function handle(user, m) {
       }
       if (user.voice && user.voice !== r.id) leaveVoice(user);
       user.voice = r.id; user.muted = !!m.muted; user.deaf = !!m.deaf;
-      if (callee && callee.voice !== r.id) send(callee.ws, { t: 'ring', room: r.id, from: pub(user) });
+      if (callee && callee.voice !== r.id) send(callee.ws, { t: 'ring', room: r.id, from: pub(user), video: !!m.video });
       return broadcastPresence();
     }
     case 'leave_voice': {
@@ -407,6 +407,7 @@ function handle(user, m) {
       user.muted = !!m.muted; user.deaf = !!m.deaf;
       user.problem = PROBLEMS.has(m.problem) ? m.problem : null;
       user.screen = !!m.screen;
+      user.cam = !!m.cam;
       return broadcastPresence();
     }
     case 'speaking': {

@@ -423,10 +423,11 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 
 /* ---------- разметка ---------- */
 .mt blockquote { margin: 3px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--acc); color: var(--tx2); white-space: pre-wrap; }
-.spoiler { background: var(--line2); color: transparent; border-radius: 4px; cursor: pointer; transition: background .2s, color .2s; padding: 0 2px; }
-.spoiler * { color: transparent !important; }
-.spoiler.open { background: rgba(255, 255, 255, .07); color: inherit; cursor: text; }
-.spoiler.open * { color: inherit !important; }
+.spoiler { background: var(--line2); border-radius: 4px; cursor: pointer; transition: background .2s; padding: 0 2px; }
+/* прячем прозрачностью, а не цветом: цветные эмодзи цвет текста игнорируют */
+.spoiler .sp-in { opacity: 0; transition: opacity .2s; }
+.spoiler.open { background: rgba(255, 255, 255, .07); cursor: text; }
+.spoiler.open .sp-in { opacity: 1; }
 .mt u { text-underline-offset: 2px; }
 
 /* ---------- ответы, пересылка, реакции, статусы ---------- */
@@ -475,3 +476,23 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 .ring-no { background: var(--off); }
 .ring-yes { background: var(--voice); color: #0b1a10 !important; }
 @media (prefers-reduced-motion: reduce) { .ring-av, .msg.flash { animation: none; } }
+
+/* ---------- камера ---------- */
+.tile.has-cam { grid-column: span 2; padding: 0; overflow: hidden; aspect-ratio: 16 / 9; justify-content: flex-end; background: #000; }
+.tile-cam { position: absolute; inset: 0; }
+.tile-cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile-cam video.mirror { transform: scaleX(-1); }
+.tile.has-cam .tile-name { position: relative; margin: 0 auto 8px 8px; align-self: flex-start; background: rgba(0, 0, 0, .55); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+.tile.has-cam .tile-q { display: none; }
+.tile.has-cam.speaking { border-color: var(--voice); box-shadow: inset 0 0 0 2px var(--voice); }
+.tile.has-cam .tile-st, .tile.has-cam .tile-vol, .tile.has-cam .tile-live { z-index: 1; background: rgba(0, 0, 0, .55); border-radius: 6px; padding: 2px 6px; }
+.tile.has-cam .watch { position: absolute; bottom: 8px; right: 8px; z-index: 1; }
+.cam-fs { position: absolute; top: 8px; right: 8px; z-index: 1; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity .15s; }
+.tile.has-cam:hover .cam-fs, .cam-fs:focus-visible { opacity: 1; }
+.tile.has-cam .tile-st { right: 44px; }
+.tile-cam video:fullscreen { object-fit: contain; background: #000; }
+.tog.cam.on { color: var(--voice); background: var(--voice-soft); }
+.call-btns { display: flex; gap: 6px; margin-left: auto; }
+.join.icon-only { width: 40px; padding: 0; justify-content: center; }
+.ring-btns { gap: 30px; }
+.call-btns .join { margin-left: 0; }

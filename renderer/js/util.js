@@ -26,7 +26,7 @@ function inline(s) {
   const codes = [];
   let out = esc(s).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0001${codes.length - 1}\u0001`; });
   out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (_, p, u) => { codes.push(`\u0002${u}`); return `${p}\u0001${codes.length - 1}\u0001`; });
-  out = out.replace(/\|\|([^|\n](?:[^\n]*?[^|\n])?)\|\|/g, '<span class="spoiler" tabindex="0" title="Спойлер — нажмите, чтобы показать">$1</span>');
+  out = out.replace(/\|\|([^|\n](?:[^\n]*?[^|\n])?)\|\|/g, '<span class="spoiler" tabindex="0" title="Спойлер — нажмите, чтобы показать"><span class="sp-in">$1</span></span>');
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   out = out.replace(/__([^_\n]+)__/g, '<u>$1</u>');
   out = out.replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
