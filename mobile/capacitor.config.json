@@ -1,0 +1,16 @@
+{
+  "appId": "ru.zvonok.app",
+  "appName": "Созвон",
+  "webDir": "www",
+  "backgroundColor": "#14171c",
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

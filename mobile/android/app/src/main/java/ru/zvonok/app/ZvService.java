@@ -1,0 +1,77 @@
+package ru.zvonok.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+
+/** Держит Созвон в сети в фоне, а во время разговора — микрофон. */
+public class ZvService extends Service {
+    static final String CH = "zv_online";
+    static final int ID = 1;
+    private PowerManager.WakeLock wake;
+
+    static void ensureChannel(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel(CH, "Созвон в сети", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("Значок, пока Созвон работает в фоне");
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        boolean call = intent != null && intent.getBooleanExtra("call", false);
+        ensureChannel(this);
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = new NotificationCompat.Builder(this, CH)
+            .setSmallIcon(R.drawable.ic_stat_zv)
+            .setContentTitle(call ? "Идёт разговор" : "Созвон в сети")
+            .setContentText(call ? "Нажмите, чтобы вернуться в Созвон" : "Звонки и сообщения будут приходить")
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(call ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_SERVICE)
+            .build();
+        int type = 0;
+        if (Build.VERSION.SDK_INT >= 34) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if (call) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        } else if (Build.VERSION.SDK_INT >= 30 && call) {
+            type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
+        try {
+            ServiceCompat.startForeground(this, ID, n, type);
+        } catch (Exception e) {
+            // микрофон в фоне не разрешён (например, нет разрешения) — остаёмся просто «в сети»
+            int t = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+            try { ServiceCompat.startForeground(this, ID, n, t); } catch (Exception ignored) { stopSelf(); }
+        }
+        // во время разговора не даём процессору засыпать
+        if (call && wake == null) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zvonok:call");
+            wake.acquire(6 * 3600 * 1000L);
+        } else if (!call) releaseWake();
+        return START_NOT_STICKY;
+    }
+
+    private void releaseWake() { if (wake != null) { if (wake.isHeld()) wake.release(); wake = null; } }
+
+    @Override
+    public void onDestroy() { releaseWake(); super.onDestroy(); }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+}

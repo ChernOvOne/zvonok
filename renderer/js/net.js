@@ -1,4 +1,6 @@
 // Связь с сервером: WebSocket с переподключением и проверкой «живости».
+// На Android адрес-IP заменяется именем с настоящим сертификатом (zvMapHost задаёт мобильный мост).
+const hostOf = (h) => (globalThis.zvMapHost ? globalThis.zvMapHost(h) : h);
 export class Net {
   constructor() {
     this.handlers = new Map();
@@ -24,11 +26,11 @@ export class Net {
     this.everOnline = false;
     this._open();
   }
-  get base() { const s = this.server; return `${s.tls === false ? 'http' : 'https'}://${s.host}:${s.port}`; }
+  get base() { const s = this.server; return `${s.tls === false ? 'http' : 'https'}://${hostOf(s.host)}:${s.port}`; }
 
   _open() {
     const s = this.server;
-    const url = `${s.tls === false ? 'ws' : 'wss'}://${s.host}:${s.port}/ws`;
+    const url = `${s.tls === false ? 'ws' : 'wss'}://${hostOf(s.host)}:${s.port}/ws`;
     this._set(this.everOnline ? 'reconnecting' : 'connecting');
     let ws;
     try { ws = new WebSocket(url); } catch { return this._schedule(); }

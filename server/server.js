@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -279,7 +279,9 @@ function updateFile(req, res, u) {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, {
-      'content-type': name.endsWith('.yml') ? 'text/yaml; charset=utf-8' : 'application/octet-stream',
+      'content-type': name.endsWith('.yml') ? 'text/yaml; charset=utf-8' : name.endsWith('.json') ? 'application/json'
+        : name.endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/octet-stream',
+      ...(name.endsWith('.apk') ? { 'content-disposition': `attachment; filename="${name}"` } : {}),
       'content-length': st.size, 'cache-control': 'no-cache',
     });
     if (req.method === 'HEAD') return res.end();

@@ -1,0 +1,74 @@
+/* ---------- Android: одна колонка, список ↔ чат ---------- */
+:root { --st: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --sb: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); }
+body.mobile { font-size: 15px; -webkit-tap-highlight-color: transparent; }
+body.mobile .app { grid-template-rows: minmax(0, 1fr); padding-top: var(--st); padding-bottom: var(--sb); box-sizing: border-box; }
+body.mobile .titlebar { display: none; }
+body.mobile .main { grid-template-columns: 100%; position: relative; }
+body.mobile .side { border-right: 0; }
+body.mobile .center, body.mobile .people { display: none; }
+body.mobile.m-chat .side { display: none; }
+body.mobile.m-chat .center { display: flex; }
+body.mobile .scrim, body.mobile .welcome { inset: 0; padding-top: var(--st); padding-bottom: var(--sb); }
+body.mobile .ring { padding-top: var(--st); }
+
+/* список комнат крупнее под палец */
+body.mobile .side-head { padding-top: 14px; }
+body.mobile .room { min-height: 48px; }
+body.mobile .icon-btn { min-width: 40px; min-height: 40px; }
+
+/* шапка чата: назад и «кто в сети» */
+body.mobile .chead { padding: 0 6px 0 2px; gap: 6px; height: 54px; }
+body.mobile .chead .sub { display: none; }
+body.mobile .chead .sub.on, body.mobile .chead-av + h1 + .sub { display: block; font-size: 12px; }
+body.mobile .chead h1 { font-size: 16px; min-width: 0; }
+.m-back, .m-ppl { width: 42px; height: 42px; flex: none; display: grid; place-items: center; color: var(--tx2); border-radius: 10px; }
+.m-back svg { transform: rotate(90deg); }
+.m-ppl { order: 99; }
+body.mobile .chead .join { height: 36px; padding: 0 12px; }
+body.mobile .chead .join:not(.icon-only) { font-size: 13px; }
+
+/* люди — выезжающая панель */
+body.mobile.m-people .people { display: flex; position: fixed; z-index: 25; top: var(--st); bottom: var(--sb); right: 0; width: min(300px, 84vw); box-shadow: -20px 0 50px rgba(0, 0, 0, .5); }
+
+/* голос: панель внизу и в чате */
+body.mobile .center > .vpanel { border-top: 1px solid var(--line); }
+body.mobile .center > .vpanel { flex-direction: row; align-items: center; gap: 6px; padding: 8px 8px calc(8px); }
+body.mobile .center > .vpanel .vconn { flex: 1; min-width: 0; }
+body.mobile .center > .vpanel .live-line { display: none; }
+body.mobile .center > .vpanel .me { background: none; padding: 0; gap: 4px; flex: none; }
+body.mobile .center > .vpanel .me > .av, body.mobile .center > .vpanel .me-name, body.mobile .center > .vpanel #v-set { display: none; }
+body.mobile .center > .vpanel .vconn small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.mobile .center > .vpanel:not(:has(.vconn)) { display: none; }
+body.mobile .tog { width: 42px; height: 42px; }
+body.mobile .vconn .hang { width: 46px; height: 42px; }
+
+/* участники в голосе: плитки помельче, видео на всю ширину */
+body.mobile .stage { max-height: 52%; padding: 10px; }
+body.mobile .tiles { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+body.mobile .tile { padding: 10px 6px 8px; }
+body.mobile .tile .av { width: 44px; height: 44px; font-size: 15px; }
+body.mobile .tile.has-cam { grid-column: 1 / -1; }
+body.mobile .cam-fs { opacity: 1; }
+
+/* сообщения: действия — долгим нажатием, текст не выделяется случайно */
+body.mobile .msg { padding: 6px 12px; gap: 0 10px; -webkit-touch-callout: none; }
+body.mobile .msg .actions { display: none !important; }
+body.mobile .mt { -webkit-user-select: none; user-select: none; }
+body.mobile .tick { right: 10px; }
+body.mobile .composer { padding: 0 8px 8px; }
+body.mobile .input textarea { font-size: 16px; }
+body.mobile .jump { right: 12px; }
+
+/* окна и настройки на весь экран */
+body.mobile .dlg { width: auto; max-width: calc(100% - 24px); }
+body.mobile .settings { width: 100%; height: 100%; border-radius: 0; border: 0; grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+body.mobile .s-nav { flex-direction: row; overflow-x: auto; padding: 10px 8px; gap: 4px; border-right: 0; border-bottom: 1px solid var(--line); }
+body.mobile .s-nav .eyebrow, body.mobile .s-nav .ver { display: none; }
+body.mobile .s-nav button { white-space: nowrap; flex: none; }
+body.mobile .s-body { padding: 18px 14px 28px; }
+body.mobile .row2 { grid-template-columns: 1fr !important; }
+body.mobile .menu { max-width: calc(100vw - 16px); }
+body.mobile .react-pick { flex-wrap: wrap; }
+body.mobile .screen-view .scr-bar { flex-wrap: wrap; }
+body.mobile .side-head #m-ppl2 { margin-left: auto; }
+body.mobile.m-people::after { content: ""; position: fixed; inset: 0; z-index: 24; background: rgba(6, 7, 9, .5); }

@@ -43,6 +43,7 @@ const REACTS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉'
 const hiddenSet = (id) => new Set((S.cfg.hidden || {})[id] || []);
 const chat = (id) => { if (!S.chats.has(id)) S.chats.set(id, { list: [], more: false, loaded: false, loading: false }); return S.chats.get(id); };
 const canUse = (r) => r && (!r.locked || r.access);
+const MOBILE = !!zv.mobile;
 const fileUrl = (id, dl) => `${net.base}/f/${id}?k=${encodeURIComponent(S.filesKey)}${dl ? '&dl=1' : ''}`;
 const saveCfg = (patch) => { Object.assign(S.cfg, patch); zv.cfgSet(patch); };
 const saveReadSoon = U.debounce(() => zv.cfgSet({ lastRead: S.cfg.lastRead }), 800);
@@ -233,12 +234,13 @@ async function selectRoom(id) {
   if (S.sel !== id) { cancelEdit(); S.typing.delete(id); }
   S.sel = id;
   saveCfg({ lastRoom: id });
+  if (MOBILE) mobileView('chat');
   const c = chat(id);
   if (!c.loaded && !c.loading && canUse(room(id))) loadHistory(id);
   markRead(id);
   renderAll();
   renderFeed('bottom');
-  if (!S.test) $('#msg').focus();
+  if (!S.test && !MOBILE) $('#msg').focus();
 }
 function loadHistory(id, before) {
   const c = chat(id);
@@ -282,6 +284,7 @@ async function joinVoice(id, { video = false } = {}) {
   sendState();
   sounds.join();
   S.joining = false;
+  zv.inCall?.(true);
   voice.sync(S.users);
   if (r.dm) startCalling(r);
   renderAll();
@@ -292,6 +295,7 @@ function leaveVoice(silent) {
   net.send({ t: 'leave_voice' });
   stopShare(true); closeWatch(); stopCam(true);
   stopCalling();
+  zv.inCall?.(false);
   voice.stop();
   S.voiceRoom = null;
   mic.unuse('voice');
@@ -401,7 +405,7 @@ function renderDms() {
     return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="Личный чат: ${esc(r.name)}">
       <span class="dm-av${r.online ? ' on' : ''}">${avatar(r.with, 30)}</span>
       <span class="room-name">${esc(r.name)}<small>${S.voiceRoom === r.id ? 'звонок' : S.users.some((u) => u.id === r.with.id && u.voice === r.id) ? 'звонит вам' : r.online ? 'в сети' : esc(U.fmtSeen(dmById(r.id)?.with.lastSeen).replace('был(а) в сети ', ''))}</small></span>${badge}</div>`;
-  }).join('') : '<div class="dm-empty">Нажмите на человека в списке справа, чтобы написать ему лично</div>';
+  }).join('') : `<div class="dm-empty">${MOBILE ? 'Нажмите на значок людей вверху и выберите человека, чтобы написать ему лично' : 'Нажмите на человека в списке справа, чтобы написать ему лично'}</div>`;
 }
 function openDm(uid) {
   if (uid === S.me.id) return;
@@ -412,6 +416,21 @@ function openDm(uid) {
 }
 
 function renderHeader() {
+  renderHeader0();
+  if (!MOBILE) return;
+  const h = $('#chead');
+  h.insertAdjacentHTML('afterbegin', `<button type="button" class="m-back" id="m-back" aria-label="Назад">${icon('chevron', 20, 2.2)}</button>`);
+  h.insertAdjacentHTML('beforeend', `<button type="button" class="m-ppl" id="m-ppl" aria-label="Кто в сети">${icon('users', 19)}</button>`);
+  $('#m-back').onclick = () => mobileView('list');
+  $('#m-ppl').onclick = () => document.body.classList.toggle('m-people');
+}
+function mobileView(v) {
+  document.body.classList.toggle('m-chat', v === 'chat');
+  document.body.classList.remove('m-people');
+  const vp = $('#vpanel');
+  (v === 'chat' ? $('#center') : $('.side')).append(vp);
+}
+function renderHeader0() {
   const r = room(S.sel);
   if (!r) { $('#chead').innerHTML = ''; return; }
   if (r.dm) {
@@ -555,7 +574,7 @@ function renderVpanel() {
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
     vc = `<div class="vconn${wait ? ' wait' : ''}"><div><b>${pingBars(wait ? 0 : rtt)}${label}</b><small>${esc(sub)}</small></div>
       <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
-      <button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>
+      ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
       <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>
       ${S.share ? `<div class="live-line"><i></i>Вы показываете экран · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
@@ -605,7 +624,7 @@ function renderComposer() {
   const r = room(S.sel);
   const ok = r && canUse(r);
   $('#composer').hidden = !ok;
-  $('#msg').placeholder = r ? (r.dm ? `Написать ${r.name} — Enter отправить, Shift+Enter новая строка` : `Написать в «${r.name}» — Enter отправить, Shift+Enter новая строка`) : '';
+  $('#msg').placeholder = MOBILE ? (r ? 'Сообщение' : '') : r ? (r.dm ? `Написать ${r.name} — Enter отправить, Shift+Enter новая строка` : `Написать в «${r.name}» — Enter отправить, Shift+Enter новая строка`) : '';
 }
 
 // ---------- лента ----------
@@ -950,6 +969,7 @@ function showRing(m) {
   hideRing();
   S.ring = { room: m.room, from: m.from };
   sounds.ringtone(true);
+  zv.ring?.(m.from.name, m.video);
   zv.showWindow(); zv.attention();
   const el = document.createElement('div');
   el.className = 'ring'; el.id = 'ring';
@@ -981,6 +1001,7 @@ function hideRing() {
   clearTimeout(S.ring.timer);
   sounds.ringtone(false);
   S.ring = null;
+  zv.ringEnd?.();
   $('#ring')?.remove();
 }
 function missedCall(roomId, from) {
@@ -1440,25 +1461,29 @@ async function appTab(body) {
   const ver = await zv.version();
   body.innerHTML = `<h2>Приложение</h2>
     <div class="switches">
-      <div class="sw"><div>Запускать вместе с Windows<small>Созвон стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
-      <div class="sw"><div>Сворачивать в трей при закрытии<small>Крестик прячет окно, голос продолжает работать. Выйти — через значок в трее</small></div>${tg('ap-tray', ap.tray !== false)}</div>
+      ${MOBILE ? `<div class="sw"><div>Оставаться в сети в фоне<small>Звонки и сообщения приходят, даже когда Созвон свёрнут. В шторке будет значок Созвона</small></div>${tg('ap-bg', ap.background !== false)}</div>`
+        : `<div class="sw"><div>Запускать вместе с Windows<small>Созвон стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
+      <div class="sw"><div>Сворачивать в трей при закрытии<small>Крестик прячет окно, голос продолжает работать. Выйти — через значок в трее</small></div>${tg('ap-tray', ap.tray !== false)}</div>`}
       <div class="sw"><div>Уведомления о сообщениях<small>Когда окно неактивно</small></div>${tg('ap-notify', ap.notify !== false)}</div>
     </div>
     <div class="group"><span class="lbl">Громкость участников</span>
       <div><button type="button" class="btn" id="ap-vol">Сбросить всем на 100%</button></div></div>
     <div class="group"><span class="lbl">Обновления</span>
       <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button><button type="button" class="btn small primary" id="upd-now" ${S.updReady ? '' : 'hidden'}>Установить сейчас</button></div>
-      <span class="hint">Новые версии ставятся сами. Если вы в голосе — после выхода из него.</span></div>
+      <span class="hint">${MOBILE ? 'Когда выходит новая версия, Созвон предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы в голосе — после выхода из него.'}</span></div>
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
   $('#upd-now').onclick = installNow;
   const setApp = (p) => saveCfg({ app: { ...(S.cfg.app || {}), ...p } });
-  bindTg('ap-auto', async (v) => { setApp({ autostart: v }); await zv.setAutostart(v); });
-  bindTg('ap-tray', (v) => setApp({ tray: v }));
+  if (MOBILE) bindTg('ap-bg', (v) => { setApp({ background: v }); zv.setBackground?.(v); });
+  else {
+    bindTg('ap-auto', async (v) => { setApp({ autostart: v }); await zv.setAutostart(v); });
+    bindTg('ap-tray', (v) => setApp({ tray: v }));
+  }
   bindTg('ap-notify', (v) => { setApp({ notify: v }); if (v && Notification.permission === 'default') Notification.requestPermission(); });
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
-const TABS = [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab], ['app', 'Приложение', appTab]];
+const TABS = [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab], ['app', 'Приложение', appTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
   openModal(`<div class="settings" role="dialog" aria-label="Настройки">
@@ -1726,6 +1751,10 @@ function wireStatic() {
   $('#attach').innerHTML = icon('clip', 18);
   $('#send').innerHTML = icon('send', 18, 2.4);
   $('#add-room').onclick = newRoomDialog;
+  if (MOBILE) {
+    $('#add-room').insertAdjacentHTML('beforebegin', `<button class="icon-btn" id="m-ppl2" type="button" title="Кто в сети">${icon('users', 18)}</button>`);
+    $('#m-ppl2').onclick = () => document.body.classList.add('m-people');
+  }
   $('#attach').onclick = () => $('#file-in').click();
   $('#file-in').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
   $('#send').onclick = send;
@@ -1755,6 +1784,7 @@ function wireStatic() {
   $('#dms').onclick = (e) => { const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room); };
   $('#dms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
   $('#people').onclick = (e) => { const p = e.target.closest('[data-dm]'); if (p) openDm(p.dataset.dm); };
+  if (MOBILE) document.addEventListener('click', (e) => { if (document.body.classList.contains('m-people') && !e.target.closest('#people, #m-ppl, #m-ppl2')) { e.stopPropagation(); document.body.classList.remove('m-people'); } }, true);
   $('#rec').innerHTML = icon('mic', 18);
   $('#rec').onclick = () => (S.rec ? stopRec(false) : startRec());
   $('#rooms').ondblclick = (e) => { const r = e.target.closest('[data-room]'); if (r && !e.target.closest('button')) joinVoice(r.dataset.room); };
@@ -1988,6 +2018,11 @@ zv.onUpdate((d) => {
   if (d.state === 'none') S.updInfo = 'Установлена последняя версия';
   if (d.state === 'checking') S.updInfo = 'Проверяю…';
   if (d.state === 'error') S.updInfo = 'Не удалось проверить обновления';
+  if (d.state === 'available') {
+    S.updAvail = d.version;
+    S.updInfo = `Вышла версия ${d.version}`;
+    if (!S.updToasted) { S.updToasted = true; toast(`Вышла новая версия Созвона: ${d.version}`, 'ok', { label: 'Скачать', fn: () => zv.updates.install() }, 15000); }
+  }
   if (d.state === 'ready') {
     S.updReady = d.version;
     S.updInfo = S.voiceRoom ? `Версия ${d.version} скачана — установится, когда выйдете из голоса` : `Версия ${d.version} скачана`;
@@ -1998,7 +2033,7 @@ zv.onUpdate((d) => {
     maybeInstallUpdate();
   }
   const el = $('#upd-info'); if (el) el.textContent = S.updInfo;
-  const nb = $('#upd-now'); if (nb) nb.hidden = !S.updReady;
+  const nb = $('#upd-now'); if (nb) { nb.hidden = !S.updReady && !S.updAvail; if (S.updAvail) nb.textContent = 'Скачать'; }
 });
 function installNow() { if (S.voiceRoom) leaveVoice(true); stopShare(true); zv.updates.install(); }
 setInterval(maybeInstallUpdate, 15000);
@@ -2081,6 +2116,15 @@ async function boot() {
     saveCfg({ profile: { id: S.test.id || U.uid(), name: S.test.name || 'Тест', color: S.test.color || U.COLORS[0] }, server: U.parseInvite(S.test.invite) });
   }
   zv.onInvite(acceptInvite);
+  zv.onBack?.(() => {
+    if (!$('#menu').hidden) { closeMenu(); return true; }
+    if (!$('#modal').hidden) { closeModal(); return true; }
+    if (S.watch) { closeWatch(); return true; }
+    if (document.body.classList.contains('m-people')) { document.body.classList.remove('m-people'); return true; }
+    if (document.body.classList.contains('m-chat')) { mobileView('list'); return true; }
+    return false;
+  });
+  if (MOBILE) document.body.classList.add('mobile');
   const inv = S.test ? null : await zv.takeInvite();
   if (!S.cfg.profile || !S.cfg.server) { showWelcome(); renderTitle(); if (inv) acceptInvite(inv); return; }
   start();

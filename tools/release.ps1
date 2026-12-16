@@ -23,15 +23,20 @@ if (-not $NoBuild) {
   $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
   npx electron-builder --win nsis --x64
   if ($LASTEXITCODE) { throw 'Сборка не удалась' }
+  # Android: тот же интерфейс в APK (нужны Android SDK и ключ подписи в ~/.zvonok)
+  node mobile\build.mjs
+  if ($LASTEXITCODE) { throw 'Сборка APK не удалась' }
 }
 $exe = "dist\Zvonok-Setup-$v.exe"
-$files = @($exe, "$exe.blockmap", 'dist\latest.yml')
+$apk = "dist\Zvonok-$v.apk"
+[IO.File]::WriteAllText("$root\dist\android.json", "{`"version`":`"$v`",`"file`":`"Zvonok-$v.apk`"}", [Text.UTF8Encoding]::new($false))
+$files = @($exe, "$exe.blockmap", 'dist\latest.yml', $apk)
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Нет файла $f" } }
 
 # GitHub: релиз с установщиком (ссылка для друзей + запасной источник обновлений)
 if (-not $Notes) { $Notes = "Созвон $v" }
 $notesFile = Join-Path $env:TEMP "zv-notes-$v.md"
-[IO.File]::WriteAllText($notesFile, "$Notes`n`n**Установка:** скачайте ``Zvonok-Setup-$v.exe`` ниже и запустите. Уже установленные приложения обновятся сами.`n", [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($notesFile, "$Notes`n`n**Установка на Windows:** скачайте ``Zvonok-Setup-$v.exe`` ниже и запустите.`n**На Android:** скачайте ``Zvonok-$v.apk`` на телефоне и откройте (разрешите установку из браузера).`nУже установленные приложения обновятся сами.`n", [Text.UTF8Encoding]::new($false))
 git tag -f $tag | Out-Null
 $ErrorActionPreference = 'Continue'
 git push -f origin $tag *> $null
@@ -41,7 +46,7 @@ if ($LASTEXITCODE) { throw 'Не удалось создать релиз на G
 # Сервер: основной источник обновлений
 if (-not $NoServer) {
   ssh -o BatchMode=yes $Server 'mkdir -p /tmp/zv-upd && rm -f /tmp/zv-upd/*'
-  scp -q -o BatchMode=yes @files "${Server}:/tmp/zv-upd/"
+  scp -q -o BatchMode=yes @files 'dist\android.json' "${Server}:/tmp/zv-upd/"
   ssh -o BatchMode=yes $Server @'
 set -e
 D=/var/lib/zvonok/update
@@ -49,6 +54,7 @@ mkdir -p $D
 mv /tmp/zv-upd/* $D/
 chown -R zvonok:zvonok $D
 cd $D && ls -t Zvonok-Setup-*.exe 2>/dev/null | tail -n +3 | while read f; do rm -f "$f" "$f.blockmap"; done
+ls -t Zvonok-*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
 ls -la $D | tail -n +2
 '@
 }

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Созвон</string>
+    <string name="title_activity_main">Созвон</string>
+    <string name="package_name">ru.zvonok.app</string>
+    <string name="custom_url_scheme">ru.zvonok.app</string>
+</resources>

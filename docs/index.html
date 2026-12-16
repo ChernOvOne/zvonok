@@ -82,7 +82,7 @@
       <h1>Голос, чат и файлы для своей компании</h1>
       <p>Работает через ваш собственный недорогой сервер. Чтобы войти, попросите у друга ссылку-приглашение.</p>
       <div class="actions">
-        <a class="btn primary" href="https://github.com/ChernOvOne/zvonok/releases/latest">Скачать для Windows</a>
+        <a class="btn primary" id="dl2" href="https://github.com/ChernOvOne/zvonok/releases/latest">Скачать для Windows</a>
         <a class="btn" href="https://github.com/ChernOvOne/zvonok#readme">Как поставить свой сервер</a>
       </div>
     </div>
@@ -92,8 +92,21 @@
 </main>
 <script>
 (function () {
+  var android = /Android/i.test(navigator.userAgent);
+  var ext = android ? /\.apk$/i : /\.exe$/i;
+  var dlLabel = android ? 'Скачать для Android' : 'Скачать для Windows';
+  function fixDl(el) {
+    if (!el) return;
+    el.lastChild.textContent = dlLabel;
+    fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest')
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var a = (j.assets || []).filter(function (x) { return ext.test(x.name); })[0];
+        if (a) el.href = a.browser_download_url;
+      }).catch(function () {});
+  }
   var m = /ZV1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
-  if (!m) { document.getElementById('plain').hidden = false; return; }
+  if (!m) { document.getElementById('plain').hidden = false; fixDl(document.getElementById('dl2')); return; }
   var code = m[0];
   var link = location.origin + location.pathname + '#' + code;
   var appUrl = 'zvonok://join/' + code;
@@ -103,13 +116,9 @@
   var msg = document.getElementById('msg');
   open.href = appUrl;
 
-  // прямая ссылка на установщик последней версии
-  fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest')
-    .then(function (r) { return r.json(); })
-    .then(function (j) {
-      var a = (j.assets || []).filter(function (x) { return /\.exe$/i.test(x.name); })[0];
-      if (a) dl.href = a.browser_download_url;
-    }).catch(function () {});
+  // прямая ссылка на установщик последней версии (на телефоне — APK)
+  fixDl(dl);
+  if (android) document.querySelector('#invited ol li').innerHTML = 'Нет Созвона? <b>Скачайте</b> APK и откройте его — телефон попросит разрешить установку из браузера.';
 
   // при скачивании кладём приглашение в буфер: Созвон подхватит его при первом запуске
   dl.addEventListener('click', function () {
