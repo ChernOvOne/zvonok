@@ -1,0 +1,42 @@
+'use strict';
+// Мост между окном и главным процессом: только нужные приложению вызовы.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const on = (ch, cb) => {
+  const f = (_e, d) => cb(d);
+  ipcRenderer.on(ch, f);
+  return () => ipcRenderer.removeListener(ch, f);
+};
+
+contextBridge.exposeInMainWorld('zv', {
+  cfgGet: () => ipcRenderer.invoke('cfg:get'),
+  cfgSet: (patch) => ipcRenderer.invoke('cfg:set', patch),
+  version: () => ipcRenderer.invoke('app:version'),
+  openExternal: (url) => ipcRenderer.send('open:external', url),
+  copy: (text) => ipcRenderer.send('clip:write', text),
+  download: (url, name) => ipcRenderer.invoke('file:download', { url, name }),
+  showFile: (p) => ipcRenderer.send('file:show', p),
+  openFile: (p) => ipcRenderer.send('file:open', p),
+  onDownload: (cb) => on('dl', cb),
+  attention: () => ipcRenderer.send('win:attention'),
+  showWindow: () => ipcRenderer.send('win:show'),
+  setUnread: (n) => ipcRenderer.send('win:unread', n),
+  setAutostart: (v) => ipcRenderer.invoke('app:autostart', v),
+  hotkeys: {
+    set: (b) => ipcRenderer.invoke('hk:set', b),
+    bind: () => ipcRenderer.invoke('hk:bind'),
+    cancel: () => ipcRenderer.send('hk:cancel'),
+  },
+  onHotkey: (cb) => on('hk', cb),
+  updates: {
+    config: (base, key) => ipcRenderer.invoke('upd:config', { base, key }),
+    check: () => ipcRenderer.invoke('upd:check'),
+    install: () => ipcRenderer.send('upd:install'),
+  },
+  onUpdate: (cb) => on('upd', cb),
+  test: {
+    cfg: () => ipcRenderer.invoke('test:cfg'),
+    report: (d) => ipcRenderer.send('test:report', d),
+    shot: (file) => ipcRenderer.invoke('test:shot', file),
+  },
+});

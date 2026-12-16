@@ -1,0 +1,349 @@
+'use strict';
+// Созвон — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
+// глобальные клавиши (нажми-и-говори работает и в играх), загрузки, настройки.
+const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+
+const TEST = process.env.ZV_TEST ? JSON.parse(process.env.ZV_TEST) : null;
+if (process.env.ZV_USERDATA) app.setPath('userData', process.env.ZV_USERDATA);
+if (TEST && TEST.fakeMedia !== false) {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+}
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,CalculateNativeWinOcclusion');
+app.setAppUserModelId('ru.zvonok.app');
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'app',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+}]);
+
+const ROOT = path.join(__dirname, 'renderer');
+const ICON = path.join(ROOT, 'img', 'icon.png');
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json',
+};
+
+let win = null;
+let tray = null;
+let quitting = false;
+
+// ---------- настройки ----------
+const cfgPath = () => path.join(app.getPath('userData'), 'config.json');
+let cfg = {};
+function loadCfg() {
+  try { cfg = JSON.parse(fs.readFileSync(cfgPath(), 'utf8')); } catch { cfg = {}; }
+  if (TEST && TEST.reset) cfg = {};
+}
+let saveTimer = null;
+function saveCfgSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveCfgNow, 400);
+}
+function saveCfgNow() {
+  clearTimeout(saveTimer);
+  try {
+    fs.mkdirSync(path.dirname(cfgPath()), { recursive: true });
+    fs.writeFileSync(cfgPath() + '.tmp', JSON.stringify(cfg, null, 1));
+    fs.renameSync(cfgPath() + '.tmp', cfgPath());
+  } catch (e) { console.error('config', e.message); }
+}
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+function mergeCfg(patch) {
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v === null) delete cfg[k];
+    else cfg[k] = isObj(v) && isObj(cfg[k]) ? { ...cfg[k], ...v } : v;
+  }
+  saveCfgSoon();
+}
+
+// ---------- окно ----------
+function showWin() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+}
+function saveBounds() {
+  if (!win || win.isMinimized()) return;
+  const b = win.getNormalBounds();
+  cfg.window = { x: b.x, y: b.y, w: b.width, h: b.height, max: win.isMaximized() };
+  saveCfgSoon();
+}
+function createWindow() {
+  const b = cfg.window || {};
+  win = new BrowserWindow({
+    width: b.w || 1240, height: b.h || 800, x: b.x, y: b.y,
+    minWidth: 900, minHeight: 580,
+    backgroundColor: '#0f1115', show: false, title: 'Созвон', icon: ICON,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0f1115', symbolColor: '#a4aab6', height: 38 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false,
+      backgroundThrottling: false, spellcheck: false,
+    },
+  });
+  if (b.max) win.maximize();
+  win.loadURL('app://zvonok/index.html');
+  win.once('ready-to-show', () => {
+    if (TEST && TEST.hidden) return;
+    if (!process.argv.includes('--hidden')) win.show();
+  });
+  win.on('close', (e) => {
+    saveBounds();
+    if (!quitting && !TEST && (cfg.app || {}).tray !== false) { e.preventDefault(); win.hide(); }
+  });
+  win.on('resize', () => saveBoundsSoon());
+  win.on('move', () => saveBoundsSoon());
+  win.on('focus', () => win.flashFrame(false));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://zvonok/')) e.preventDefault(); });
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12' && !app.isPackaged) win.webContents.toggleDevTools();
+    if (input.type === 'keyDown' && input.control && input.shift && input.key.toLowerCase() === 'i' && !app.isPackaged) win.webContents.toggleDevTools();
+  });
+  if (TEST) {
+    win.webContents.on('console-message', (e) => {
+      if (e.level === 'warning' || e.level === 'error') console.log(`[${TEST.name || 'renderer'}] ${e.message}`);
+    });
+  }
+}
+let boundsTimer = null;
+function saveBoundsSoon() { clearTimeout(boundsTimer); boundsTimer = setTimeout(saveBounds, 800); }
+
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'img', 'tray.png')));
+  tray.setToolTip('Созвон');
+  const menu = Menu.buildFromTemplate([
+    { label: 'Открыть Созвон', click: showWin },
+    { label: 'Микрофон вкл/выкл', click: () => send('hk', { action: 'mute', down: true, toggle: true }) },
+    { label: 'Звук вкл/выкл', click: () => send('hk', { action: 'deaf', down: true, toggle: true }) },
+    { type: 'separator' },
+    { label: 'Выйти', click: () => { quitting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('click', showWin);
+}
+function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
+
+// ---------- глобальные клавиши ----------
+let hook = null;
+let hookRunning = false;
+let binds = {};
+let bindResolve = null;
+const held = new Set();
+const KEY_NAMES = {
+  Space: 'Пробел', Backquote: '` ~', CapsLock: 'Caps Lock', Ctrl: 'Левый Ctrl', CtrlRight: 'Правый Ctrl',
+  Alt: 'Левый Alt', AltRight: 'Правый Alt', Shift: 'Левый Shift', ShiftRight: 'Правый Shift', Tab: 'Tab',
+  Enter: 'Enter', Backspace: 'Backspace', Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End',
+  PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  Meta: 'Win', MetaRight: 'Правый Win',
+};
+function keyName(type, code) {
+  if (type === 'mouse') return { 3: 'Колёсико мыши', 4: 'Мышь 4', 5: 'Мышь 5' }[code] || `Мышь ${code}`;
+  const n = Object.entries(hook.UiohookKey).find(([, c]) => c === code)?.[0] || `Клавиша ${code}`;
+  return KEY_NAMES[n] || n.replace(/^Numpad/, 'Num ');
+}
+function hookNeeded() { return !!bindResolve || Object.values(binds).some(Boolean); }
+function updateHook() {
+  try {
+    if (!hook) {
+      hook = require('uiohook-napi');
+      hook.uIOhook.on('keydown', (e) => onDown('key', e.keycode));
+      hook.uIOhook.on('keyup', (e) => onUp('key', e.keycode));
+      hook.uIOhook.on('mousedown', (e) => onDown('mouse', e.button));
+      hook.uIOhook.on('mouseup', (e) => onUp('mouse', e.button));
+    }
+    if (hookNeeded() && !hookRunning) { hook.uIOhook.start(); hookRunning = true; }
+    if (!hookNeeded() && hookRunning) { hook.uIOhook.stop(); hookRunning = false; held.clear(); }
+  } catch (e) { console.error('hotkeys', e.message); }
+}
+function onDown(type, code) {
+  if (bindResolve) {
+    if (type === 'mouse' && code <= 2) return; // левый/правый клик не назначаем
+    const r = bindResolve; bindResolve = null;
+    if (type === 'key' && code === hook.UiohookKey.Escape) r(null);
+    else r({ type, code, name: keyName(type, code) });
+    setTimeout(updateHook, 0);
+    return;
+  }
+  for (const [action, b] of Object.entries(binds)) {
+    if (b && b.type === type && b.code === code && !held.has(action)) {
+      held.add(action); send('hk', { action, down: true });
+    }
+  }
+}
+function onUp(type, code) {
+  for (const [action, b] of Object.entries(binds)) {
+    if (b && b.type === type && b.code === code && held.has(action)) {
+      held.delete(action); send('hk', { action, down: false });
+    }
+  }
+}
+
+// ---------- автообновление: сначала свой сервер, если недоступен — GitHub Releases ----------
+const GITHUB_FEED = { provider: 'github', owner: 'ChernOvOne', repo: 'zvonok' };
+let updater = null;
+let updFeeds = [];
+let updTimer = null;
+let updBusy = false;
+let updReady = null;
+function updSend(d) { send('upd', d); }
+async function checkUpdates() {
+  if (!updater || updBusy || updReady) return;
+  updBusy = true;
+  try {
+    for (const feed of updFeeds) {
+      try {
+        updater.setFeedURL(feed.cfg);
+        updater.requestHeaders = feed.headers || null;
+        const r = await updater.checkForUpdates();
+        if (!r || !r.isUpdateAvailable) return updSend({ state: 'none', from: feed.name });
+        updSend({ state: 'downloading', version: r.updateInfo.version, from: feed.name });
+        await updater.downloadUpdate();
+        return; // дальше — событие update-downloaded
+      } catch (e) {
+        console.error('update', feed.name, e && e.message);
+      }
+    }
+    updSend({ state: 'error' });
+  } finally { updBusy = false; }
+}
+function setupUpdater(base, key) {
+  if (!app.isPackaged) return false;
+  if (!updater) {
+    updater = require('electron-updater').autoUpdater;
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = true;
+    updater.disableDifferentialDownload = true;
+    updater.allowDowngrade = false;
+    updater.logger = null;
+    updater.on('download-progress', (p) => updSend({ state: 'progress', pct: Math.round(p.percent) }));
+    updater.on('update-downloaded', (i) => { updReady = i.version; updSend({ state: 'ready', version: i.version }); });
+  }
+  updFeeds = [];
+  if (base && key) updFeeds.push({ name: 'server', cfg: { provider: 'generic', url: `${base}/update` }, headers: { 'x-zv-key': key } });
+  updFeeds.push({ name: 'github', cfg: GITHUB_FEED, headers: null });
+  setTimeout(checkUpdates, 5000);
+  clearInterval(updTimer);
+  updTimer = setInterval(checkUpdates, 2 * 3600e3);
+  return true;
+}
+function installUpdate() {
+  if (!updater || !updReady) return;
+  quitting = true;
+  try { if (hookRunning) hook.uIOhook.stop(); } catch { /* */ }
+  saveCfgNow();
+  updater.quitAndInstall(true, true); // тихая установка и перезапуск
+}
+
+// ---------- IPC ----------
+const pendingDl = new Map();
+let dlSeq = 0;
+function wireIpc() {
+  ipcMain.handle('cfg:get', () => cfg);
+  ipcMain.handle('cfg:set', (_e, patch) => { mergeCfg(patch); return true; });
+  ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.on('open:external', (_e, url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url); });
+  ipcMain.on('win:show', showWin);
+  ipcMain.on('win:attention', () => { if (win && !win.isFocused()) win.flashFrame(true); });
+  ipcMain.on('win:unread', (_e, n) => {
+    if (tray) tray.setToolTip(n ? `Созвон — непрочитанных: ${n}` : 'Созвон');
+  });
+  ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
+  ipcMain.handle('app:autostart', (_e, on) => {
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
+    return app.getLoginItemSettings().openAtLogin;
+  });
+  ipcMain.handle('hk:set', (_e, b) => { binds = b || {}; held.clear(); updateHook(); return true; });
+  ipcMain.handle('hk:bind', () => new Promise((resolve) => {
+    if (bindResolve) bindResolve(null);
+    bindResolve = resolve;
+    updateHook();
+    setTimeout(() => { if (bindResolve === resolve) { bindResolve = null; resolve(null); updateHook(); } }, 15000);
+  }));
+  ipcMain.on('hk:cancel', () => { if (bindResolve) { const r = bindResolve; bindResolve = null; r(null); updateHook(); } });
+  ipcMain.handle('file:download', (_e, { url, name }) => {
+    const id = ++dlSeq;
+    pendingDl.set(url, { id, name: String(name || 'file') });
+    win.webContents.downloadURL(url);
+    return id;
+  });
+  ipcMain.on('file:show', (_e, p) => { if (p) shell.showItemInFolder(p); });
+  ipcMain.on('file:open', (_e, p) => { if (p) shell.openPath(p); });
+
+  ipcMain.handle('upd:config', (_e, d) => setupUpdater(d && d.base, d && d.key));
+  ipcMain.handle('upd:check', () => { checkUpdates(); return true; });
+  ipcMain.on('upd:install', installUpdate);
+
+  ipcMain.handle('test:cfg', () => TEST);
+  ipcMain.on('test:report', async (_e, data) => {
+    if (TEST && TEST.out) await fsp.writeFile(TEST.out, JSON.stringify(data, null, 1));
+    if (!TEST || !TEST.stay) { quitting = true; app.quit(); }
+  });
+  ipcMain.handle('test:shot', async (_e, file) => {
+    if (!TEST) return false;
+    const img = await win.webContents.capturePage();
+    await fsp.writeFile(file, img.toPNG());
+    return true;
+  });
+}
+
+// ---------- запуск ----------
+if (!app.requestSingleInstanceLock() && !TEST) {
+  app.quit();
+} else {
+  app.on('second-instance', showWin);
+  app.whenReady().then(() => {
+    loadCfg();
+    const ses = session.defaultSession;
+
+    // доверяем только сертификату своего сервера (отпечаток из кода приглашения);
+    // то же правило — для сессии, через которую качаются обновления
+    const verify = (req, cb) => {
+      const s = cfg.server;
+      if (s && s.fp && req.hostname === s.host) return cb(req.certificate.fingerprint === s.fp ? 0 : -2);
+      cb(-3);
+    };
+    ses.setCertificateVerifyProc(verify);
+    session.fromPartition('electron-updater', { cache: false }).setCertificateVerifyProc(verify);
+    const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection']);
+    ses.setPermissionRequestHandler((_wc, perm, cb, details) => {
+      if (perm === 'media') return cb(!details.mediaTypes || details.mediaTypes.every((t) => t === 'audio'));
+      cb(allowed.has(perm));
+    });
+    ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
+    ses.on('will-download', (_e, item) => {
+      const meta = pendingDl.get(item.getURL()) || { id: ++dlSeq, name: item.getFilename() };
+      pendingDl.delete(item.getURL());
+      item.setSaveDialogOptions({ title: 'Сохранить файл', defaultPath: path.join(app.getPath('downloads'), meta.name) });
+      item.on('updated', () => send('dl', { id: meta.id, name: meta.name, state: 'progress', got: item.getReceivedBytes(), total: item.getTotalBytes() }));
+      item.once('done', (_ev, state) => send('dl', { id: meta.id, name: meta.name, state, path: item.getSavePath() }));
+    });
+
+    protocol.handle('app', async (req) => {
+      const u = new URL(req.url);
+      let p = decodeURIComponent(u.pathname);
+      if (p === '/' || !p) p = '/index.html';
+      const file = path.normalize(path.join(ROOT, p));
+      if (!file.startsWith(ROOT + path.sep)) return new Response('forbidden', { status: 403 });
+      try {
+        const buf = await fsp.readFile(file);
+        return new Response(buf, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
+      } catch { return new Response('not found', { status: 404 }); }
+    });
+
+    Menu.setApplicationMenu(null);
+    wireIpc();
+    createWindow();
+    if (!TEST) createTray();
+  });
+  app.on('before-quit', () => { quitting = true; saveBounds(); saveCfgNow(); if (hookRunning) try { hook.uIOhook.stop(); } catch { /* */ } });
+  app.on('window-all-closed', () => app.quit());
+}

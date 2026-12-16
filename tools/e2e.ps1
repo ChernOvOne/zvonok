@@ -1,0 +1,41 @@
+﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
+#   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
+# Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$out = Join-Path $env:TEMP 'zv-e2e'
+Remove-Item $out -Recurse -Force -EA 0; New-Item -ItemType Directory $out -Force | Out-Null
+$srv = $null
+if (-not $Invite) {
+  $env:ZV_PORT = '8790'; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"
+  $srv = Start-Process node -ArgumentList "`"$root\server\server.js`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\server.log" -RedirectStandardError "$out\server.err"
+  Start-Sleep 1.5
+  $json = '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123"}'
+  $Invite = 'ZV1.' + ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)).TrimEnd('=').Replace('+', '-').Replace('/', '_'))
+}
+$electron = if ($Exe) { $Exe } else { Join-Path $root 'node_modules\electron\dist\electron.exe' }
+$appArg = if ($Exe) { '--zv-test' } else { "`"$root`"" }
+$procs = @()
+foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Привет из автотеста' }, @{ n = 'Петя'; id = 'testBBBBBB01'; c = '#6fb6ff'; msg = '' })) {
+  $t = @{ invite = $Invite; name = $u.n; id = $u.id; color = $u.c; room = 'Общая'; join = $true; duration = $Seconds * 1000; reset = $true
+    out = "$out\$($u.id).json"; shot = "$out\$($u.id).png"; relay = [bool]$Relay }
+  if ($u.msg) { $t.msg = $u.msg }
+  if ($Settings -and $u.id -eq 'testAAAAAA01') { $t.settings = $Settings }
+  $env:ZV_TEST = ($t | ConvertTo-Json -Compress)
+  $env:ZV_USERDATA = "$out\profile-$($u.id)"
+  $procs += Start-Process $electron -ArgumentList $appArg -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($u.id).log" -RedirectStandardError "$out\$($u.id).err"
+  Start-Sleep 1
+}
+Remove-Item Env:ZV_TEST, Env:ZV_USERDATA -EA 0
+$deadline = (Get-Date).AddSeconds($Seconds + 40)
+while ((Get-Date) -lt $deadline -and ($procs | ? { -not $_.HasExited })) { Start-Sleep 1 }
+$procs | ? { -not $_.HasExited } | % { Stop-Process -Id $_.Id -Force }
+if ($srv) { Stop-Process -Id $srv.Id -Force -EA 0 }
+foreach ($id in 'testAAAAAA01', 'testBBBBBB01') {
+  "===== $id"
+  if (Test-Path "$out\$id.json") { Get-Content "$out\$id.json" -Raw -Encoding UTF8 } else { 'НЕТ ОТЧЁТА' }
+  $log = Get-Content "$out\$id.log", "$out\$id.err" -EA 0 -Encoding UTF8 | ? { $_ -and $_ -notmatch 'DevTools|GPU process|gpu_|Autofill|dbus' }
+  if ($log) { '--- лог:'; $log | Select -First 25 }
+}
+"скриншоты: $out"

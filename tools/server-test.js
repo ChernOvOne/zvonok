@@ -102,11 +102,44 @@ function client(id, name, p = pass) {
   a.send({ t: 'room_create', name: 'Тестовая' });
   const rm = await b.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.name === 'Тестовая'));
   const tr = rm.rooms.find((r) => r.name === 'Тестовая');
-  b.send({ t: 'room_rename', id: tr.id, name: 'Тест-2' });
+  b.send({ t: 'room_update', id: tr.id, name: 'Тест-2' });
   await a.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.name === 'Тест-2'));
   a.send({ t: 'room_delete', id: tr.id });
   const rd = await b.wait((m) => m.t === 'rooms' && !m.rooms.some((r) => r.id === tr.id));
   check(!!rd, 'комната: создать, переименовать, удалить');
+
+  // комната с паролем
+  a.send({ t: 'room_create', name: 'Секретная', pass: 'тайна-42' });
+  const sc = await b.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.name === 'Секретная'));
+  const sr = sc.rooms.find((r) => r.name === 'Секретная');
+  check(sr.locked && !sr.access, 'закрытая комната видна с замком, доступа нет');
+  a.send({ t: 'msg', room: sr.id, text: 'секрет' });
+  await a.wait((m) => m.t === 'msg' && m.m.text === 'секрет');
+  await new Promise((r) => setTimeout(r, 300));
+  check(!b.inbox.some((m) => m.t === 'msg' && m.m.text === 'секрет'), 'сообщения закрытой комнаты не уходят без пароля');
+  b.send({ t: 'history', room: sr.id });
+  check((await b.wait((m) => m.t === 'history' && m.room === sr.id)).denied === true, 'история закрытой комнаты не отдаётся');
+  b.send({ t: 'join_voice', room: sr.id });
+  check(!!(await b.wait((m) => m.t === 'notice')), 'в голос закрытой комнаты без пароля не пускает');
+  b.send({ t: 'unlock', room: sr.id, pass: 'неверно' });
+  check((await b.wait((m) => m.t === 'unlock')).ok === false, 'неверный пароль комнаты отклонён');
+  b.send({ t: 'unlock', room: sr.id, pass: 'тайна-42' });
+  check((await b.wait((m) => m.t === 'unlock')).ok === true, 'верный пароль открывает комнату');
+  b.send({ t: 'history', room: sr.id });
+  const sh = await b.wait((m) => m.t === 'history' && m.room === sr.id);
+  check(sh.msgs.some((x) => x.text === 'секрет'), 'после пароля история доступна');
+  a.send({ t: 'room_update', id: sr.id, pass: 'новый-пароль' });
+  await new Promise((r) => setTimeout(r, 300));
+  b.send({ t: 'history', room: sr.id });
+  check((await b.wait((m) => m.t === 'history' && m.room === sr.id)).denied === true, 'смена пароля отзывает доступ у остальных');
+  a.send({ t: 'room_delete', id: sr.id });
+  await b.wait((m) => m.t === 'rooms' && !m.rooms.some((r) => r.id === sr.id));
+
+  // статус проблемы и CORS
+  b.send({ t: 'state', muted: false, deaf: false, problem: 'silent' });
+  check(!!(await a.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'userBBBBBB' && u.problem === 'silent'))), 'статус «микрофон молчит» виден другим');
+  const pre = await fetch(base + '/api/upload', { method: 'OPTIONS' });
+  check(pre.status === 204 && /x-zv-key/.test(pre.headers.get('access-control-allow-headers') || ''), 'CORS для загрузки из приложения');
 
   a.send({ t: 'del', room: 'general', id: mb.m.id });
   await b.wait((m) => m.t === 'del' && m.id === mb.m.id);
