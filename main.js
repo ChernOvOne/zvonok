@@ -194,12 +194,18 @@ let updFeeds = [];
 let updTimer = null;
 let updBusy = false;
 let updReady = null;
-function updSend(d) { send('upd', d); }
+let updLast = null;
+function updSend(d) { updLast = d; send('upd', d); }
+// проверка источника не должна висеть бесконечно (медленный VPN, недоступный сервер)
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 const verNum = (v) => String(v || '0').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
 const verGt = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 // спрашиваем все источники и берём самую новую версию; при равенстве — первый (свой сервер)
 async function checkUpdates() {
-  if (!updater || updBusy || updReady) return;
+  // по кнопке «Проверить» всегда отвечаем: уже скачано / уже качаю / нет обновлений
+  if (!updater) return updSend({ state: 'none' });
+  if (updReady) return updSend({ state: 'ready', version: updReady });
+  if (updBusy) return send('upd', updLast || { state: 'checking' });
   updBusy = true;
   try {
     let best = null, answered = false;
@@ -207,7 +213,7 @@ async function checkUpdates() {
       try {
         updater.setFeedURL(feed.cfg);
         updater.requestHeaders = feed.headers || null;
-        const r = await updater.checkForUpdates();
+        const r = await withTimeout(updater.checkForUpdates(), 25000);
         answered = true;
         const v = r && r.updateInfo && r.updateInfo.version;
         if (v && verGt(v, app.getVersion()) && (!best || verGt(v, best.version))) best = { feed, version: v };
@@ -218,7 +224,7 @@ async function checkUpdates() {
     if (!best) return updSend({ state: answered ? 'none' : 'error' });
     updater.setFeedURL(best.feed.cfg);
     updater.requestHeaders = best.feed.headers || null;
-    const r = await updater.checkForUpdates();
+    const r = await withTimeout(updater.checkForUpdates(), 25000);
     if (!r || !r.isUpdateAvailable) return updSend({ state: 'none' });
     updSend({ state: 'downloading', version: r.updateInfo.version, from: best.feed.name });
     await updater.downloadUpdate(); // дальше — событие update-downloaded

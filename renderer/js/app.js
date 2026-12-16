@@ -1200,10 +1200,11 @@ async function appTab(body) {
     <div class="group"><span class="lbl">Громкость участников</span>
       <div><button type="button" class="btn" id="ap-vol">Сбросить всем на 100%</button></div></div>
     <div class="group"><span class="lbl">Обновления</span>
-      <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button></div>
+      <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button><button type="button" class="btn small primary" id="upd-now" ${S.updReady ? '' : 'hidden'}>Установить сейчас</button></div>
       <span class="hint">Новые версии ставятся сами. Если вы в голосе — после выхода из него.</span></div>
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
+  $('#upd-now').onclick = installNow;
   const setApp = (p) => saveCfg({ app: { ...(S.cfg.app || {}), ...p } });
   bindTg('ap-auto', async (v) => { setApp({ autostart: v }); await zv.setAutostart(v); });
   bindTg('ap-tray', (v) => setApp({ tray: v }));
@@ -1682,15 +1683,21 @@ zv.onUpdate((d) => {
   if (d.state === 'downloading') S.updInfo = `Скачиваю версию ${d.version}…`;
   if (d.state === 'progress') S.updInfo = `Скачиваю обновление: ${d.pct}%`;
   if (d.state === 'none') S.updInfo = 'Установлена последняя версия';
+  if (d.state === 'checking') S.updInfo = 'Проверяю…';
   if (d.state === 'error') S.updInfo = 'Не удалось проверить обновления';
   if (d.state === 'ready') {
     S.updReady = d.version;
-    S.updInfo = `Версия ${d.version} скачана`;
-    if (S.voiceRoom) toast(`Обновление ${d.version} скачано — установится, когда выйдете из голоса`, 'ok', null, 7000);
+    S.updInfo = S.voiceRoom ? `Версия ${d.version} скачана — установится, когда выйдете из голоса` : `Версия ${d.version} скачана`;
+    if (S.voiceRoom && !S.updToasted) {
+      S.updToasted = true;
+      toast(`Обновление ${d.version} скачано — установится, когда выйдете из голоса`, 'ok', { label: 'Сейчас', fn: installNow }, 9000);
+    }
     maybeInstallUpdate();
   }
   const el = $('#upd-info'); if (el) el.textContent = S.updInfo;
+  const nb = $('#upd-now'); if (nb) nb.hidden = !S.updReady;
 });
+function installNow() { if (S.voiceRoom) leaveVoice(true); stopShare(true); zv.updates.install(); }
 setInterval(maybeInstallUpdate, 15000);
 
 // ---------- автотест (запуск с ZV_TEST) ----------
