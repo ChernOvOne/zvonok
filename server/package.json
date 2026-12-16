@@ -1,0 +1,1 @@
+{"name":"zvonok-server","version":"0.1.0","private":true,"main":"server.js","dependencies":{"ws":"^8.23.3"}}

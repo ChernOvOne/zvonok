@@ -1,0 +1,22 @@
+{
+  "name": "zvonok",
+  "productName": "Созвон",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Голос, чат и файлы для своих",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "server": "node server/server.js",
+    "e2e": "node tools/e2e.js",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@sapphi-red/web-noise-suppressor": "^0.4.2",
+    "uiohook-napi": "^1.5.5"
+  }
+}

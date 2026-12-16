@@ -1,0 +1,169 @@
+#!/bin/bash
+# Установка или обновление сервера «Созвон» на чистом Ubuntu 22.04/24.04.
+#   sudo bash server/install.sh            — установить/обновить (IP определится сам)
+#   sudo bash server/install.sh 1.2.3.4    — указать публичный IP вручную
+#   sudo bash server/install.sh --invite   — показать код приглашения ещё раз
+#   sudo bash server/install.sh --new-code — сменить пароль группы (старый код перестанет работать)
+set -euo pipefail
+
+[ "$(id -u)" = 0 ] || { echo "Запустите от root: sudo bash $0"; exit 1; }
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP=/opt/zvonok
+DATA=/var/lib/zvonok
+ENVF=/etc/zvonok.env
+
+invite() {
+  # shellcheck disable=SC1090
+  . "$ENVF"
+  local fp json
+  fp="sha256/$(openssl x509 -in "$DATA/tls/cert.pem" -outform der | openssl dgst -sha256 -binary | base64)"
+  json=$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$ZV_GROUP_PASS")
+  echo
+  echo "Код приглашения (отправьте друзьям, вставляется в приложение при первом запуске):"
+  echo
+  echo "  ZV1.$(printf '%s' "$json" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+  echo
+}
+
+case "${1:-}" in
+  --invite) invite; exit 0 ;;
+  --new-code)
+    sed -i "s/^ZV_GROUP_PASS=.*/ZV_GROUP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)/" "$ENVF"
+    systemctl restart zvonok; echo "Пароль группы сменён."; invite; exit 0 ;;
+esac
+
+IP="${1:-}"
+if [ -z "$IP" ]; then
+  IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)
+fi
+[[ "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Не удалось определить IP, укажите: sudo bash $0 <IP>"; exit 1; }
+case "$IP" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
+  echo "Внимание: $IP — внутренний адрес. Если у сервера есть внешний IP, укажите его: sudo bash $0 <внешний IP>";;
+esac
+echo "Публичный IP: $IP"
+
+echo "Ставлю пакеты (пара минут)…"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+if ! command -v node >/dev/null || [ "$(node -v | cut -c2- | cut -d. -f1)" -lt 20 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource.sh
+  bash /tmp/nodesource.sh >/dev/null 2>&1
+fi
+apt-get -y -qq install nodejs coturn ufw openssl curl unattended-upgrades >/dev/null
+
+id zvonok >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin zvonok
+mkdir -p "$APP" "$DATA/tls"
+cp "$SRC/server.js" "$SRC/package.json" "$APP/"
+(cd "$APP" && npm install --omit=dev --no-audit --no-fund --silent)
+
+if [ ! -f "$ENVF" ]; then
+  cat > "$ENVF" <<EOF
+ZV_PORT=443
+ZV_GROUP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
+ZV_TURN_SECRET=$(openssl rand -hex 32)
+ZV_PUBLIC_IP=$IP
+ZV_DATA=$DATA
+ZV_TLS_CERT=$DATA/tls/cert.pem
+ZV_TLS_KEY=$DATA/tls/key.pem
+ZV_MAX_FILE_MB=500
+ZV_FILE_DAYS=30
+ZV_MAX_STORAGE_GB=60
+EOF
+  chmod 600 "$ENVF"
+else
+  sed -i "s/^ZV_PUBLIC_IP=.*/ZV_PUBLIC_IP=$IP/" "$ENVF"
+fi
+# shellcheck disable=SC1090
+. "$ENVF"
+
+# самоподписанный сертификат; приложение проверяет именно его отпечаток из кода приглашения
+if [ ! -f "$DATA/tls/cert.pem" ] || ! openssl x509 -in "$DATA/tls/cert.pem" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$IP"; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+    -subj "/CN=zvonok" -addext "subjectAltName=IP:$IP" \
+    -keyout "$DATA/tls/key.pem" -out "$DATA/tls/cert.pem" 2>/dev/null
+fi
+chown -R zvonok:zvonok "$DATA"; chmod 700 "$DATA/tls"; chmod 600 "$DATA/tls/"*.pem
+
+cat > /etc/systemd/system/zvonok.service <<'EOF'
+[Unit]
+Description=Zvonok group voice/chat server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=zvonok
+EnvironmentFile=/etc/zvonok.env
+WorkingDirectory=/opt/zvonok
+ExecStart=/usr/bin/node /opt/zvonok/server.js
+Restart=always
+RestartSec=2
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/zvonok
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# ретранслятор голоса: временные пароли от сервера, во внутренние сети не пускает
+cat > /etc/turnserver.conf <<EOF
+listening-port=3478
+external-ip=$IP
+min-port=49160
+max-port=49400
+fingerprint
+use-auth-secret
+static-auth-secret=$ZV_TURN_SECRET
+realm=zvonok
+total-quota=60
+user-quota=12
+stale-nonce=600
+no-tls
+no-dtls
+no-cli
+no-multicast-peers
+no-rfc5780
+no-stun-backward-compatibility
+response-origin-only-with-rfc5780
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=224.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+syslog
+simple-log
+EOF
+chmod 640 /etc/turnserver.conf; chgrp turnserver /etc/turnserver.conf 2>/dev/null || true
+sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn 2>/dev/null || true
+
+# файрвол: SSH, приложение, ретранслятор
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
+for r in 22/tcp 443/tcp 3478/tcp 3478/udp 49160:49400/udp; do ufw allow "$r" >/dev/null; done
+ufw --force enable >/dev/null
+
+systemctl daemon-reload
+systemctl enable coturn zvonok >/dev/null 2>&1
+systemctl restart coturn zvonok
+sleep 2
+echo "Сервер: $(systemctl is-active zvonok), ретранслятор: $(systemctl is-active coturn)"
+invite
