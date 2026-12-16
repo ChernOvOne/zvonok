@@ -777,9 +777,19 @@ function voiceHtml(m) {
   return `<div class="vmsg" data-src="${f.id}" data-dur="${m.voice.dur}">
     <button type="button" class="vplay" data-vplay title="Слушать">${icon('play', 16)}</button>
     <div class="vwave" title="Перемотать">${wave.map((v) => `<i style="height:${Math.max(3, Math.round((v / 31) * 26))}px"></i>`).join('')}</div>
-    <span class="vdur">${fmtDur(m.voice.dur)}</span></div>`;
+    <span class="vdur">${fmtDur(m.voice.dur)}</span>
+    <button type="button" class="vspeed" data-vspeed title="Скорость">${fmtRate(vRate())}</button></div>`;
 }
 let vp = null; // { audio, el, raf }
+const RATES = [1, 1.5, 2];
+const vRate = () => (RATES.includes(S.cfg.voiceRate) ? S.cfg.voiceRate : 1);
+const fmtRate = (r) => `${String(r).replace('.', ',')}×`;
+function cycleRate() {
+  const r = RATES[(RATES.indexOf(vRate()) + 1) % RATES.length];
+  saveCfg({ voiceRate: r });
+  if (vp) vp.audio.playbackRate = r;
+  for (const b of document.querySelectorAll('[data-vspeed]')) b.textContent = fmtRate(r);
+}
 function vpUpdate() {
   if (!vp) return;
   const el = document.querySelector(`.vmsg[data-src="${vp.id}"]`);
@@ -805,6 +815,7 @@ function playVoice(el) {
   const a = new Audio(fileUrl(id));
   const out = S.cfg.audio.outputId; if (out && out !== 'default') a.setSinkId(out).catch(() => {});
   a.volume = Math.min(1, S.cfg.audio.master ?? 1);
+  a.playbackRate = vRate(); a.preservesPitch = true;
   vp = { id, audio: a };
   a.onplay = vpUpdate; a.onpause = vpUpdate;
   a.onended = () => { const id2 = vp?.id; vp = null; resetVoiceEl(id2); };
@@ -1475,6 +1486,7 @@ function wireStatic() {
       if (act.dataset.act === 'edit') startEdit(id);
       if (act.dataset.act === 'del') delDialog(id);
     }
+    if (e.target.closest('[data-vspeed]')) { cycleRate(); return; }
     const vp = e.target.closest('[data-vplay]'); if (vp) { playVoice(vp.closest('.vmsg')); return; }
     const vw = e.target.closest('.vwave'); if (vw) { seekVoice(vw.closest('.vmsg'), e); return; }
   };
