@@ -108,7 +108,7 @@ export class Voice {
     this.peers.delete(id);
     try { p.pc.close(); } catch { /* */ }
     if (p.audio) { p.audio.pause(); p.audio.srcObject = null; }
-    if (p.boost) { try { p.boost.src.disconnect(); p.boost.gain.disconnect(); } catch { /* */ } }
+    if (p.boost) { try { p.boost.src.disconnect(); p.boost.gain.disconnect(); p.boost.lim.disconnect(); } catch { /* */ } }
     this._changed();
   }
   _signal(to, data) {
@@ -202,7 +202,10 @@ export class Voice {
   _route(p) {
     if (!p.audio) return;
     const u = this.userVol[p.id] || {};
-    const v = this.deaf || u.mute ? 0 : (u.vol ?? 1) * this.master;
+    const vol = u.vol ?? 1;
+    // выше 100% шкала в децибелах: 200% = +9 дБ, 300% = +18 дБ (на слух заметно громче, а не «чуть-чуть»)
+    const userGain = vol <= 1 ? vol : Math.pow(10, ((vol - 1) * 9) / 20);
+    const v = this.deaf || u.mute ? 0 : userGain * this.master;
     if (v <= 1) {
       p.audio.muted = false;
       p.audio.volume = Math.max(0, v);
@@ -214,10 +217,14 @@ export class Voice {
         const ctx = this._outCtx();
         const src = ctx.createMediaStreamSource(p.stream);
         const gain = ctx.createGain();
-        src.connect(gain).connect(ctx.destination);
-        p.boost = { src, gain };
+        // ограничитель: усиленный голос не хрипит на громких местах
+        const lim = ctx.createDynamicsCompressor();
+        lim.threshold.value = -3; lim.knee.value = 3; lim.ratio.value = 20;
+        lim.attack.value = 0.002; lim.release.value = 0.12;
+        src.connect(gain).connect(lim).connect(ctx.destination);
+        p.boost = { src, gain, lim };
       }
-      if (p.boost) p.boost.gain.gain.value = v;
+      if (p.boost) p.boost.gain.gain.setTargetAtTime(v, p.boost.gain.context.currentTime, 0.02);
     }
   }
   setUserVolume(id, patch) {

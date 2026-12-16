@@ -714,12 +714,12 @@ function userPop(anchor, id) {
   const pct = Math.round((v.vol ?? 1) * 100);
   const menu = openMenu(anchor, `<div class="pop-head">${avatar(u, 32)}<b>${esc(u.name)}</b></div>
     <div class="pop-row"><span>Громкость для вас</span><output id="pv-out">${pct}%</output></div>
-    <input type="range" id="pv" min="0" max="200" step="5" value="${pct}" style="--p:${pct / 2}%" aria-label="Громкость ${esc(u.name)}">
+    <input type="range" id="pv" min="0" max="300" step="5" value="${pct}" style="--p:${pct / 3}%" aria-label="Громкость ${esc(u.name)}">
     <div class="pop-row"><span>Заглушить для себя</span><button type="button" class="toggle" id="pv-mute" role="switch" aria-checked="${v.mute ? 'true' : 'false'}"></button></div>
     <button type="button" class="btn small" id="pv-reset">Сбросить</button>`, { pop: true });
   const save = () => { S.cfg.userVol = voice.userVol; zv.cfgSet({ userVol: voice.userVol }); renderStage(); };
   $('#pv', menu).oninput = (e) => {
-    const val = +e.target.value; e.target.style.setProperty('--p', `${val / 2}%`); $('#pv-out', menu).textContent = `${val}%`;
+    const val = +e.target.value; e.target.style.setProperty('--p', `${val / 3}%`); $('#pv-out', menu).textContent = `${val}%`;
     voice.setUserVolume(id, { vol: val / 100 });
   };
   $('#pv', menu).onchange = save;
