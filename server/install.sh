@@ -2,7 +2,7 @@
 # Установка или обновление сервера «Созвон» на чистом Ubuntu 22.04/24.04.
 #   sudo bash server/install.sh            — установить/обновить (IP определится сам)
 #   sudo bash server/install.sh 1.2.3.4    — указать публичный IP вручную
-#   sudo bash server/install.sh --invite   — показать код приглашения ещё раз
+#   sudo bash server/install.sh --invite   — показать ссылку-приглашение ещё раз
 #   sudo bash server/install.sh --new-code — сменить пароль группы (старый код перестанет работать)
 set -euo pipefail
 
@@ -19,9 +19,9 @@ invite() {
   fp="sha256/$(openssl x509 -in "$DATA/tls/cert.pem" -outform der | openssl dgst -sha256 -binary | base64)"
   json=$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$ZV_GROUP_PASS")
   echo
-  echo "Код приглашения (отправьте друзьям, вставляется в приложение при первом запуске):"
+  echo "Ссылка-приглашение (отправьте друзьям, например в Telegram):"
   echo
-  echo "  ZV1.$(printf '%s' "$json" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+  echo "  https://chernovone.github.io/zvonok/#ZV1.$(printf '%s' "$json" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
   echo
 }
 

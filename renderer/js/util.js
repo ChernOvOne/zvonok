@@ -1,19 +1,23 @@
 // Мелкие помощники: код приглашения, экранирование, форматирование текста, дат и размеров.
 
 export function parseInvite(raw) {
-  const code = String(raw || '').trim().replace(/\s+/g, '');
-  if (!code) throw new Error('Вставьте код приглашения');
-  if (!code.startsWith('ZV1.')) throw new Error('Код должен начинаться с ZV1. Скопируйте его целиком');
+  const txt = String(raw || '').trim().replace(/\s+/g, '');
+  if (!txt) throw new Error('Вставьте ссылку-приглашение');
+  const m = /ZV1\.[A-Za-z0-9_-]+/.exec(txt);
+  if (!m) throw new Error('Это не приглашение в Созвон. Скопируйте ссылку целиком');
+  const code = m[0];
   let b = code.slice(4).replace(/-/g, '+').replace(/_/g, '/');
   while (b.length % 4) b += '=';
   let j;
   try {
     const bytes = Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
     j = JSON.parse(new TextDecoder().decode(bytes));
-  } catch { throw new Error('Код повреждён. Скопируйте его ещё раз целиком'); }
+  } catch { throw new Error('Ссылка повреждена. Скопируйте её ещё раз целиком'); }
   if (!j || typeof j.h !== 'string' || !/^[A-Za-z0-9.:-]+$/.test(j.h) || typeof j.k !== 'string') throw new Error('Код повреждён');
   return { host: j.h, port: Number(j.p) || 443, fp: typeof j.f === 'string' ? j.f : '', key: j.k, tls: j.s !== 0, code };
 }
+
+export const inviteLink = (code) => `https://chernovone.github.io/zvonok/#${code}`;
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

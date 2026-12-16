@@ -12,7 +12,11 @@ $v = (Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $tag = "v$v"
 Write-Host "Версия $v" -ForegroundColor Cyan
 
-if (gh release view $tag --json tagName 2>$null) { throw "Релиз $tag уже есть. Поднимите version в package.json." }
+$ErrorActionPreference = 'Continue'
+gh release view $tag --json tagName *> $null
+$exists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = 'Stop'
+if ($exists) { throw "Релиз $tag уже есть. Поднимите version в package.json." }
 
 if (-not $NoBuild) {
   Remove-Item dist -Recurse -Force -EA 0
@@ -29,7 +33,8 @@ if (-not $Notes) { $Notes = "Созвон $v" }
 $notesFile = Join-Path $env:TEMP "zv-notes-$v.md"
 [IO.File]::WriteAllText($notesFile, "$Notes`n`n**Установка:** скачайте ``Zvonok-Setup-$v.exe`` ниже и запустите. Уже установленные приложения обновятся сами.`n", [Text.UTF8Encoding]::new($false))
 git tag -f $tag | Out-Null
-git push -f origin $tag 2>&1 | Out-Null
+$ErrorActionPreference = 'Continue'
+git push -f origin $tag *> $null
 gh release create $tag @files --title "Созвон $v" --notes-file $notesFile --latest
 if ($LASTEXITCODE) { throw 'Не удалось создать релиз на GitHub' }
 

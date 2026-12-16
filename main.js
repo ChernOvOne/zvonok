@@ -257,6 +257,9 @@ function wireIpc() {
     if (tray) tray.setToolTip(n ? `Созвон — непрочитанных: ${n}` : 'Созвон');
   });
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
+  // из буфера отдаём только код приглашения, остальное окну не нужно
+  ipcMain.handle('clip:invite', () => (/ZV1\.[A-Za-z0-9_-]{20,}/.exec(clipboard.readText() || '') || [null])[0]);
+  ipcMain.handle('invite:take', () => { const c = pendingInvite; pendingInvite = null; return c; });
   ipcMain.handle('app:autostart', (_e, on) => {
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
     return app.getLoginItemSettings().openAtLogin;
@@ -295,11 +298,30 @@ function wireIpc() {
   });
 }
 
+// ---------- ссылки-приглашения zvonok://join/ZV1.… ----------
+const inviteFrom = (argv) => {
+  for (const a of argv || []) {
+    if (!/^zvonok:/i.test(String(a))) continue;
+    const m = /ZV1\.[A-Za-z0-9_-]{20,}/.exec(String(a));
+    if (m) return m[0];
+  }
+  return null;
+};
+let pendingInvite = TEST ? null : inviteFrom(process.argv);
+
 // ---------- запуск ----------
 if (!app.requestSingleInstanceLock() && !TEST) {
   app.quit();
 } else {
-  app.on('second-instance', showWin);
+  if (!TEST) {
+    if (app.isPackaged) app.setAsDefaultProtocolClient('zvonok');
+    else app.setAsDefaultProtocolClient('zvonok', process.execPath, [path.resolve(__dirname)]);
+  }
+  app.on('second-instance', (_e, argv) => {
+    showWin();
+    const code = inviteFrom(argv);
+    if (code) { pendingInvite = code; send('invite', code); }
+  });
   app.whenReady().then(() => {
     loadCfg();
     const ses = session.defaultSession;

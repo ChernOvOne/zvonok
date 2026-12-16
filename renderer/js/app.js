@@ -938,16 +938,17 @@ function serverTab(body) {
   const s = S.server;
   body.innerHTML = `<h2>Сервер и приглашение</h2>
     <div class="kv"><span>Сервер</span><span>${esc(s.host)}:${s.port}</span><span>Состояние</span><span>${esc($('#srv').textContent)}</span><span>Задержка</span><span>${net.rtt != null ? net.rtt + ' мс' : '—'}</span></div>
-    <div class="group"><span class="lbl">Код приглашения</span>
-      <div class="code-box"><code id="code">${esc(s.code.slice(0, 12))}••••••••••••••••</code>
+    <div class="group"><span class="lbl">Ссылка-приглашение</span>
+      <div class="code-box"><code id="code">${esc(U.inviteLink(s.code).slice(0, 44))}••••••••</code>
       <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small primary" id="code-copy">${icon('copy', 14)}Копировать</button></div>
-      <span class="hint">Отправьте код другу — он вставит его при первом запуске. Код даёт доступ к серверу, не публикуйте его.</span></div>
+      <span class="hint">Отправьте ссылку другу, например в Telegram. Он нажмёт на неё — скачает Созвон или сразу подключится. Ссылка даёт доступ к серверу, не публикуйте её.</span></div>
     <div class="group"><span class="lbl">Сменить сервер</span>
-      <textarea class="txt" id="new-code" placeholder="Вставьте новый код ZV1.…"></textarea>
+      <textarea class="txt" id="new-code" placeholder="Вставьте ссылку-приглашение на другой сервер"></textarea>
       <span class="dlg-err" id="new-err"></span>
       <div><button type="button" class="btn" id="new-go">Подключиться к новому серверу</button></div></div>`;
-  $('#code-show').onclick = (e) => { $('#code').textContent = s.code; e.target.remove(); };
-  $('#code-copy').onclick = () => { zv.copy(s.code); toast('Код приглашения скопирован', 'ok'); };
+  $('#code-show').onclick = (e) => { $('#code').textContent = U.inviteLink(s.code); e.target.remove(); };
+  $('#code-copy').onclick = () => { zv.copy(U.inviteLink(s.code)); toast('Ссылка-приглашение скопирована', 'ok'); };
+  if (S.inviteDraft) { $('#new-code').value = U.inviteLink(S.inviteDraft); S.inviteDraft = null; $('#new-go').focus?.(); }
   $('#new-go').onclick = () => {
     let srv;
     try { srv = U.parseInvite($('#new-code').value); } catch (e) { $('#new-err').innerHTML = `${icon('warn', 14)}${esc(e.message)}`; return; }
@@ -1021,14 +1022,19 @@ function showWelcome(err) {
   w.innerHTML = `<form class="card" id="wf" autocomplete="off">
     <span class="logo-mark">${icon('wave', 24, 2.6)}</span>
     <h2>Голос, чат и файлы для своих</h2>
-    <p>Вставьте код приглашения, который прислал друг. Регистрация не нужна.</p>
+    <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна.</p>
     <label class="field"><span class="lbl">Ваш ник</span><input class="txt" id="w-name" maxlength="32" value="${esc(name)}" placeholder="Как вас будут видеть" autofocus></label>
     <div class="field"><span class="lbl">Цвет</span><div class="swatches" id="w-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
-    <label class="field"><span class="lbl">Код приглашения</span><textarea class="txt" id="w-code" placeholder="ZV1.eyJoIjoi…">${esc(S.cfg.server?.code || '')}</textarea></label>
+    <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="w-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${esc(S.cfg.server?.code ? U.inviteLink(S.cfg.server.code) : '')}</textarea><span class="hint" id="w-hint"></span></label>
     <div class="dlg-err" id="w-err">${err ? `${icon('warn', 14)}${esc(err)}` : ''}</div>
     <button type="submit" class="btn primary" id="w-go" style="height:46px">Подключиться</button>
   </form>`;
   let col = color;
+  if (!$('#w-code').value) {
+    zv.clipInvite().then((c) => {
+      if (c && !$('#w-code').value) { $('#w-code').value = U.inviteLink(c); $('#w-hint').textContent = 'Ссылка взята из буфера обмена'; }
+    });
+  }
   $('#w-col').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of $('#w-col').children) x.classList.toggle('sel', x === b); };
   $('#wf').onsubmit = (e) => {
     e.preventDefault();
@@ -1346,8 +1352,29 @@ async function boot() {
   if (S.test?.invite && !S.cfg.server) {
     saveCfg({ profile: { id: S.test.id || U.uid(), name: S.test.name || 'Тест', color: S.test.color || U.COLORS[0] }, server: U.parseInvite(S.test.invite) });
   }
-  if (!S.cfg.profile || !S.cfg.server) { showWelcome(); renderTitle(); return; }
+  zv.onInvite(acceptInvite);
+  const inv = S.test ? null : await zv.takeInvite();
+  if (!S.cfg.profile || !S.cfg.server) { showWelcome(); renderTitle(); if (inv) acceptInvite(inv); return; }
   start();
   renderAll();
+  if (inv) acceptInvite(inv);
+}
+
+// приглашение пришло по ссылке zvonok://join/…
+function acceptInvite(code) {
+  let srv;
+  try { srv = U.parseInvite(code); } catch (e) { toast(e.message, 'warn'); return; }
+  zv.takeInvite();
+  if (S.onboarding) {
+    $('#w-code').value = U.inviteLink(srv.code);
+    $('#w-hint').textContent = 'Приглашение получено — осталось ввести ник';
+    if ($('#w-name').value.trim()) $('#wf').requestSubmit(); else $('#w-name').focus();
+    return;
+  }
+  const cur = S.server;
+  if (cur && cur.host === srv.host && cur.port === srv.port && cur.key === srv.key) { toast('Вы уже на этом сервере', 'ok'); return; }
+  S.inviteDraft = srv.code;
+  openSettings('server');
+  toast('Это приглашение на другой сервер. Нажмите «Подключиться», чтобы перейти', 'warn', null, 8000);
 }
 boot();

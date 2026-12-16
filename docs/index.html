@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Созвон</title>
+<meta name="description" content="Голос, чат и файлы для своих. Приглашение в Созвон.">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg0: #0f1115; --bg1: #161920; --bg2: #1d2129; --line: #2a2f3a;
+    --t1: #eef0f4; --t2: #a3a9b6; --t3: #6c7382;
+    --accent: #f0893b; --accent-ink: #1a1006; --voice: #46d17e; --warn: #f2c14e;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(1200px 600px at 50% -200px, #2a1d12 0%, var(--bg0) 60%) var(--bg0);
+    color: var(--t1); font: 16px/1.5 Onest, "Segoe UI", system-ui, sans-serif;
+    display: grid; place-items: center; min-height: 100vh;
+    padding: 32px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px));
+  }
+  .card {
+    width: 100%; max-width: 460px; background: var(--bg1); border: 1px solid var(--line);
+    border-radius: 20px; padding: 32px; display: flex; flex-direction: column; gap: 20px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .45);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand img { width: 44px; height: 44px; border-radius: 12px; }
+  .brand b { font-size: 20px; font-weight: 700; }
+  .brand small { display: block; color: var(--t3); font-size: 13px; }
+  h1 { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 700; text-wrap: balance; }
+  p { margin: 0; color: var(--t2); }
+  .actions { display: flex; flex-direction: column; gap: 10px; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 10px; height: 50px; border-radius: 12px;
+    font: 600 16px Onest, "Segoe UI", sans-serif; text-decoration: none; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg2); color: var(--t1); transition: filter .15s, transform .15s;
+  }
+  .btn:hover { filter: brightness(1.12); }
+  .btn:active { transform: translateY(1px); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  ol { margin: 0; padding-left: 20px; color: var(--t2); display: flex; flex-direction: column; gap: 6px; }
+  ol b { color: var(--t1); font-weight: 600; }
+  .note { font-size: 13px; color: var(--t3); border-top: 1px solid var(--line); padding-top: 16px; }
+  .ok { color: var(--voice); font-size: 14px; min-height: 21px; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><img src="icon.png" alt=""><div><b>Созвон</b><small>голос, чат и файлы для своих</small></div></div>
+
+  <section id="invited" hidden>
+    <div class="actions" style="gap:20px">
+      <h1>Вас пригласили в Созвон</h1>
+      <p>Голосовые комнаты, чат и файлы на своём сервере компании. Регистрация не нужна — придумайте ник, и вы внутри.</p>
+      <div class="actions">
+        <a class="btn primary" id="open" href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Открыть Созвон</a>
+        <a class="btn" id="dl" href="https://github.com/ChernOvOne/zvonok/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Скачать для Windows</a>
+      </div>
+      <div class="ok" id="msg" role="status"></div>
+      <ol>
+        <li>Нет Созвона? <b>Скачайте</b> и запустите установщик.</li>
+        <li>Вернитесь сюда и нажмите <b>«Открыть Созвон»</b>.</li>
+        <li>Введите ник — подключение произойдёт само.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="plain" hidden>
+    <div class="actions" style="gap:20px">
+      <h1>Голос, чат и файлы для своей компании</h1>
+      <p>Работает через ваш собственный недорогой сервер. Чтобы войти, попросите у друга ссылку-приглашение.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/ChernOvOne/zvonok/releases/latest">Скачать для Windows</a>
+        <a class="btn" href="https://github.com/ChernOvOne/zvonok#readme">Как поставить свой сервер</a>
+      </div>
+    </div>
+  </section>
+
+  <p class="note">Приглашение хранится только в этой ссылке и не отправляется на GitHub. Не публикуйте её — она даёт доступ к серверу.</p>
+</main>
+<script>
+(function () {
+  var m = /ZV1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
+  if (!m) { document.getElementById('plain').hidden = false; return; }
+  var code = m[0];
+  var link = location.origin + location.pathname + '#' + code;
+  var appUrl = 'zvonok://join/' + code;
+  document.getElementById('invited').hidden = false;
+  var open = document.getElementById('open');
+  var dl = document.getElementById('dl');
+  var msg = document.getElementById('msg');
+  open.href = appUrl;
+
+  // прямая ссылка на установщик последней версии
+  fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest')
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var a = (j.assets || []).filter(function (x) { return /\.exe$/i.test(x.name); })[0];
+      if (a) dl.href = a.browser_download_url;
+    }).catch(function () {});
+
+  // при скачивании кладём приглашение в буфер: Созвон подхватит его при первом запуске
+  dl.addEventListener('click', function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(link).catch(function () {});
+    msg.textContent = 'Приглашение скопировано — Созвон подхватит его сам после установки';
+  });
+  open.addEventListener('click', function () {
+    msg.textContent = 'Если ничего не открылось — сначала скачайте и установите Созвон';
+  });
+  // пробуем открыть приложение сразу
+  setTimeout(function () { location.href = appUrl; }, 400);
+})();
+</script>
+</body>
+</html>
