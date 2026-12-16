@@ -49,7 +49,7 @@ if ! command -v node >/dev/null || [ "$(node -v | cut -c2- | cut -d. -f1)" -lt 2
   curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource.sh
   bash /tmp/nodesource.sh >/dev/null 2>&1
 fi
-apt-get -y -qq install nodejs coturn ufw openssl curl unattended-upgrades >/dev/null
+apt-get -y -qq install nodejs coturn ufw openssl curl certbot unattended-upgrades >/dev/null
 
 id zvonok >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin zvonok
 mkdir -p "$APP" "$DATA/tls"
@@ -158,8 +158,26 @@ sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn 2
 # файрвол: SSH, приложение, ретранслятор
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null
-for r in 22/tcp 443/tcp 3478/tcp 3478/udp 49160:49400/udp; do ufw allow "$r" >/dev/null; done
+for r in 22/tcp 80/tcp 443/tcp 3478/tcp 3478/udp 49160:49400/udp; do ufw allow "$r" >/dev/null; done
 ufw --force enable >/dev/null
+
+# настоящий сертификат для имени IP.sslip.io — нужен Android-версии (порт 80 только для проверки Let's Encrypt)
+LEHOST="$(echo "$IP" | tr . -).sslip.io"
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+cat > /etc/letsencrypt/renewal-hooks/deploy/zvonok.sh <<HOOK
+#!/bin/sh
+L=/etc/letsencrypt/live/$LEHOST
+[ -f "\$L/fullchain.pem" ] || exit 0
+install -o zvonok -g zvonok -m 600 "\$L/fullchain.pem" $DATA/tls/le-cert.pem
+install -o zvonok -g zvonok -m 600 "\$L/privkey.pem" $DATA/tls/le-key.pem
+HOOK
+chmod 755 /etc/letsencrypt/renewal-hooks/deploy/zvonok.sh
+if [ ! -f "/etc/letsencrypt/live/$LEHOST/fullchain.pem" ]; then
+  certbot certonly --standalone -d "$LEHOST" --non-interactive --agree-tos --register-unsafely-without-email -q \
+    || echo "Внимание: не удалось получить сертификат для $LEHOST — Android-версия не подключится (компьютерная работает)"
+fi
+/etc/letsencrypt/renewal-hooks/deploy/zvonok.sh
+systemctl enable --now certbot.timer >/dev/null 2>&1 || true
 
 systemctl daemon-reload
 systemctl enable coturn zvonok >/dev/null 2>&1

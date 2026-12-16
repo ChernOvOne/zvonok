@@ -3,13 +3,14 @@
 // чат с историей, файлы. Голос идёт напрямую между участниками или через coturn.
 const http = require('http');
 const https = require('https');
+const tlsMod = require('tls');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -307,8 +308,24 @@ function onHttp(req, res) {
 }
 
 const tls = CFG.tlsCert && CFG.tlsKey;
+// Второй сертификат — настоящий (Let's Encrypt) для имени вида 1-2-3-4.sslip.io. Им пользуется Android,
+// который не принимает самоподписанные. По IP (компьютерная версия) отдаётся прежний самоподписанный.
+const LE = tls ? { cert: path.join(path.dirname(CFG.tlsCert), 'le-cert.pem'), key: path.join(path.dirname(CFG.tlsCert), 'le-key.pem') } : null;
+let leCtx = null, leMtime = 0;
+function loadLe() {
+  try {
+    const m = fs.statSync(LE.cert).mtimeMs;
+    if (m === leMtime) return;
+    leCtx = tlsMod.createSecureContext({ cert: fs.readFileSync(LE.cert), key: fs.readFileSync(LE.key) });
+    leMtime = m; log('загружен сертификат Let\'s Encrypt');
+  } catch { /* сертификата нет — только самоподписанный */ }
+}
+if (LE) { loadLe(); setInterval(loadLe, 6 * 3600e3).unref(); }
 const server = tls
-  ? https.createServer({ cert: fs.readFileSync(CFG.tlsCert), key: fs.readFileSync(CFG.tlsKey) }, onHttp)
+  ? https.createServer({
+    cert: fs.readFileSync(CFG.tlsCert), key: fs.readFileSync(CFG.tlsKey),
+    SNICallback: (name, cb) => cb(null, leCtx && name && !/^[\d.]+$/.test(name) ? leCtx : null),
+  }, onHttp)
   : http.createServer(onHttp);
 server.requestTimeout = 0; // большие файлы грузятся долго
 server.headersTimeout = 30e3;
