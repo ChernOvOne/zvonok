@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -272,7 +272,7 @@ function broadcast(obj, except) {
   const s = JSON.stringify(obj);
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
-const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null });
+const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen) });
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
 const canAccess = (u, r) => !!r && (!r.hash || u.unlocked.has(r.id));
 const presence = () => [...users.values()].map(pub);
@@ -322,12 +322,13 @@ function handle(user, m) {
     }
     case 'leave_voice': {
       if (!user.voice) return;
-      user.voice = null;
+      user.voice = null; user.screen = false;
       return broadcastPresence();
     }
     case 'state': {
       user.muted = !!m.muted; user.deaf = !!m.deaf;
       user.problem = PROBLEMS.has(m.problem) ? m.problem : null;
+      user.screen = !!m.screen;
       return broadcastPresence();
     }
     case 'speaking': {

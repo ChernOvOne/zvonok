@@ -1,7 +1,7 @@
 'use strict';
 // Созвон — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
 // глобальные клавиши (нажми-и-говори работает и в играх), загрузки, настройки.
-const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -259,6 +259,15 @@ function wireIpc() {
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
   // из буфера отдаём только код приглашения, остальное окну не нужно
   ipcMain.handle('clip:invite', () => (/ZV1\.[A-Za-z0-9_-]{20,}/.exec(clipboard.readText() || '') || [null])[0]);
+  ipcMain.handle('screen:sources', async () => {
+    const own = win ? win.getMediaSourceId() : '';
+    const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: true });
+    return all.filter((s) => s.id !== own && !s.thumbnail.isEmpty()).map((s) => ({
+      id: s.id, name: s.name, screen: s.id.startsWith('screen:'),
+      thumb: s.thumbnail.toDataURL(), icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '',
+    }));
+  });
+  ipcMain.handle('screen:pick', (_e, p) => { screenPick = p && typeof p.id === 'string' ? { id: p.id, audio: !!p.audio } : null; return true; });
   ipcMain.handle('invite:take', () => { const c = pendingInvite; pendingInvite = null; return c; });
   ipcMain.handle('app:autostart', (_e, on) => {
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
@@ -308,6 +317,7 @@ const inviteFrom = (argv) => {
   return null;
 };
 let pendingInvite = TEST ? null : inviteFrom(process.argv);
+let screenPick = null;
 
 // ---------- запуск ----------
 if (!app.requestSingleInstanceLock() && !TEST) {
@@ -335,7 +345,18 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     };
     ses.setCertificateVerifyProc(verify);
     session.fromPartition('electron-updater', { cache: false }).setCertificateVerifyProc(verify);
-    const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection']);
+    const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection', 'display-capture']);
+    // трансляция экрана: источник выбирается в окне Созвона, сюда приходит готовый выбор
+    ses.setDisplayMediaRequestHandler(async (_req, cb) => {
+      const pick = screenPick; screenPick = null;
+      try {
+        if (!pick) return cb({});
+        const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+        const src = all.find((s) => s.id === pick.id);
+        if (!src) return cb({});
+        cb(pick.audio ? { video: src, audio: 'loopback' } : { video: src });
+      } catch { cb({}); }
+    });
     ses.setPermissionRequestHandler((_wc, perm, cb, details) => {
       if (perm === 'media') return cb(!details.mediaTypes || details.mediaTypes.every((t) => t === 'audio'));
       cb(allowed.has(perm));

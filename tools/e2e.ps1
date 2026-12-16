@@ -1,7 +1,7 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '')
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP 'zv-e2e'
@@ -18,10 +18,13 @@ $electron = if ($Exe) { $Exe } else { Join-Path $root 'node_modules\electron\dis
 $appArg = if ($Exe) { '--zv-test' } else { "`"$root`"" }
 $procs = @()
 foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Привет из автотеста' }, @{ n = 'Петя'; id = 'testBBBBBB01'; c = '#6fb6ff'; msg = '' })) {
-  $t = @{ invite = $Invite; name = $u.n; id = $u.id; color = $u.c; room = 'Общая'; join = $true; duration = $Seconds * 1000; reset = $true
+  $t = @{ invite = $Invite; name = $u.n; id = $u.id; color = $u.c; room = 'Общая'; join = $true; duration = $Seconds * 1000 + $(if ($u.id -eq 'testAAAAAA01') { 3000 } else { 0 }); reset = $true
     out = "$out\$($u.id).json"; shot = "$out\$($u.id).png"; relay = [bool]$Relay }
   if ($u.msg) { $t.msg = $u.msg }
+  if ($Share -and $u.id -eq 'testAAAAAA01') { $t.share = $Share }
+  if ($Share -and $u.id -eq 'testBBBBBB01') { $t.watch = $true }
   if ($Settings -and $u.id -eq 'testAAAAAA01') { $t.settings = $Settings }
+  if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
   $env:ZV_TEST = ($t | ConvertTo-Json -Compress)
   $env:ZV_USERDATA = "$out\profile-$($u.id)"
   $procs += Start-Process $electron -ArgumentList $appArg -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($u.id).log" -RedirectStandardError "$out\$($u.id).err"

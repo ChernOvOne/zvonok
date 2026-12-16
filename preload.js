@@ -17,6 +17,10 @@ contextBridge.exposeInMainWorld('zv', {
   clipInvite: () => ipcRenderer.invoke('clip:invite'),
   takeInvite: () => ipcRenderer.invoke('invite:take'),
   onInvite: (cb) => on('invite', cb),
+  screen: {
+    sources: () => ipcRenderer.invoke('screen:sources'),
+    pick: (id, audio) => ipcRenderer.invoke('screen:pick', { id, audio }),
+  },
   download: (url, name) => ipcRenderer.invoke('file:download', { url, name }),
   showFile: (p) => ipcRenderer.send('file:show', p),
   openFile: (p) => ipcRenderer.send('file:open', p),

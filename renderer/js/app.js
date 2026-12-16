@@ -275,6 +275,7 @@ async function joinVoice(id) {
 function leaveVoice(silent) {
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
+  stopShare(true); closeWatch();
   voice.stop();
   S.voiceRoom = null;
   mic.unuse('voice');
@@ -289,7 +290,7 @@ function currentProblem() {
   return voice.netProblem() ? 'net' : null;
 }
 function sendState() {
-  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem() };
+  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share };
   const key = JSON.stringify(st);
   if (key === S.lastState) return;
   if (net.send({ t: 'state', ...st })) S.lastState = key;
@@ -409,6 +410,10 @@ function peerLine(u) {
   return [parts.join(' · '), ''];
 }
 function renderStage() {
+  if (S.watch) {
+    const w = user(S.watch);
+    if (!w || !w.screen || w.voice !== S.voiceRoom) { closeWatch(); if (w) toast(`${w.name} закончил трансляцию`); }
+  }
   const r = room(S.sel);
   const list = r && canUse(r) ? S.users.filter((u) => u.voice === r.id) : [];
   const st = $('#stage');
@@ -426,6 +431,10 @@ function renderStage() {
       ${avatar(u, 54)}
       <span class="tile-name">${esc(u.name)}${me ? ' (вы)' : ''}</span>
       ${u.problem ? `<span class="tile-alert">${icon('warn', 12, 2.2)}${PROBLEM_TEXT[u.problem]}</span>` : `<span class="tile-q ${qc}">${esc(q)}</span>`}
+      ${u.screen ? `<span class="tile-live">${icon('screen', 11, 2.4)}В эфире</span>` : ''}
+      ${u.screen && !me ? (S.voiceRoom === r.id
+        ? `<button type="button" class="btn small watch${S.watch === u.id ? ' on' : ''}" data-watch="${u.id}">${icon('eye', 14)}${S.watch === u.id ? 'Смотрите' : 'Смотреть'}</button>`
+        : '<span class="tile-q">зайдите в голос, чтобы смотреть</span>') : ''}
     </div>`;
   }).join('')}</div>`;
 }
@@ -447,7 +456,9 @@ function renderVpanel() {
     const rtt = voice.avgRtt();
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
     vc = `<div class="vconn${wait ? ' wait' : ''}"><div><b>${pingBars(wait ? 0 : rtt)}${label}</b><small>${esc(sub)}</small></div>
-      <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>`;
+      <button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>
+      <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>
+      ${S.share ? `<div class="live-line"><i></i>Вы показываете экран · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
   const k = (S.cfg.keys || {}).ptt;
   let line = 'Микрофон вкл.', lc = '';
@@ -467,6 +478,7 @@ function renderVpanel() {
   $('#v-deaf').onclick = () => setDeaf(!S.deaf);
   $('#v-set').onclick = () => openSettings('voice');
   const h = $('#v-hang'); if (h) h.onclick = () => leaveVoice();
+  const sh = $('#v-share'); if (sh) sh.onclick = () => (S.share ? stopShare() : openSharePicker());
 }
 
 function renderPeople() {
@@ -800,6 +812,8 @@ async function voiceTab(body) {
       <div class="sw"><div>Автоусиление микрофона<small>Выравнивает громкость, но сжимает динамику голоса. По умолчанию выключено</small></div>${tg('agc', a.agc)}</div>
       <div class="sw"><div>Качество голоса<small>Сколько данных уходит на ваш голос. 96 кбит/с — чистый звук без пережатия</small></div>
         <div class="seg2" id="br">${[64, 96, 128].map((v) => `<button type="button" data-v="${v}" class="${a.bitrate === v ? 'sel' : ''}">${v} кбит/с</button>`).join('')}</div></div>
+      <div class="sw"><div>Соединение с собеседниками<small>«Авто» — напрямую, а если не выходит, через ваш сервер. «Через сервер» — всегда через него: стабильнее в мобильных и строгих сетях и не раскрывает ваш IP, но задержка чуть выше и тратится трафик сервера</small></div>
+        <div class="seg2" id="route"><button type="button" data-v="auto" class="${a.route !== 'relay' ? 'sel' : ''}">Авто</button><button type="button" data-v="relay" class="${a.route === 'relay' ? 'sel' : ''}">Через сервер</button></div></div>
       <div class="sw"><div>Звуки входа, выхода и сообщений</div>${tg('snd', a.sounds)}</div>
     </div>`;
 
@@ -829,6 +843,13 @@ async function voiceTab(body) {
     const b = e.target.closest('button'); if (!b) return;
     for (const x of $('#mode').children) x.classList.toggle('sel', x === b);
     updateAudio({ mode: b.dataset.v }); modeBody();
+  };
+  $('#route').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
+    for (const x of $('#route').children) x.classList.toggle('sel', x === b);
+    updateAudio({ route: b.dataset.v });
+    voice.relayOnly = b.dataset.v === 'relay';
+    if (voice.room) { voice.rebuild(); toast('Переподключаю голос…'); }
   };
   $('#ns').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1283,6 +1304,142 @@ function wireStatic() {
   });
 }
 
+// ---------- трансляция экрана ----------
+const SHARE_Q = {
+  detail: { w: 1920, h: 1080, fps: 30, kbps: 4500, motion: false, t: 'Чётко', d: '1080p · 30 к/с — текст, код, документы' },
+  motion: { w: 1280, h: 720, fps: 60, kbps: 6000, motion: true, t: 'Плавно', d: '720p · 60 к/с — игры и видео' },
+};
+async function openSharePicker() {
+  if (!S.voiceRoom) { toast('Сначала зайдите в голосовую комнату', 'warn'); return; }
+  let sources = [];
+  try { sources = await zv.screen.sources(); } catch { /* */ }
+  if (!sources.length) { toast('Не удалось получить список экранов', 'warn'); return; }
+  const prefs = S.cfg.share || {};
+  let tab = 'screen', sel = null, q = prefs.q || 'detail', withAudio = !!prefs.audio;
+  const ownAudioSafe = !!navigator.mediaDevices.getSupportedConstraints().restrictOwnAudio;
+  openModal(`<div class="dlg picker" role="dialog" aria-label="Показать экран">
+    <div class="picker-head"><h3>Показать экран</h3>
+      <div class="seg2" id="sp-tab"><button type="button" data-v="screen" class="sel">Экран целиком</button><button type="button" data-v="window">Окно</button></div></div>
+    <div class="sp-grid" id="sp-grid"></div>
+    <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
+    <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Созвона в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Созвона — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
+    <span class="hint">${S.cfg.audio.route === 'relay' ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
+    <div class="dlg-btns"><button type="button" class="btn" id="sp-cancel">Отмена</button><button type="button" class="btn primary" id="sp-go" disabled>${icon('screen', 16)}Начать трансляцию</button></div>
+  </div>`);
+  const grid = () => {
+    const list = sources.filter((s) => s.screen === (tab === 'screen'));
+    $('#sp-grid').innerHTML = list.length ? list.map((s, i) => `<button type="button" class="sp-item${s.id === sel ? ' sel' : ''}" data-id="${esc(s.id)}">
+      <img src="${s.thumb}" alt=""><span>${s.icon ? `<img class="ic" src="${s.icon}" alt="">` : ''}${esc(s.screen ? (sources.filter((x) => x.screen).length > 1 ? `Экран ${i + 1}` : 'Весь экран') : s.name)}</span></button>`).join('')
+      : '<span class="hint">Открытых окон не нашлось</span>';
+  };
+  sel = sources.find((s) => s.screen)?.id || null;
+  grid(); $('#sp-go').disabled = !sel;
+  $('#sp-tab').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.v; for (const x of $('#sp-tab').children) x.classList.toggle('sel', x === b);
+    grid();
+  };
+  $('#sp-grid').onclick = (e) => {
+    const b = e.target.closest('.sp-item'); if (!b) return;
+    sel = b.dataset.id; for (const x of $('#sp-grid').children) x.classList.toggle('sel', x === b);
+    $('#sp-go').disabled = false;
+  };
+  $('#sp-grid').ondblclick = (e) => { if (e.target.closest('.sp-item')) $('#sp-go').click(); };
+  $('#sp-q').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    q = b.dataset.v; for (const x of $('#sp-q').children) x.classList.toggle('sel', x === b);
+  };
+  bindTg('sp-audio', (v) => { withAudio = v; });
+  $('#sp-cancel').onclick = closeModal;
+  $('#sp-go').onclick = async () => {
+    $('#sp-go').disabled = true;
+    saveCfg({ share: { q, audio: withAudio } });
+    closeModal();
+    await startShare(sel, withAudio, q);
+  };
+}
+async function startShare(sourceId, withAudio, qk) {
+  const q = SHARE_Q[qk] || SHARE_Q.detail;
+  let stream;
+  try {
+    await zv.screen.pick(sourceId, withAudio);
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { max: q.w }, height: { max: q.h }, frameRate: { max: q.fps } },
+      audio: withAudio ? { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+    });
+  } catch (e) {
+    console.warn('share', e);
+    toast('Не удалось начать трансляцию. Попробуйте выбрать другой экран или окно', 'warn');
+    return;
+  }
+  if (!S.voiceRoom) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const video = stream.getVideoTracks()[0];
+  video.contentHint = q.motion ? 'motion' : 'detail';
+  try { await video.applyConstraints({ width: { max: q.w }, height: { max: q.h }, frameRate: { max: q.fps } }); } catch { /* */ }
+  video.onended = () => stopShare();
+  S.share = { stream, q: qk };
+  voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: q.fps, kbps: q.kbps, motion: q.motion });
+  sendState(); renderAll();
+  toast('Трансляция началась. Друзья увидят кнопку «Смотреть» на вашей плитке', 'ok');
+}
+function stopShare(silent) {
+  if (!S.share) return;
+  S.share.stream.getTracks().forEach((t) => t.stop());
+  S.share = null;
+  voice.setShare(null);
+  sendState();
+  if (!silent) { renderAll(); toast('Трансляция остановлена'); }
+}
+function openWatch(uid) {
+  if (S.watch === uid) return;
+  const stream = voice.watch(uid);
+  if (!stream) { toast('Не удалось открыть трансляцию: связь с участником ещё не установлена', 'warn'); return; }
+  S.watch = uid;
+  const u = user(uid);
+  const el = $('#screen');
+  el.hidden = false;
+  const sv = Math.round(voice.screenVol * 100);
+  el.innerHTML = `<video id="scr-video" autoplay playsinline muted></video>
+    <div class="scr-wait" id="scr-wait"><span class="spin"></span>Подключаюсь к трансляции ${esc(u?.name || '')}…</div>
+    <div class="scr-bar">
+      <span class="scr-title">${icon('screen', 15)}<b>${esc(u?.name || '')}</b> показывает экран</span>
+      <span class="scr-info" id="scr-info"></span>
+      <span class="scr-vol" title="Громкость звука трансляции">${icon('volume', 15)}<input type="range" id="scr-vol" min="0" max="100" step="5" value="${sv}" style="--p:${sv}%" aria-label="Громкость трансляции"></span>
+      <button type="button" class="icon-btn" id="scr-full" title="Во весь экран (двойной щелчок)">${icon('expand', 17)}</button>
+      <button type="button" class="icon-btn" id="scr-close" title="Перестать смотреть">${icon('x', 18)}</button>
+    </div>`;
+  const v = $('#scr-video');
+  v.srcObject = stream;
+  v.play().catch(() => {});
+  const ready = () => { const w = $('#scr-wait'); if (w && v.videoWidth) w.remove(); };
+  v.onloadeddata = ready; v.onresize = ready;
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen().catch(() => {}));
+  $('#scr-full').onclick = full;
+  v.ondblclick = full;
+  $('#scr-close').onclick = () => { closeWatch(); renderStage(); };
+  $('#scr-vol').oninput = (e) => { const x = +e.target.value; e.target.style.setProperty('--p', `${x}%`); voice.setScreenVol(x / 100); };
+  renderStage();
+}
+function closeWatch() {
+  if (!S.watch) return;
+  voice.unwatch();
+  S.watch = null;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  const el = $('#screen'); el.hidden = true; el.innerHTML = '';
+}
+function updateScreenInfo() {
+  if (!S.watch) return;
+  const p = voice.peers.get(S.watch);
+  const i = $('#scr-info'); if (i) i.textContent = [p?.screenInfo, p?.relay ? 'через сервер' : p ? 'напрямую' : ''].filter(Boolean).join(' · ');
+}
+voice.onChange(updateScreenInfo);
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-watch]'); if (!b) return;
+  e.stopPropagation();
+  const id = b.dataset.watch;
+  if (S.watch === id) { closeWatch(); renderStage(); } else openWatch(id);
+}, true);
+
 // ---------- автообновление ----------
 let updTimer = null;
 function maybeInstallUpdate() {
@@ -1318,14 +1475,28 @@ async function runTest(T) {
   if (r) await selectRoom(r.id);
   if (T.msg) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
+  if (T.share) {
+    await sleep(2500);
+    const src = (await zv.screen.sources()).find((s) => s.screen);
+    if (src) await startShare(src.id, false, T.share);
+  }
+  if (T.watch) {
+    for (let i = 0; i < 20 && !S.watch; i++) {
+      await sleep(500);
+      const u = S.users.find((x) => x.screen && x.id !== S.me.id);
+      if (u) openWatch(u.id);
+    }
+  }
   await sleep(T.duration || 12000);
   if (T.settings) { openSettings(T.settings); await sleep(1500); }
+  if (T.picker) { await openSharePicker(); await sleep(1500); }
   if (T.shot) await zv.test.shot(T.shot);
   const peers = [...voice.peers.values()].map((p) => ({ id: p.id, state: p.state, rtt: p.rtt, relay: p.relay, bytesIn: p.bytesIn, loss: p.lossPct }));
   zv.test.report({
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
-    micLevel: Math.round(mic.level), micOpen: mic.open, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),
+    micLevel: Math.round(mic.level), micOpen: mic.open, sharing: !!S.share, watchers: voice.watchers(),
+    watch: S.watch ? { info: voice.peers.get(S.watch)?.screenInfo, frames: voice.peers.get(S.watch)?.framesIn, w: $('#scr-video')?.videoWidth, h: $('#scr-video')?.videoHeight } : null, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),
   });
 }
 
@@ -1336,7 +1507,7 @@ async function boot() {
   S.test = await zv.test.cfg();
   S.cfg.audio = { ...AUDIO_DEFAULTS, ...(S.cfg.audio || {}) };
   S.cfg.lastRead = S.cfg.lastRead || {};
-  if (S.test?.relay) voice.relayOnly = true;
+  voice.relayOnly = !!S.test?.relay || S.cfg.audio.route === 'relay';
   if (S.test) voice.debug = true;
   if (S.test?.audio) S.cfg.audio = { ...S.cfg.audio, ...S.test.audio };
   await mic.setOpts(S.cfg.audio);

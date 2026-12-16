@@ -32,6 +32,9 @@ export class Voice {
     this.deaf = false;
     this.userVol = {};
     this.relayOnly = false;
+    this.share = null;      // моя трансляция экрана: { video, audio, fps, kbps, motion }
+    this.watching = null;   // чью трансляцию смотрю я
+    this.screenVol = 1;
     this.listeners = new Set();
     this.statsTimer = setInterval(() => this._stats(), 2000);
   }
@@ -73,7 +76,15 @@ export class Voice {
     pc.oniceconnectionstatechange = () => dbg('ice', pc.iceConnectionState);
     pc.onicegatheringstatechange = () => dbg('gathering', pc.iceGatheringState);
     p.localStream = new MediaStream([this.mic.track]);
-    if (p.caller) p.sender = pc.addTransceiver(this.mic.track, { direction: 'sendrecv', streams: [p.localStream] }).sender;
+    if (p.caller) {
+      // три канала сразу: голос, экран, звук экрана. Экран включается без нового согласования
+      p.tx = {
+        mic: pc.addTransceiver(this.mic.track, { direction: 'sendrecv', streams: [p.localStream] }),
+        vid: pc.addTransceiver('video', { direction: 'sendrecv' }),
+        sa: pc.addTransceiver('audio', { direction: 'sendrecv' }),
+      };
+      p.sender = p.tx.mic.sender;
+    }
     pc.onnegotiationneeded = async () => {
       if (!p.caller) return; // отвечающая сторона не предлагает сама
       try {
@@ -86,10 +97,16 @@ export class Voice {
       } catch (e) { console.warn('offer', e); } finally { p.makingOffer = false; }
     };
     pc.onicecandidate = ({ candidate }) => { if (candidate) this._signal(id, { candidate: candidate.toJSON() }); };
-    pc.ontrack = (e) => this._attach(p, e.streams[0] || new MediaStream([e.track]));
+    pc.ontrack = (e) => {
+      if (e.track.kind === 'audio' && (e.transceiver.mid === '0' || e.transceiver.mid == null)) this._attach(p, e.streams[0] || new MediaStream([e.track]));
+    };
     pc.onconnectionstatechange = () => {
       p.state = pc.connectionState;
-      if (p.state === 'connected') { p.since = performance.now(); this._applyBitrate(p); }
+      if (p.state === 'connected') {
+        p.since = performance.now(); this._applyBitrate(p);
+        if (this.watching === id) this._signal(id, { watch: true });
+        this._applyScreen(p);
+      }
       if (p.state === 'failed') this._restart(p);
       if (p.state === 'disconnected') setTimeout(() => { if (pc.connectionState === 'disconnected') this._restart(p); }, 3000);
       this._changed();
@@ -109,6 +126,7 @@ export class Voice {
     try { p.pc.close(); } catch { /* */ }
     if (p.audio) { p.audio.pause(); p.audio.srcObject = null; }
     if (p.boost) { try { p.boost.src.disconnect(); p.boost.gain.disconnect(); p.boost.lim.disconnect(); } catch { /* */ } }
+    if (this.watching === id) this._stopWatchAudio();
     this._changed();
   }
   _signal(to, data) {
@@ -118,6 +136,7 @@ export class Voice {
 
   /** Входящий сигнал от участника. */
   signal(from, data) {
+    if (data.reset && this.peers.has(from)) { this._drop(from); this._add(from); return; }
     const p = this.peers.get(from);
     if (!p) {
       if (!this.room) return;
@@ -141,20 +160,29 @@ export class Voice {
       p.answerPending = false;
       if (d.type === 'offer') {
         if (!p.sender) {
-          // отвечающая сторона: отдаём свой микрофон в полученный канал
-          const tr = pc.getTransceivers().find((x) => x.receiver.track.kind === 'audio');
+          // отвечающая сторона: отдаём свой микрофон в полученный канал, остальные открываем на отправку
+          const all = pc.getTransceivers();
+          const byMid = (m) => all.find((x) => x.mid === m);
+          p.tx = { mic: byMid('0') || all.find((x) => x.receiver.track.kind === 'audio'), vid: byMid('1'), sa: byMid('2') };
+          const tr = p.tx.mic;
           if (tr) {
             tr.direction = 'sendrecv';
             await tr.sender.replaceTrack(this.mic.track);
             tr.sender.setStreams?.(p.localStream);
             p.sender = tr.sender;
           }
+          if (p.tx.vid) p.tx.vid.direction = 'sendrecv';
+          if (p.tx.sa) p.tx.sa.direction = 'sendrecv';
         }
         const ans = await pc.createAnswer();
         ans.sdp = tuneOpus(ans.sdp, this.bitrate);
         await pc.setLocalDescription(ans);
         this._signal(p.id, { description: pc.localDescription.toJSON() });
       }
+    } else if (data.watch !== undefined) {
+      p.watching = !!data.watch;
+      this._applyScreen(p);
+      this._changed();
     } else if (data.restart) {
       if (p.caller) { try { pc.restartIce(); } catch { /* */ } }
     } else if (data.candidate) {
@@ -231,12 +259,13 @@ export class Voice {
     this.userVol[id] = { ...(this.userVol[id] || {}), ...patch };
     const p = this.peers.get(id); if (p) this._route(p);
   }
-  setMaster(v) { this.master = v; for (const p of this.peers.values()) this._route(p); }
-  setDeaf(d) { this.deaf = d; for (const p of this.peers.values()) this._route(p); }
+  setMaster(v) { this.master = v; for (const p of this.peers.values()) this._route(p); this._routeScreen(); }
+  setDeaf(d) { this.deaf = d; for (const p of this.peers.values()) this._route(p); this._routeScreen(); }
   setOutput(id) {
     this.outputId = id || 'default';
     const sink = this.outputId === 'default' ? '' : this.outputId;
     for (const p of this.peers.values()) p.audio?.setSinkId(sink).catch(() => {});
+    this.screenAudio?.setSinkId(sink).catch(() => {});
     this.outCtx?.setSinkId?.(sink).catch(() => {});
   }
 
@@ -248,11 +277,20 @@ export class Voice {
       if (p.pc.connectionState !== 'connected') continue;
       try {
         const st = await p.pc.getStats();
-        let pair = null, inbound = null;
+        let pair = null, inbound = null, vin = null;
         st.forEach((r) => {
           if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId);
-          if (r.type === 'inbound-rtp' && r.kind === 'audio') inbound = r;
+          if (r.type === 'inbound-rtp' && r.kind === 'audio' && (r.mid == null || r.mid === '0') && !inbound) inbound = r;
+          if (r.type === 'inbound-rtp' && r.kind === 'video') vin = r;
         });
+        if (vin && this.watching === p.id) {
+          const info = vin.frameWidth ? `${vin.frameWidth}×${vin.frameHeight} · ${Math.round(vin.framesPerSecond || 0)} к/с` : '';
+          const kbps = p.prevVBytes != null ? Math.round(((vin.bytesReceived - p.prevVBytes) * 8) / 2000) : 0;
+          p.prevVBytes = vin.bytesReceived;
+          p.screenInfo = info ? `${info} · ${(kbps / 1000).toFixed(1).replace('.', ',')} Мбит/с` : '';
+          p.framesIn = vin.framesDecoded || 0;
+          changed = true;
+        }
         if (pair) {
           const rtt = pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null;
           const local = st.get(pair.localCandidateId), remote = st.get(pair.remoteCandidateId);
@@ -271,6 +309,73 @@ export class Voice {
     }
     if (changed) this._changed();
   }
+  // ---------- трансляция экрана ----------
+  /** Начать/остановить свою трансляцию. Отправляется только тем, кто нажал «Смотреть». */
+  setShare(share) {
+    this.share = share;
+    for (const p of this.peers.values()) this._applyScreen(p);
+    this._changed();
+  }
+  watchers() { return [...this.peers.values()].filter((p) => p.watching).length; }
+  async _applyScreen(p) {
+    if (!p.tx?.vid) return;
+    const on = !!(this.share && p.watching);
+    try {
+      await p.tx.vid.sender.replaceTrack(on ? this.share.video : null);
+      if (p.tx.sa) await p.tx.sa.sender.replaceTrack(on && this.share.audio ? this.share.audio : null);
+      if (!on) return;
+      const params = p.tx.vid.sender.getParameters();
+      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+      params.encodings[0].maxBitrate = this.share.kbps * 1000;
+      params.encodings[0].maxFramerate = this.share.fps;
+      params.encodings[0].priority = 'medium';
+      params.degradationPreference = this.share.motion ? 'maintain-framerate' : 'maintain-resolution';
+      await p.tx.vid.sender.setParameters(params);
+    } catch (e) { console.warn('screen', e); }
+  }
+  /** Смотреть трансляцию участника. Возвращает поток с видео (и звуком) или null. */
+  watch(id) {
+    if (this.watching && this.watching !== id) this.unwatch();
+    const p = this.peers.get(id);
+    if (!p?.tx?.vid) return null;
+    this.watching = id;
+    this._signal(id, { watch: true });
+    const tracks = [p.tx.vid.receiver.track];
+    const stream = new MediaStream(tracks);
+    if (p.tx.sa) {
+      this._stopWatchAudio();
+      const a = new Audio(); a.autoplay = true;
+      a.srcObject = new MediaStream([p.tx.sa.receiver.track]);
+      a.setSinkId(this.outputId === 'default' ? '' : this.outputId).catch(() => {});
+      a.play().catch(() => {});
+      this.screenAudio = a;
+      this._routeScreen();
+    }
+    p.framesIn = 0; p.screenInfo = '';
+    return stream;
+  }
+  unwatch() {
+    const id = this.watching;
+    if (!id) return;
+    this.watching = null;
+    this._stopWatchAudio();
+    if (this.peers.has(id)) this._signal(id, { watch: false });
+  }
+  _stopWatchAudio() { if (this.screenAudio) { this.screenAudio.pause(); this.screenAudio.srcObject = null; this.screenAudio = null; } }
+  setScreenVol(v) { this.screenVol = v; this._routeScreen(); }
+  _routeScreen() {
+    if (!this.screenAudio) return;
+    this.screenAudio.muted = this.deaf;
+    this.screenAudio.volume = Math.max(0, Math.min(1, this.screenVol * this.master));
+  }
+  /** Пересоздать все соединения (например, сменился способ связи). */
+  rebuild() {
+    for (const id of [...this.peers.keys()]) {
+      this._signal(id, { reset: true });
+      this._drop(id); this._add(id);
+    }
+  }
+
   avgRtt() {
     const r = [...this.peers.values()].map((p) => p.rtt).filter((x) => x != null);
     return r.length ? Math.round(r.reduce((a, b) => a + b, 0) / r.length) : null;
