@@ -195,23 +195,35 @@ let updTimer = null;
 let updBusy = false;
 let updReady = null;
 function updSend(d) { send('upd', d); }
+const verNum = (v) => String(v || '0').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
+const verGt = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+// спрашиваем все источники и берём самую новую версию; при равенстве — первый (свой сервер)
 async function checkUpdates() {
   if (!updater || updBusy || updReady) return;
   updBusy = true;
   try {
+    let best = null, answered = false;
     for (const feed of updFeeds) {
       try {
         updater.setFeedURL(feed.cfg);
         updater.requestHeaders = feed.headers || null;
         const r = await updater.checkForUpdates();
-        if (!r || !r.isUpdateAvailable) return updSend({ state: 'none', from: feed.name });
-        updSend({ state: 'downloading', version: r.updateInfo.version, from: feed.name });
-        await updater.downloadUpdate();
-        return; // дальше — событие update-downloaded
+        answered = true;
+        const v = r && r.updateInfo && r.updateInfo.version;
+        if (v && verGt(v, app.getVersion()) && (!best || verGt(v, best.version))) best = { feed, version: v };
       } catch (e) {
         console.error('update', feed.name, e && e.message);
       }
     }
+    if (!best) return updSend({ state: answered ? 'none' : 'error' });
+    updater.setFeedURL(best.feed.cfg);
+    updater.requestHeaders = best.feed.headers || null;
+    const r = await updater.checkForUpdates();
+    if (!r || !r.isUpdateAvailable) return updSend({ state: 'none' });
+    updSend({ state: 'downloading', version: r.updateInfo.version, from: best.feed.name });
+    await updater.downloadUpdate(); // дальше — событие update-downloaded
+  } catch (e) {
+    console.error('update', e && e.message);
     updSend({ state: 'error' });
   } finally { updBusy = false; }
 }
