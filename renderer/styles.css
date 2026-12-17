@@ -555,16 +555,16 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 .st-btn:hover { color: var(--tx); background: var(--bg4); }
 body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .stage.big { flex: 1; max-height: none; border-bottom: 0; }
-.stage.vid { max-height: 66%; }
-.stage.big.vid { max-height: none; }
+.stage.cams { max-height: 66%; }
+.stage.big.cams { max-height: none; }
 /* видео-плитки: высота общая (--th) × свой размер (--k), ширина — по форме видео */
-.stage.vid .tiles { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px; --th: 190px; padding: 4px 36px 4px 0; }
-.stage.big.vid .tiles { --th: 300px; }
-.stage.vid .tile { height: calc(var(--th) * var(--k, 1)); aspect-ratio: 16 / 9; width: auto; max-width: 100%; justify-content: center; padding: 0; flex: none; }
-.stage.vid .tile.has-cam { grid-column: auto; aspect-ratio: var(--ar, 16 / 9); }
-.stage.vid .tile:not(.has-cam) { aspect-ratio: 4 / 3; height: calc(var(--th) * min(var(--k, 1), 1)); }
-.stage.vid .tile.dragging { opacity: .4; }
-.stage.vid .tile[draggable="true"] { cursor: grab; }
+.stage.cams .tiles { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px; --th: 190px; padding: 4px 40px 4px 0; }
+.stage.big.cams .tiles { --th: 300px; }
+.stage.cams .tile { height: calc(var(--th) * var(--k, 1)); aspect-ratio: 16 / 9; width: auto; max-width: 100%; justify-content: center; padding: 0; flex: none; }
+.stage.cams .tile.has-cam { grid-column: auto; aspect-ratio: var(--ar, 16 / 9); }
+.stage.cams .tile:not(.has-cam) { aspect-ratio: 4 / 3; height: calc(var(--th) * min(var(--k, 1), 1)); }
+.stage.cams .tile.dragging { opacity: .4; }
+.stage.cams .tile[draggable="true"] { cursor: grab; }
 .tile-rs { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 2; opacity: 0; transition: opacity .15s;
   background: linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, .55) 50%, rgba(255, 255, 255, .55) 58%, transparent 58%, transparent 70%, rgba(255, 255, 255, .55) 70%, rgba(255, 255, 255, .55) 78%, transparent 78%); border-bottom-right-radius: 12px; }
 .tile:hover .tile-rs { opacity: 1; }

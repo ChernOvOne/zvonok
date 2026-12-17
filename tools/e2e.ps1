@@ -1,7 +1,7 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '')
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP 'zv-e2e'
@@ -39,6 +39,7 @@ foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = '�
   if ($Multi) { $t.second = $Second }
   if ($SrvMenu -and $u.id -eq 'testAAAAAA01') { $t.srvMenu = $true }
   if ($Dialog -and $u.id -eq 'testAAAAAA01') { $t.dialog = $Dialog }
+  if ($Showcase) { $t.showcase = $(if ($u.id -eq 'testAAAAAA01') { 'a' } else { 'b' }) }
   if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
   $env:ZV_TEST = ($t | ConvertTo-Json -Compress)
   $env:ZV_USERDATA = "$out\profile-$($u.id)"

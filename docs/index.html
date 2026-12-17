@@ -21,9 +21,9 @@
   body {
     background: radial-gradient(1200px 600px at 50% -200px, #2a1d12 0%, var(--bg0) 60%) var(--bg0);
     color: var(--t1); font: 16px/1.5 Onest, "Segoe UI", system-ui, sans-serif;
-    display: grid; place-items: center; min-height: 100vh;
-    padding: 32px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px));
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
+  .invite-wrap { display: grid; place-items: center; min-height: 100vh; padding-block: 32px; }
   .card {
     width: 100%; max-width: 460px; background: var(--bg1); border: 1px solid var(--line);
     border-radius: 20px; padding: 32px; display: flex; flex-direction: column; gap: 20px;
@@ -51,11 +51,71 @@
   .note { font-size: 13px; color: var(--t3); border-top: 1px solid var(--line); padding-top: 16px; }
   .ok { color: var(--voice); font-size: 14px; min-height: 21px; }
   [hidden] { display: none !important; }
+
+  /* лендинг */
+  .land { max-width: 1080px; margin: 0 auto; padding-block: 28px 56px; display: flex; flex-direction: column; gap: 88px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .top nav { display: flex; gap: 22px; flex-wrap: wrap; }
+  .top nav a { color: var(--t2); text-decoration: none; font-size: 15px; }
+  .top nav a:hover { color: var(--t1); }
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 48px; align-items: center; }
+  .hero h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.06; letter-spacing: -.02em; }
+  .hero h1 em { font-style: normal; color: var(--accent); }
+  .hero .lead { font-size: 18px; margin-top: 18px; max-width: 34em; }
+  .dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 28px; max-width: 460px; }
+  .dl .btn { height: 58px; flex-direction: column; gap: 0; line-height: 1.2; }
+  .dl .btn span { display: flex; gap: 8px; align-items: center; }
+  .dl .btn small { font-weight: 500; font-size: 12px; opacity: .7; }
+  .meta { margin-top: 12px; font-size: 13px; color: var(--t3); }
+  .shot { border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 40px 100px rgba(0,0,0,.55), 0 0 0 6px rgba(255,255,255,.02); width: 100%; height: auto; display: block; }
+  h2 { margin: 0 0 8px; font-size: 30px; letter-spacing: -.01em; text-wrap: balance; }
+  .sec-lead { margin-bottom: 28px; max-width: 40em; }
+  .feat { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .feat div { background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .feat b { display: block; margin-bottom: 6px; font-size: 16px; }
+  .feat p { font-size: 14.5px; }
+  .ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: #2b1e12; color: var(--accent); margin-bottom: 12px; }
+  .ico svg { width: 18px; height: 18px; }
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; counter-reset: st; }
+  .steps li { list-style: none; background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; padding: 18px; color: var(--t2); font-size: 14.5px; }
+  .steps li::before { counter-increment: st; content: counter(st); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; margin-bottom: 12px; }
+  .steps b { color: var(--t1); display: block; margin-bottom: 4px; font-size: 16px; }
+  .steps { padding: 0; margin: 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .land > *, .panel { min-width: 0; }
+  .panel { background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+  .panel h3 { margin: 0; font-size: 18px; }
+  .panel p, .panel li { font-size: 14.5px; }
+  .panel ul { margin: 0; padding-left: 18px; color: var(--t2); display: flex; flex-direction: column; gap: 4px; }
+  .tag { align-self: flex-start; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; background: #183824; color: var(--voice); }
+  .cmd { display: flex; gap: 8px; align-items: stretch; }
+  .cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; background: var(--bg0); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: 13px ui-monospace, Consolas, monospace; color: var(--t1); }
+  .cmd button { border: 1px solid var(--line); background: var(--bg2); color: var(--t1); border-radius: 10px; padding: 0 14px; font: 600 14px Onest, sans-serif; cursor: pointer; }
+  .cmd button:focus-visible { outline: 2px solid var(--accent); }
+  .faq { display: flex; flex-direction: column; gap: 8px; }
+  .faq details { background: var(--bg1); border: 1px solid var(--line); border-radius: 12px; }
+  .faq summary { padding: 15px 18px; cursor: pointer; font-weight: 600; list-style: none; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; float: right; color: var(--t3); font-weight: 400; }
+  .faq details[open] summary::after { content: "–"; }
+  .faq details p { padding: 0 18px 16px; font-size: 15px; max-width: 62em; }
+  .faq b { color: var(--t1); }
+  footer { color: var(--t3); font-size: 13px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 20px; }
+  footer a { color: var(--t2); }
+  @media (max-width: 860px) {
+    .hero, .two { grid-template-columns: minmax(0, 1fr); }
+    .feat, .steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .land { gap: 64px; }
+  }
+  @media (max-width: 520px) {
+    .feat, .steps, .dl { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 720px) { .top nav { display: none; } }
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 </style>
 </head>
 <body>
-<main class="card">
+<div class="invite-wrap" id="inv-wrap" hidden><main class="card">
   <div class="brand"><img src="icon.png" alt=""><div><b>Созвон</b><small>голос, чат и файлы для своих</small></div></div>
 
   <section id="invited" hidden>
@@ -77,19 +137,81 @@
     </div>
   </section>
 
-  <section id="plain" hidden>
-    <div class="actions" style="gap:20px">
-      <h1>Голос, чат и файлы для своей компании</h1>
-      <p>Работает через ваш собственный недорогой сервер. Чтобы войти, попросите у друга ссылку-приглашение.</p>
-      <div class="actions">
-        <a class="btn primary" id="dl2" href="https://github.com/ChernOvOne/zvonok/releases/latest">Скачать для Windows</a>
-        <a class="btn" href="https://github.com/ChernOvOne/zvonok#readme">Как поставить свой сервер</a>
+  <p class="note">Приглашение хранится только в этой ссылке и не отправляется на GitHub. Не публикуйте её — она даёт доступ к серверу.</p>
+</main></div>
+
+<div class="land" id="plain" hidden>
+  <header class="top">
+    <div class="brand"><img src="icon.png" alt=""><div><b>Созвон</b><small>голос, чат и файлы для своих</small></div></div>
+    <nav><a href="#features">Возможности</a><a href="#start">Как начать</a><a href="#server">Свой сервер</a><a href="#faq">Вопросы</a></nav>
+  </header>
+
+  <section class="hero">
+    <div>
+      <h1>Свой Discord <em>на своём сервере</em></h1>
+      <p class="lead">Голосовые комнаты, видеозвонки, чат и трансляция экрана для друзей. Без регистрации и рекламы: всё хранится на вашем сервере за пару сотен рублей в месяц.</p>
+      <div class="dl">
+        <a class="btn" id="dl-win" href="https://github.com/ChernOvOne/zvonok/releases/latest">
+          <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.4 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.4z"/></svg>Windows</span><small id="v-win">установщик .exe</small></a>
+        <a class="btn" id="dl-apk" href="https://github.com/ChernOvOne/zvonok/releases/latest">
+          <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5a1 1 0 0 0-1 1V17a1 1 0 0 0 1 1h1v2.5a1 1 0 0 0 2 0V18h5v2.5a1 1 0 0 0 2 0V18h1a1 1 0 0 0 1-1v-6.5a1 1 0 0 0-1-1zM3.5 10a1 1 0 0 0-1 1v4.5a1 1 0 0 0 2 0V11a1 1 0 0 0-1-1zm17 0a1 1 0 0 0-1 1v4.5a1 1 0 0 0 2 0V11a1 1 0 0 0-1-1zM15.5 4.2l1.1-1.6-.5-.4-1.2 1.6A6 6 0 0 0 12 3a6 6 0 0 0-2.9.8L7.9 2.2l-.5.4 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2-4.3zM9.5 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm5 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg>Android</span><small id="v-apk">файл .apk</small></a>
       </div>
+      <p class="meta" id="ver">Бесплатно, с открытым кодом. Обновляется само.</p>
+    </div>
+    <img class="shot" src="shot.png" alt="Окно Созвона: комнаты, видеозвонок и чат" width="1240" height="800">
+  </section>
+
+  <section id="features">
+    <h2>Что умеет</h2>
+    <p class="sec-lead">Всё привычное по Discord и Telegram, но сервер ваш, а не чужой.</p>
+    <div class="feat">
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><b>Чистый голос</b><p>Opus 96 кбит/с без пережатия, шумоподавление на нейросети, громкость каждого до 300%, «нажми и говори» прямо в игре.</p></div>
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg></span><b>Видео и экран</b><p>Видеозвонки как в Telegram, камеры в комнатах можно двигать и растягивать. Трансляция экрана в 1080p или 60 к/с со звуком.</p></div>
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span><b>Чат как в Telegram</b><p>Ответы, пересылка, реакции, спойлеры, голосовые с ускорением, файлы до 500 МБ, «прочитано» в личке.</p></div>
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></span><b>Несколько серверов</b><p>Переключатель как в TeamSpeak. Сообщения и звонки приходят со всех серверов сразу.</p></div>
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg></span><b>Компьютер и телефон</b><p>Один аккаунт на всех устройствах: наведите телефон на QR-код в приложении — и вы вошли.</p></div>
+      <div><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><b>Своё и под замком</b><p>Комнаты с паролем, роли и блокировки. Голос шифруется, переписка не уходит ни к кому, кроме вашего сервера.</p></div>
     </div>
   </section>
 
-  <p class="note">Приглашение хранится только в этой ссылке и не отправляется на GitHub. Не публикуйте её — она даёт доступ к серверу.</p>
-</main>
+  <section id="start">
+    <h2>Как начать</h2>
+    <p class="sec-lead">Если друг уже поставил сервер — достаточно его ссылки.</p>
+    <ol class="steps">
+      <li><b>Получите ссылку</b>Попросите у друга ссылку-приглашение или QR-код — их делают в приложении кнопкой «Пригласить».</li>
+      <li><b>Установите Созвон</b>Откройте ссылку: страница предложит скачать приложение для Windows или Android. Права администратора не нужны.</li>
+      <li><b>Введите ник</b>Созвон сам подхватит приглашение. Никаких почт, паролей и регистраций.</li>
+    </ol>
+  </section>
+
+  <section id="server">
+    <h2>Свой сервер за 5 минут</h2>
+    <p class="sec-lead">Нужен самый дешёвый VPS у любого хостера: Ubuntu 22.04 или 24.04, 1 ядро, 1 ГБ памяти и белый IPv4-адрес. Обычно это 150–400 ₽ в месяц.</p>
+    <div class="two">
+      <div class="panel"><span class="tag">проще всего</span><h3>Из приложения</h3>
+        <ul><li>Установите Созвон на Windows.</li><li>Нажмите «Добавить сервер → Свой сервер».</li><li>Введите IP и пароль от VPS из письма хостера.</li></ul>
+        <p>Созвон сам всё установит и сделает вас владельцем сервера. Пароль от VPS никуда не сохраняется.</p></div>
+      <div class="panel"><span class="tag" style="background:#2b1e12;color:var(--accent)">для тех, кто умеет SSH</span><h3>Одной командой</h3>
+        <p>Зайдите на сервер по SSH и выполните:</p>
+        <div class="cmd"><code id="cmd">curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | sudo bash</code><button type="button" id="cmd-copy">Копировать</button></div>
+        <p>В конце появятся ссылка-приглашение для друзей и ссылка владельца для вас.</p></div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <h2>Вопросы</h2>
+    <div class="faq">
+      <details><summary>Как установить на Android?</summary><p>Скачайте файл .apk и откройте его. Телефон спросит, можно ли ставить приложения из браузера — разрешите. Звонки и сообщения приходят и в свёрнутом приложении. Новые версии Созвон предлагает сам — установка в одно касание.</p></details>
+      <details><summary>Windows пишет «Система Windows защитила ваш компьютер»</summary><p>Так Windows реагирует на программы без платной подписи. Нажмите <b>«Подробнее» → «Выполнить в любом случае»</b>. Код приложения открыт и лежит на GitHub.</p></details>
+      <details><summary>Что если переустановить приложение?</summary><p>Откройте ссылку-приглашение ещё раз. Владельцу сервера достаточно «Настройки → Сервер и приглашение → Войти как владелец» и пароля владельца.</p></details>
+      <details><summary>Кто видит мои сообщения?</summary><p>Только участники вашего сервера. Сообщения и файлы хранятся на сервере того, кто его поставил, а не у нас или GitHub. Голос и видео шифруются.</p></details>
+      <details><summary>Сколько человек выдержит сервер?</summary><p>Самого дешёвого VPS хватает на компанию из 10–20 человек. Голос обычно идёт напрямую между участниками, через сервер — только если напрямую не получается.</p></details>
+      <details><summary>Не подключается</summary><p>Проверьте, что ссылка свежая: владелец мог сделать новую. Если не открывается ни у кого — сервер выключен. Иногда помогает мобильный интернет или VPN.</p></details>
+    </div>
+  </section>
+
+  <footer><span>Созвон — бесплатно и с открытым кодом</span><span><a href="https://github.com/ChernOvOne/zvonok">GitHub</a> · <a href="https://github.com/ChernOvOne/zvonok/releases">Все версии</a></span></footer>
+</div>
 <script>
 (function () {
   var android = /Android/i.test(navigator.userAgent);
@@ -106,10 +228,27 @@
       }).catch(function () {});
   }
   var m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
-  if (!m) { document.getElementById('plain').hidden = false; fixDl(document.getElementById('dl2')); return; }
+  if (!m) {
+    document.getElementById('plain').hidden = false;
+    var win = document.getElementById('dl-win'), apk = document.getElementById('dl-apk');
+    (android ? apk : win).classList.add('primary');
+    fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
+      (j.assets || []).forEach(function (x) {
+        var mb = Math.round(x.size / 1048576) + ' МБ';
+        if (/\.exe$/i.test(x.name)) { win.href = x.browser_download_url; document.getElementById('v-win').textContent = 'установщик .exe · ' + mb; }
+        if (/\.apk$/i.test(x.name)) { apk.href = x.browser_download_url; document.getElementById('v-apk').textContent = 'файл .apk · ' + mb; }
+      });
+      if (j.tag_name) document.getElementById('ver').textContent = 'Версия ' + j.tag_name.replace(/^v/, '') + '. Бесплатно, с открытым кодом. Обновляется само.';
+    }).catch(function () {});
+    document.getElementById('cmd-copy').onclick = function () {
+      navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function () { document.getElementById('cmd-copy').textContent = 'Скопировано'; });
+    };
+    return;
+  }
   var code = m[0];
   var link = location.origin + location.pathname + '#' + code;
   var appUrl = 'zvonok://join/' + code;
+  document.getElementById('inv-wrap').hidden = false;
   document.getElementById('invited').hidden = false;
   if (/^ZVP1/.test(code)) {
     // ссылка «подключить телефон» из приложения на компьютере: вход в тот же аккаунт

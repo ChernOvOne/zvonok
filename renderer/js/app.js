@@ -542,7 +542,7 @@ function renderStage() {
   if (r.dm && inHere) { renderCall(st, r, list); setBig(!!S.stageBig); return; }
   st.className = 'stage';
   const anyCam = inHere && list.some((u) => u.cam);
-  st.classList.toggle('vid', anyCam);
+  st.classList.toggle('cams', anyCam);
   setBig(!!S.stageBig && inHere);
   if (S.focusCam && !list.some((u) => u.id === S.focusCam && u.cam)) S.focusCam = null;
   // порядок плиток задаёт сам человек перетаскиванием; новые — в конец
@@ -558,7 +558,7 @@ function renderStage() {
     const volTxt = vol?.mute ? 'заглушён' : vol?.vol != null && vol.vol !== 1 ? `${Math.round(vol.vol * 100)}%` : '';
     const cam = u.cam && S.voiceRoom === r.id && (me ? !!S.cam : true);
     const k = S.focusCam === u.id ? 2.4 : S.tileK[u.id] || 1;
-    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.focusCam === u.id ? ' focused' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${anyCam ? `draggable="true" data-drag="${u.id}" style="--k:${k}"` : ''} ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
+    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.focusCam === u.id ? ' focused' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${anyCam ? `draggable="true" data-drag="${u.id}" style="--k:${k}${cam && S.camAr?.[u.id] ? `;--ar:${S.camAr[u.id]}` : ''}"` : ''} ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
       ${volTxt ? `<span class="tile-vol">${volTxt}</span>` : ''}
       ${statusIcons(u) ? `<span class="tile-st">${statusIcons(u)}</span>` : ''}
       ${cam ? `<div class="tile-cam" data-cam="${u.id}"></div><div class="cam-btns"><button type="button" class="cam-fs" data-focus="${u.id}" title="${S.focusCam === u.id ? 'Вернуть всех' : 'Крупно'}">${icon(S.focusCam === u.id ? 'users' : 'eye', 14)}</button><button type="button" class="cam-fs" data-camfs="${u.id}" title="Во весь экран">${icon('expand', 14)}</button></div>` : avatar(u, 54)}
@@ -572,7 +572,26 @@ function renderStage() {
     </div>`;
   }).join('')}</div>`;
   placeCams(st);
+  fitTiles();
 }
+// все плитки в один ряд, пока помещаются: общая высота подбирается под ширину сцены
+function fitTiles() {
+  const st = $('#stage');
+  const t = st && st.classList.contains('cams') && $('.tiles', st);
+  if (!t) return;
+  const els = [...t.children];
+  const W = t.clientWidth - 40;
+  let sum = 0;
+  for (const el of els) {
+    const k = parseFloat(el.style.getPropertyValue('--k')) || 1;
+    const ar = el.classList.contains('has-cam') ? (S.camAr?.[el.dataset.uid] || 16 / 9) : 4 / 3;
+    sum += ar * (el.classList.contains('has-cam') ? k : Math.min(k, 1));
+  }
+  const base = st.classList.contains('big') ? Math.max(300, (st.clientHeight - 60) * 0.9) : 190;
+  const th = Math.max(110, Math.min(base, (W - 10 * (els.length - 1)) / (sum || 1)));
+  t.style.setProperty('--th', `${Math.floor(th)}px`);
+}
+window.addEventListener('resize', () => fitTiles());
 function renderCall(st, r, list) {
   const me = list.find((u) => u.id === S.me.id) || S.me;
   const other = list.find((u) => u.id !== S.me.id);
@@ -682,6 +701,8 @@ function fitCam(v) {
   if (!host) return;
   host.style.setProperty('--ar', `${w} / ${h}`);
   host.classList.toggle('portrait', h > w);
+  const uid = host.dataset.uid;
+  if (uid && (S.camAr = S.camAr || {})[uid] !== w / h) { S.camAr[uid] = w / h; fitTiles(); }
 }
 // перетаскивание плиток и изменение размера за уголок
 document.addEventListener('dragstart', (e) => { const t = e.target.closest?.('[data-drag]'); if (t) { e.dataTransfer.setData('text/zv-tile', t.dataset.drag); e.dataTransfer.effectAllowed = 'move'; t.classList.add('dragging'); } });
@@ -705,7 +726,7 @@ document.addEventListener('pointerdown', (e) => {
   const k0 = S.focusCam === id ? 2.4 : S.tileK[id] || 1; const h0 = tile.getBoundingClientRect().height; const y0 = e.clientY;
   if (S.focusCam === id) S.focusCam = null;
   h.setPointerCapture(e.pointerId);
-  const move = (ev) => { const k = Math.max(0.6, Math.min(3.2, k0 * (h0 + ev.clientY - y0) / h0)); S.tileK[id] = k; tile.style.setProperty('--k', k); };
+  const move = (ev) => { const k = Math.max(0.6, Math.min(3.2, k0 * (h0 + ev.clientY - y0) / h0)); S.tileK[id] = k; tile.style.setProperty('--k', k); fitTiles(); };
   const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
   h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
 });
@@ -2299,8 +2320,14 @@ async function runTest(T) {
   await sleep(500);
   const r = T.room ? S.rooms.find((x) => x.name === T.room || x.id === T.room) : S.rooms[0];
   if (r) await selectRoom(r.id);
-  if (T.msg) net.send({ t: 'msg', room: S.sel, text: T.msg });
+  if (T.msg && !T.showcase) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
+  if (T.showcase && r) {
+    if (T.showcase === 'a') {
+      for (const t of ['Вечером созвон в 21:00, кто с нами?', 'Я буду, только поем 🍜', 'Скинул запись прошлой катки, гляньте 🔥']) { net.send({ t: 'msg', room: S.sel, text: t }); await sleep(250); }
+    }
+    if (T.showcaseCam) { await sleep(1500); await startCam().catch(() => {}); }
+  }
   if (T.dm) {
     await sleep(1500);
     const u = S.users.find((x) => x.name === T.dm);
@@ -2346,7 +2373,7 @@ async function runTest(T) {
   if (T.picker) { await openSharePicker(); await sleep(1500); }
   if (T.shot) await zv.test.shot(T.shot);
   const peers = [...voice.peers.values()].map((p) => ({ id: p.id, state: p.state, rtt: p.rtt, relay: p.relay, bytesIn: p.bytesIn, loss: p.lossPct }));
-  zv.test.report({
+  zv.test.report({ stageDbg: T.showcase ? [...document.querySelectorAll("#stage, #stage .tiles, #stage .tile")].map((e) => e.className + " " + Math.round(e.getBoundingClientRect().width) + "x" + Math.round(e.getBoundingClientRect().height) + " disp=" + getComputedStyle(e).display + " bg=" + getComputedStyle(e).backgroundColor) : undefined,
     servers: (S.cfg.servers || []).map((e) => ({ name: srvName(e), state: e.id === S.cfg.cur ? net.state : S.bg.get(e.id)?.net.state, unread: srvUnread(e) })), role: S.role,
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
