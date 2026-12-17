@@ -689,7 +689,8 @@ function renderCall(st, r, list) {
   const mainCam = mainMe ? mCam : oCam;
   const pipId = mainMe ? (oCam ? partner.id : null) : (mCam ? S.me.id : null);
   const mainU = mainMe ? me : partner;
-  st.className = 'stage call' + (mainCam ? ' has-video' : '');
+  const wasIdle = st.classList.contains('idle');
+  st.className = 'stage call' + (mainCam ? ' has-video' : '') + (mainCam && wasIdle ? ' idle' : '');
   const status = !other ? 'звоним…' : S.speaking.has(partner.id) ? 'говорит' : other.muted ? 'микрофон выключен' : 'идёт звонок';
   st.innerHTML = `<div class="call-main">
       ${mainCam ? `<div class="call-video" data-cam="${mainU.id}"></div>` : `<div class="call-who${S.speaking.has(partner.id) ? ' speaking' : ''}">${avatar(partner, 112)}<b>${esc(partner.name)}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>`}
@@ -707,6 +708,7 @@ function renderCall(st, r, list) {
     </div>`;
   placeCams(st);
   tickCallTime();
+  if (mainCam && !wasIdle && !ctlTimer) ctlTimer = setTimeout(() => { ctlTimer = null; st.classList.add('idle'); }, 3000);
 }
 // таймер звонка «03:12» и автоскрытие кнопок, когда видео и мышь не двигается
 function tickCallTime() {
@@ -719,12 +721,15 @@ function tickCallTime() {
 }
 setInterval(tickCallTime, 1000);
 let ctlTimer = null;
-document.addEventListener('pointermove', (e) => {
+// имя, время и кнопки поверх видео прячутся через 3 с; движение мыши или касание — показывают снова
+const wakeCall = (e) => {
   const st = e.target.closest?.('.stage.call.has-video');
   if (!st) return;
   st.classList.remove('idle'); clearTimeout(ctlTimer);
-  ctlTimer = setTimeout(() => st.classList.add('idle'), 3000);
-});
+  ctlTimer = setTimeout(() => { ctlTimer = null; st.classList.add('idle'); }, 3000);
+};
+document.addEventListener('pointermove', wakeCall);
+document.addEventListener('pointerdown', wakeCall);
 // окошко своей камеры можно перетащить в любой угол; щелчок — поменять местами
 document.addEventListener('pointerdown', (e) => {
   const pip = e.target.closest('[data-pip]');
