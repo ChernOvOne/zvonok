@@ -12,7 +12,7 @@
   const ready = Nat.info().then((r) => { version = r.version || version; }).catch(() => {});
 
   // адрес-IP → имя с настоящим сертификатом (Android не принимает самоподписанные)
-  window.zvMapHost = (h) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(h) ? h.replace(/\./g, '-') + '.sslip.io' : h);
+  window.zvMapHost = (h) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(h) && !/^127\./.test(h) ? h.replace(/\./g, '-') + '.sslip.io' : h);
 
   // ---------- уведомления через LocalNotifications ----------
   const clicks = new Map();

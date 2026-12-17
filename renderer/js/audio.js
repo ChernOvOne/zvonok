@@ -140,7 +140,7 @@ export class Mic {
     const reopen = ['inputId', 'echo', 'agc'].some((k) => k in patch && patch[k] !== prev[k]);
     if (this.users.size && reopen) { try { await this._openDevice(); } catch { /* статус уже выставлен */ } }
     else if (this.stream && 'ns' in patch && patch.ns !== prev.ns) await this._wireNs();
-    if (this.testEl && 'outputId' in patch) this.testEl.setSinkId(this.opts.outputId === 'default' ? '' : this.opts.outputId).catch(() => {});
+    if (this.testEl && 'outputId' in patch) this.testEl.setSinkId?.(this.opts.outputId === 'default' ? '' : this.opts.outputId)?.catch(() => {});
   }
 
   setMuted(m) { this.muted = m; }
@@ -195,7 +195,7 @@ export class Mic {
     if (this.testEl) return;
     this.testEl = new Audio();
     this.testEl.srcObject = this.dest.stream;
-    await this.testEl.setSinkId(this.opts.outputId === 'default' ? '' : this.opts.outputId).catch(() => {});
+    await this.testEl.setSinkId?.(this.opts.outputId === 'default' ? '' : this.opts.outputId)?.catch(() => {});
     await this.testEl.play().catch(() => {});
   }
   stopTest() { if (this.testEl) { this.testEl.pause(); this.testEl.srcObject = null; this.testEl = null; } }

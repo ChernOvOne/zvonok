@@ -532,6 +532,12 @@ function renderHeader() {
   if (!MOBILE) return;
   const h = $('#chead');
   h.insertAdjacentHTML('afterbegin', `<button type="button" class="m-back" id="m-back" aria-label="Назад">${icon('chevron', 20, 2.2)}</button>`);
+  // на телефоне редкие кнопки шапки — в меню «⋯», чтобы имя и звонок помещались
+  const extra = [...h.querySelectorAll('.hbtn')];
+  if (extra.length) {
+    h.insertAdjacentHTML('beforeend', `<button type="button" class="m-more" id="m-more" aria-label="Ещё">${icon('dots', 19)}</button>`);
+    $('#m-more').onclick = (e) => openMenu(e.currentTarget, extra.map((b) => ({ label: b.title || b.getAttribute('aria-label') || '', icon: { 'h-search': 'search', 'h-pins': 'pin', 'h-fav': 'star', 'h-grp': 'users' }[b.id] || 'dots', fn: () => b.click() })));
+  }
   h.insertAdjacentHTML('beforeend', `<button type="button" class="m-ppl" id="m-ppl" aria-label="Кто в сети">${icon('users', 19)}</button>`);
   $('#m-back').onclick = () => mobileView('list');
   $('#m-ppl').onclick = () => document.body.classList.toggle('m-people');
@@ -576,9 +582,9 @@ function renderHeader0() {
   }
   const n = S.users.filter((u) => u.voice === r.id).length;
   let btn;
-  if (!canUse(r)) btn = `<button type="button" class="join" id="h-unlock">${icon('unlock', 16)}Ввести пароль</button>`;
+  if (!canUse(r)) btn = `<button type="button" class="join" id="h-unlock">${icon('unlock', 16)}${MOBILE ? 'Пароль' : 'Ввести пароль'}</button>`;
   else if (S.voiceRoom === r.id) btn = `<button type="button" class="join leave" id="h-voice">${icon('x', 16)}Выйти из комнаты</button>`;
-  else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? 'Перейти сюда' : 'Войти в комнату'}</button>`;
+  else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? (MOBILE ? 'Сюда' : 'Перейти сюда') : MOBILE ? 'Войти' : 'Войти в комнату'}</button>`;
   $('#chead').innerHTML = `<span class="chead-ico">${icon(r.locked ? 'lock' : 'speaker', 18)}</span><h1>${esc(r.name)}</h1>
     <span class="sub" title="${esc(r.topic || '')}">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в комнате${r.topic ? ' · ' + esc(r.topic) : ''}` : esc(r.topic || 'Голос и чат')}</span>${S.joining ? '' : btn}${canUse(r) ? `<span class="hx"><button type="button" class="hbtn" id="h-search" title="Поиск по сообщениям">${icon('search', 18)}</button><button type="button" class="hbtn" id="h-pins" title="Закреплённые сообщения">${icon('pin', 18)}</button></span>` : ''}`;
   const hv = $('#h-voice');
@@ -1413,7 +1419,7 @@ function playVoice(el) {
   }
   if (vp) { vp.audio.pause(); const old = vp; vp = null; old.audio.currentTime = 0; resetVoiceEl(old.id); }
   const a = new Audio(fileUrl(id));
-  const out = S.cfg.audio.outputId; if (out && out !== 'default') a.setSinkId(out).catch(() => {});
+  const out = S.cfg.audio.outputId; if (out && out !== 'default') a.setSinkId?.(out)?.catch(() => {});
   a.volume = Math.min(1, S.cfg.audio.master ?? 1);
   a.playbackRate = vRate(); a.preservesPitch = true;
   vp = { id, audio: a };
@@ -1881,6 +1887,7 @@ function openSettings(tab = 'voice') {
     const body = $('.s-body');
     body.onclick = null;
     S.adminBody = null;
+    S.sysBody = null; clearInterval(S.sysTimer); // ответы «состояния сервера» не должны перерисовать другую вкладку
     (tabs().find((t) => t[0] === k) || tabs()[0])[2](body);
   };
   $('.s-nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
@@ -2258,7 +2265,7 @@ function pinsDialog() {
   const off = net.on('pins', (m) => {
     if (m.room !== roomId) return; off?.();
     openModal(`<div class="dlg wide-list"><h2>${icon('pin', 18)}Закреплённые</h2>
-      <div class="res-list">${m.msgs.length ? m.msgs.map((x) => resRow(x)).join('') : '<span class="hint">Пока ничего не закреплено. Наведите на сообщение → «⋯» → «Закрепить».</span>'}</div>
+      <div class="res-list">${m.msgs.length ? m.msgs.map((x) => resRow(x)).join('') : `<span class="hint">Пока ничего не закреплено. ${MOBILE ? 'Нажмите на сообщение и подержите' : 'Наведите на сообщение → «⋯»'} → «Закрепить».</span>`}</div>
       <div class="dlg-btns"><button type="button" class="btn" data-close>Закрыть</button></div></div>`);
   });
 }
@@ -2482,7 +2489,7 @@ function boardMenu(anchor) {
 net.on('sb', (m) => {
   if (!S.voiceRoom || S.deaf || voice.userVol[m.from]?.mute) return;
   if (m.sound.startsWith('b:')) sounds.board(m.sound.slice(2), sbVol());
-  else { const a = (S.sounds || []).find((x) => x.name === m.sound); if (a) { const el = new Audio(fileUrl(a.file)); el.volume = Math.min(1, sbVol()); const o = S.cfg.audio?.output; if (o && o !== 'default') el.setSinkId?.(o).catch(() => {}); el.play().catch(() => {}); } }
+  else { const a = (S.sounds || []).find((x) => x.name === m.sound); if (a) { const el = new Audio(fileUrl(a.file)); el.volume = Math.min(1, sbVol()); const o = S.cfg.audio?.output; if (o && o !== 'default') el.setSinkId?.(o).catch(() => {}); el.play()?.catch(() => {}); } }
   const t = document.querySelector(`.tile[data-uid="${m.from}"]`); if (t) { t.classList.remove('sbfx'); void t.offsetWidth; t.classList.add('sbfx'); }
 });
 
@@ -2731,7 +2738,7 @@ function rcIncoming(from) {
   if (!u || u.voice !== S.voiceRoom) return;
   if (MOBILE || !zv.rc) return voice.rcSend(from, { t: 'no', why: 'mobile' });
   if (S.rc) return voice.rcSend(from, { t: 'no', why: 'busy' });
-  if ((S.cfg.rcTrust || {})[from]) { toast(`${u.name} управляет вашим компьютером — вы разрешили это заранее`, 'warn', null, 6000); return rcHostStart(from); }
+  if ((S.cfg.rcTrust || {})[from] || S.test?.features === 'rcauto') { toast(`${u.name} управляет вашим компьютером — вы разрешили это заранее`, 'warn', null, 6000); return rcHostStart(from); }
   sounds.message();
   let answered = false;
   const close = openModal(`<div class="dlg" role="alertdialog" aria-label="Запрос на управление">

@@ -252,7 +252,7 @@ export class Voice {
   _outCtx() {
     if (!this.outCtx) {
       this.outCtx = new AudioContext({ latencyHint: 'interactive' });
-      if (this.outputId !== 'default') this.outCtx.setSinkId?.(this.outputId).catch(() => {});
+      if (this.outputId !== 'default') this.outCtx.setSinkId?.(this.outputId)?.catch(() => {});
     }
     if (this.outCtx.state === 'suspended') this.outCtx.resume();
     return this.outCtx;
@@ -261,7 +261,7 @@ export class Voice {
     p.stream = stream;
     if (!p.audio) { p.audio = new Audio(); p.audio.autoplay = true; }
     p.audio.srcObject = stream;
-    p.audio.setSinkId(this.outputId === 'default' ? '' : this.outputId).catch(() => {});
+    p.audio.setSinkId?.(this.outputId === 'default' ? '' : this.outputId)?.catch(() => {});
     p.audio.play().catch(() => {});
     if (p.boost) { try { p.boost.src.disconnect(); } catch { /* */ } p.boost = null; }
     this._route(p);
@@ -303,9 +303,9 @@ export class Voice {
   setOutput(id) {
     this.outputId = id || 'default';
     const sink = this.outputId === 'default' ? '' : this.outputId;
-    for (const p of this.peers.values()) p.audio?.setSinkId(sink).catch(() => {});
-    this.screenAudio?.setSinkId(sink).catch(() => {});
-    this.outCtx?.setSinkId?.(sink).catch(() => {});
+    for (const p of this.peers.values()) p.audio?.setSinkId?.(sink)?.catch(() => {});
+    this.screenAudio?.setSinkId?.(sink)?.catch(() => {});
+    this.outCtx?.setSinkId?.(sink)?.catch(() => {});
   }
 
   // ---------- статистика ----------
@@ -398,7 +398,7 @@ export class Voice {
       this._stopWatchAudio();
       const a = new Audio(); a.autoplay = true;
       a.srcObject = new MediaStream([p.tx.sa.receiver.track]);
-      a.setSinkId(this.outputId === 'default' ? '' : this.outputId).catch(() => {});
+      a.setSinkId?.(this.outputId === 'default' ? '' : this.outputId)?.catch(() => {});
       a.play().catch(() => {});
       this.screenAudio = a;
       this._routeScreen();

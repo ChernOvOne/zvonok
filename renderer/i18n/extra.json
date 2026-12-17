@@ -441,7 +441,11 @@
   "Управление уже идёт": "Remote control is already active",
   "Управлять можно только компьютером, и только если вы в одной комнате или звонке": "You can control only a computer, and only when you are in the same room or call",
   "Щёлкните по экрану, чтобы начать": "Click the screen to start",
-  "Экран {0} — управление": "{0}'s screen: remote control"
+  "Экран {0} — управление": "{0}'s screen: remote control",
+  "Наведите на сообщение → «⋯»": "Hover a message → «⋯»",
+  "Нажмите на сообщение и подержите": "Press and hold a message",
+  "Пока ничего не закреплено. {0} → «Закрепить».": "Nothing pinned yet. {0} → «Pin».",
+  "Сюда": "Here"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -885,6 +889,10 @@
   "Управление уже идёт": "Fernsteuerung läuft bereits",
   "Управлять можно только компьютером, и только если вы в одной комнате или звонке": "Steuern geht nur bei einem Computer und nur im selben Raum oder Anruf",
   "Щёлкните по экрану, чтобы начать": "Klicken Sie auf den Bildschirm, um zu beginnen",
-  "Экран {0} — управление": "Bildschirm von {0}: Fernsteuerung"
+  "Экран {0} — управление": "Bildschirm von {0}: Fernsteuerung",
+  "Наведите на сообщение → «⋯»": "Mit der Maus auf eine Nachricht → «⋯»",
+  "Нажмите на сообщение и подержите": "Nachricht gedrückt halten",
+  "Пока ничего не закреплено. {0} → «Закрепить».": "Noch nichts angeheftet. {0} → «Anheften».",
+  "Сюда": "Hierher"
  }
 }
