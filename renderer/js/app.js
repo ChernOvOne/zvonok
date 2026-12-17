@@ -34,6 +34,11 @@ const user = (id) => S.users.find((u) => u.id === id);
 function dmConv(id) {
   const d = S.dms.find((x) => x.id === id);
   if (!d) return null;
+  if (d.group) {
+    const others = d.members.filter((x) => x.id !== S.me?.id);
+    const on = others.filter((x) => user(x.id));
+    return { id: d.id, name: d.name, dm: true, group: true, members: d.members, by: d.by, with: { id: '', name: d.name, color: d.color, group: true }, online: on.length > 0, onCount: on.length, access: true, locked: false, lastTs: d.lastTs };
+  }
   const live = user(d.with.id);
   const w = live ? { id: live.id, name: live.name, color: live.color } : d.with;
   return { id: d.id, name: w.name, dm: true, with: w, online: !!live, access: true, locked: false, lastTs: d.lastTs };
@@ -68,6 +73,7 @@ const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = Strin
 
 function avatar(u, size = 36) {
   const fs = Math.round(size * 0.36);
+  if (u.group) return `<span class="av grp" style="width:${size}px;height:${size}px;background:${esc(u.color || '#888')}">${icon('users', Math.round(size * 0.5), 2.2)}</span>`;
   return `<span class="av" style="width:${size}px;height:${size}px;font-size:${fs}px;background:${esc(u.color || '#888')}">${esc(U.initials(u.name))}</span>`;
 }
 function statusIcons(u) {
@@ -455,7 +461,7 @@ function roomHtml(r) {
       ${r.locked && canUse(r) ? `<span class="lock" title="Комната с паролем">${icon('lock', 13, 2.2)}</span>` : ''}
       ${badge}
       <span class="room-act">
-        ${S.voiceRoom !== r.id ? `<button type="button" class="go" data-join="${r.id}" title="Войти в голос">${icon('phone', 14)}</button>` : ''}
+        ${S.voiceRoom !== r.id ? `<button type="button" class="go" data-join="${r.id}" title="Войти в комнату">${icon('phone', 14)}</button>` : ''}
         <button type="button" data-more="${r.id}" title="Настройки комнаты">${icon('dots', 16)}</button>
       </span>
     </div>${vus ? `<div class="in-voice">${vus}</div>` : ''}`;
@@ -469,8 +475,14 @@ function renderDms() {
     const badge = un > 0 ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : un ? '<span class="udot"></span>' : '';
     return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="Личный чат: ${esc(r.name)}">
       <span class="dm-av${r.online ? ' on' : ''}">${avatar(r.with, 30)}</span>
-      <span class="room-name">${esc(r.name)}<small>${S.voiceRoom === r.id ? 'звонок' : S.users.some((u) => u.id === r.with.id && u.voice === r.id) ? 'звонит вам' : r.online ? 'в сети' : esc(U.fmtSeen(dmById(r.id)?.with.lastSeen).replace('был(а) в сети ', ''))}</small></span>${badge}</div>`;
-  }).join('') : `<div class="dm-empty">${MOBILE ? 'Нажмите на значок людей вверху и выберите человека, чтобы написать ему лично' : 'Нажмите на человека в списке справа, чтобы написать ему лично'}</div>`;
+      <span class="room-name">${esc(r.name)}<small>${r.group ? groupSub(r) : S.voiceRoom === r.id ? 'звонок' : S.users.some((u) => u.id === r.with.id && u.voice === r.id) ? 'звонит вам' : r.online ? 'в сети' : esc(U.fmtSeen(dmById(r.id)?.with.lastSeen).replace('был(а) в сети ', ''))}</small></span>${badge}</div>`;
+  }).join('') : `<div class="dm-empty">${MOBILE ? 'Нажмите на значок людей вверху и выберите человека, чтобы написать ему лично' : 'Нажмите на человека в списке справа, чтобы написать ему лично'}<br>Для чата и звонка на несколько человек — кнопка «+» выше.</div>`;
+}
+// группа: «идёт звонок · 2», «3 участника · 1 в сети»
+function groupSub(r) {
+  const inCall = S.users.filter((u) => u.voice === r.id).length;
+  if (inCall) return S.voiceRoom === r.id ? `звонок · ${inCall}` : `идёт звонок · ${inCall}`;
+  return `${r.members.length} ${U.plural(r.members.length, 'участник', 'участника', 'участников')}${r.onCount ? ` · ${r.onCount} в сети` : ''}`;
 }
 function openDm(uid) {
   if (uid === S.me.id) return;
@@ -498,6 +510,20 @@ function mobileView(v) {
 function renderHeader0() {
   const r = room(S.sel);
   if (!r) { $('#chead').innerHTML = ''; return; }
+  if (r.group) {
+    const inCall = S.voiceRoom === r.id;
+    const going = S.users.some((u) => u.voice === r.id);
+    $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
+      <span class="sub${r.online ? ' on' : ''}">${esc(groupSub(r))}</span>
+      ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 16)}Выйти из звонка</button>`
+        : `<div class="call-btns"><button type="button" class="join" id="h-call" ${r.online || going ? '' : 'disabled title="Никого нет в сети"'}>${icon('phone', 16)}${going ? 'Присоединиться' : 'Позвонить всем'}</button>
+           <button type="button" class="join icon-only" id="h-vcall" ${r.online || going ? 'title="Видеозвонок"' : 'disabled title="Никого нет в сети"'}>${icon('video', 17)}</button></div>`}
+      <button type="button" class="hbtn" id="h-grp" title="Участники и настройки группы">${icon('users', 18)}</button>`;
+    const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
+    const hv = $('#h-vcall'); if (hv) hv.onclick = () => joinVoice(r.id, { video: true });
+    $('#h-grp').onclick = (e) => groupMenu(e.currentTarget, r);
+    return;
+  }
   if (r.dm) {
     const inCall = S.voiceRoom === r.id;
     const partnerIn = S.users.some((u) => u.id === r.with.id && u.voice === r.id);
@@ -506,7 +532,9 @@ function renderHeader0() {
       <span class="sub${r.online ? ' on' : ''}">${esc(sub)}</span>
       ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 16)}Завершить</button>`
         : `<div class="call-btns"><button type="button" class="join" id="h-call" ${r.online ? '' : 'disabled title="Собеседник не в сети"'}>${icon('phone', 16)}Позвонить</button>
-           <button type="button" class="join icon-only" id="h-vcall" ${r.online ? 'title="Видеозвонок"' : 'disabled title="Собеседник не в сети"'}>${icon('video', 17)}</button></div>`}`;
+           <button type="button" class="join icon-only" id="h-vcall" ${r.online ? 'title="Видеозвонок"' : 'disabled title="Собеседник не в сети"'}>${icon('video', 17)}</button></div>`}
+      <button type="button" class="hbtn" id="h-grp" title="Позвать ещё людей — создать группу">${icon('userPlus', 18)}</button>`;
+    $('#h-grp').onclick = () => groupDialog([r.with.id]);
     const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
     const hv = $('#h-vcall'); if (hv) hv.onclick = () => joinVoice(r.id, { video: true });
     return;
@@ -514,10 +542,10 @@ function renderHeader0() {
   const n = S.users.filter((u) => u.voice === r.id).length;
   let btn;
   if (!canUse(r)) btn = `<button type="button" class="join" id="h-unlock">${icon('unlock', 16)}Ввести пароль</button>`;
-  else if (S.voiceRoom === r.id) btn = `<button type="button" class="join leave" id="h-voice">${icon('x', 16)}Выйти из голоса</button>`;
-  else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? 'Перейти сюда' : 'Войти в голос'}</button>`;
+  else if (S.voiceRoom === r.id) btn = `<button type="button" class="join leave" id="h-voice">${icon('x', 16)}Выйти из комнаты</button>`;
+  else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? 'Перейти сюда' : 'Войти в комнату'}</button>`;
   $('#chead').innerHTML = `<span class="chead-ico">${icon(r.locked ? 'lock' : 'speaker', 18)}</span><h1>${esc(r.name)}</h1>
-    <span class="sub" title="${esc(r.topic || '')}">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в голосе${r.topic ? ' · ' + esc(r.topic) : ''}` : esc(r.topic || 'Голос и чат')}</span>${S.joining ? '' : btn}`;
+    <span class="sub" title="${esc(r.topic || '')}">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в комнате${r.topic ? ' · ' + esc(r.topic) : ''}` : esc(r.topic || 'Голос и чат')}</span>${S.joining ? '' : btn}`;
   const hv = $('#h-voice');
   if (hv) hv.onclick = () => (S.voiceRoom === r.id ? leaveVoice() : joinVoice(r.id));
   const hu = $('#h-unlock');
@@ -555,7 +583,7 @@ function renderStage() {
   const inHere = S.voiceRoom === r.id;
   if (!inHere) S.stageBig = false;
   // личный звонок: собеседник на всю сцену, своя камера — окошком в углу (как в Telegram и FaceTime)
-  if (r.dm && inHere) { renderCall(st, r, list); setBig(!!S.stageBig); return; }
+  if (r.dm && !r.group && inHere) { renderCall(st, r, list); setBig(!!S.stageBig); return; }
   st.className = 'stage';
   const anyCam = inHere && list.some((u) => u.cam);
   st.classList.toggle('cams', anyCam);
@@ -584,7 +612,7 @@ function renderStage() {
       ${anyCam ? `<span class="tile-rs" data-rs="${u.id}" title="Потяните, чтобы изменить размер"></span>` : ''}
       ${u.screen && !me ? (S.voiceRoom === r.id
         ? `<button type="button" class="btn small watch${S.watch === u.id ? ' on' : ''}" data-watch="${u.id}">${icon('eye', 14)}${S.watch === u.id ? 'Смотрите' : 'Смотреть'}</button>`
-        : '<span class="tile-q">зайдите в голос, чтобы смотреть</span>') : ''}
+        : '<span class="tile-q">войдите в комнату, чтобы смотреть</span>') : ''}
     </div>`;
   }).join('')}</div>`;
   placeCams(st);
@@ -802,7 +830,7 @@ function renderVpanel() {
       ${routeBtn('tog', 18)}
       <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
       ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
-      <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>
+      <button type="button" class="hang" id="v-hang" title="${room(S.voiceRoom)?.dm ? 'Завершить звонок' : 'Выйти из комнаты'}">${icon('hang', 18, 2.2)}</button></div>
       ${S.share ? `<div class="live-line"><i></i>Вы показываете экран · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
   const k = (S.cfg.keys || {}).ptt;
@@ -833,7 +861,7 @@ function renderPeople() {
     let line = 'в сети', c = '';
     if (u.problem && u.voice) { line = PROBLEM_TEXT[u.problem].toLowerCase(); c = 'w'; }
     else if (u.voice && u.voice.startsWith('dm_')) line = 'в личном звонке';
-    else if (u.voice) { const r = room(u.voice); line = `в голосе · ${r ? r.name : ''}`; }
+    else if (u.voice) { const r = room(u.voice); line = r?.dm ? 'разговаривает' : `в комнате «${r ? r.name : ''}»`; }
     const me = u.id === S.me.id;
     return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</span><small class="${c}">${esc(line)}</small></div>
       ${me ? '' : `<span class="dm-go">${icon('chat', 15)}</span>`}</div>`;
@@ -875,7 +903,7 @@ function msgHtml(m, prev) {
   const r = room(m.room);
   // статус в личке: ✓ отправлено, ✓✓ доставлено, оранжевые ✓✓ прочитано
   let tick = '';
-  if (r?.dm && mine) {
+  if (r?.dm && !r.group && mine) {
     const d = dmById(m.room) || {};
     const st = m.ts <= (d.otherRead || 0) ? 'read' : m.ts <= (d.otherDelivered || 0) ? 'got' : 'sent';
     tick = `<span class="tick ${st}" title="${{ read: 'Прочитано', got: 'Доставлено', sent: 'Отправлено' }[st]}">${st === 'sent' ? '✓' : '✓✓'}</span>`;
@@ -907,6 +935,7 @@ function feedHtml(id) {
   const c = chat(id);
   let html = '';
   if (c.more) html += `<button type="button" class="feed-more" id="more">Загрузить ранние сообщения</button>`;
+  else if (c.loaded && r?.group) html += `<div class="feed-top"><b>${esc(r.name)}</b>Начало группы. Её видят только участники: ${esc(r.members.map((x) => x.id === S.me.id ? 'вы' : (user(x.id)?.name || x.name)).join(', '))}. Кнопка «Позвонить всем» звонит каждому сразу.</div>`;
   else if (c.loaded && r?.dm) html += `<div class="feed-top"><b>${esc(r.name)}</b>Начало вашей личной переписки. Её видите только вы двое — можно слать файлы, фото и голосовые.</div>`;
   else if (c.loaded) html += `<div class="feed-top"><b>${esc(r?.name || '')}</b>Здесь начинается история комнаты. Пишите, кидайте фото и файлы до ${Math.round(S.maxFile / 1048576)} МБ.</div>`;
   let prev = null;
@@ -924,7 +953,7 @@ function renderFeed(keep = 'auto') {
   const r = room(S.sel);
   if (!r) { el.innerHTML = ''; return; }
   if (!canUse(r)) {
-    el.innerHTML = `<div class="empty"><span class="big-ico">${icon('lock', 26)}</span><b>Комната закрыта паролем</b><span>Введите пароль, чтобы видеть чат и заходить в голос.</span><button type="button" class="btn primary" id="unlock-here">Ввести пароль</button></div>`;
+    el.innerHTML = `<div class="empty"><span class="big-ico">${icon('lock', 26)}</span><b>Комната закрыта паролем</b><span>Введите пароль, чтобы видеть чат и разговаривать.</span><button type="button" class="btn primary" id="unlock-here">Ввести пароль</button></div>`;
     $('#unlock-here').onclick = () => selectRoom(r.id);
     $('#jump').hidden = true;
     return;
@@ -1178,11 +1207,11 @@ function wrapSel(ta, mark) {
 
 // ---------- личные звонки ----------
 function startCalling(r) {
-  if (S.users.some((u) => u.id === r.with.id && u.voice === r.id)) return; // принимаем звонок, а не звоним
+  if (r.group ? S.users.some((u) => u.id !== S.me.id && u.voice === r.id) : S.users.some((u) => u.id === r.with.id && u.voice === r.id)) return; // принимаем звонок, а не звоним
   S.calling = { room: r.id, answered: false };
   sounds.ringback(true);
   S.calling.timer = setTimeout(() => {
-    if (S.calling?.room === r.id) { leaveVoice(true); sounds.leave(); toast(`${r.name} не отвечает`, 'warn'); }
+    if (S.calling?.room === r.id) { leaveVoice(true); sounds.leave(); toast(r.group ? 'Никто не ответил' : `${r.name} не отвечает`, 'warn'); }
   }, 45000);
 }
 function stopCalling() {
@@ -1197,13 +1226,13 @@ function showRing(m, srv) {
   S.ring = { room: m.room, from: m.from, srv };
   const sname = srv ? srvName(entryById(srv)) : '';
   sounds.ringtone(true);
-  zv.ring?.(m.from.name, m.video);
+  zv.ring?.(m.group ? `${m.group.name}: ${m.from.name}` : m.from.name, m.video);
   zv.showWindow(); zv.attention();
   const el = document.createElement('div');
   el.className = 'ring'; el.id = 'ring';
   el.innerHTML = `<div class="ring-card" role="alertdialog" aria-label="Входящий звонок">
-    <div class="ring-av">${avatar(m.from, 84)}</div>
-    <b>${esc(m.from.name)}</b><span>${m.video ? 'видеозвонок' : 'звонит вам'}${sname ? ` · сервер «${esc(sname)}»` : ''}${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
+    <div class="ring-av">${avatar(m.group ? { ...m.group, group: true } : m.from, 84)}</div>
+    <b>${esc(m.group ? m.group.name : m.from.name)}</b><span>${m.group ? `${esc(m.from.name)} звонит группе${m.video ? ' · видео' : ''}` : m.video ? 'видеозвонок' : 'звонит вам'}${sname ? ` · сервер «${esc(sname)}»` : ''}${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
     <div class="ring-btns">
       <button type="button" class="ring-no" id="ring-no" title="Отклонить">${icon('hang', 24, 2.2)}</button>
       <button type="button" class="ring-yes" id="ring-yes" title="Принять без видео">${icon('phone', 24, 2.2)}</button>
@@ -1506,11 +1535,12 @@ async function voiceTab(body) {
     <div class="group"><span class="lbl">Шумоподавление</span>
       <div class="seg" id="ns">${NS_OPTS.map(([v, t, d]) => `<button type="button" data-v="${v}" class="${a.ns === v ? 'sel' : ''}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
     </div>
+    <div class="group"><span class="lbl">Качество голоса</span>
+      <div class="seg three" id="br">${[[64, 'Экономно', '64 кбит/с. Для слабого или мобильного интернета'], [96, 'Чисто', '96 кбит/с. Голос без пережатия — лучший выбор'], [128, 'Студия', '128 кбит/с. Для хорошего микрофона и быстрого интернета']].map(([v, t, d]) => `<button type="button" data-v="${v}" class="${a.bitrate === v ? 'sel' : ''}"><b>${t}</b><small>${d}</small></button>`).join('')}</div>
+    </div>
     <div class="switches">
       <div class="sw"><div>Эхоподавление<small>Нужно, если слушаете через колонки. В наушниках можно выключить — звук станет чище</small></div>${tg('echo', a.echo)}</div>
       <div class="sw"><div>Автоусиление микрофона<small>Выравнивает громкость, но сжимает динамику голоса. По умолчанию выключено</small></div>${tg('agc', a.agc)}</div>
-      <div class="sw"><div>Качество голоса<small>Сколько данных уходит на ваш голос. 96 кбит/с — чистый звук без пережатия</small></div>
-        <div class="seg2" id="br">${[64, 96, 128].map((v) => `<button type="button" data-v="${v}" class="${a.bitrate === v ? 'sel' : ''}">${v} кбит/с</button>`).join('')}</div></div>
       <div class="sw"><div>Звуки входа, выхода и сообщений</div>${tg('snd', a.sounds)}</div>
     </div>`;
 
@@ -1644,7 +1674,7 @@ function profileTab(body) {
   };
   body.insertAdjacentHTML('beforeend', `<div class="group"><span class="lbl">Перенос на другое устройство</span>
     <span class="hint">Тот же аккаунт на телефоне или другом компьютере: ник, все ваши серверы и права админа. Работает одновременно на нескольких устройствах — сообщения и звонки приходят на все.</span>
-    <div class="keyrow"><button type="button" class="btn primary small" id="pf-qr">${icon('users', 14)}Подключить телефон</button><button type="button" class="btn small" id="pf-code">${icon('copy', 14)}Скопировать код профиля</button></div>
+    <div class="keyrow"><button type="button" class="btn primary small" id="pf-qr">${icon('users', 14)}${MOBILE ? 'Войти на другом устройстве' : 'Подключить телефон'}</button><button type="button" class="btn small" id="pf-code">${icon('copy', 14)}Скопировать код профиля</button></div>
     <span class="hint">Код профиля пригодится и после переустановки Созвона: вставьте его на первом экране вместо ссылки-приглашения. Он даёт полный доступ к аккаунту — храните как пароль.</span></div>`);
   $('#pf-qr').onclick = linkDeviceDialog;
   $('#pf-code').onclick = () => { zv.copy(U.makeProfileCode(S.me, S.cfg.servers || [])); toast('Код профиля скопирован — сохраните его в надёжном месте', 'ok', null, 7000); };
@@ -1702,13 +1732,13 @@ async function appTab(body) {
       ${MOBILE ? `<div class="sw"><div>Оставаться в сети в фоне<small>Звонки и сообщения приходят, даже когда Созвон свёрнут. В шторке будет значок Созвона</small></div>${tg('ap-bg', ap.background !== false)}</div>`
         : `<div class="sw"><div>Запускать вместе с Windows<small>Созвон стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
       <div class="sw"><div>Сворачивать в трей при закрытии<small>Крестик прячет окно, голос продолжает работать. Выйти — через значок в трее</small></div>${tg('ap-tray', ap.tray !== false)}</div>`}
-      <div class="sw"><div>Уведомления о сообщениях<small>Когда окно неактивно</small></div>${tg('ap-notify', ap.notify !== false)}</div>
+      <div class="sw"><div>Уведомления о сообщениях<small>${MOBILE ? 'Когда Созвон свёрнут' : 'Когда окно неактивно'}</small></div>${tg('ap-notify', ap.notify !== false)}</div>
     </div>
     <div class="group"><span class="lbl">Громкость участников</span>
       <div><button type="button" class="btn" id="ap-vol">Сбросить всем на 100%</button></div></div>
     <div class="group"><span class="lbl">Обновления</span>
       <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button><button type="button" class="btn small primary" id="upd-now" ${S.updReady ? '' : 'hidden'}>Установить сейчас</button></div>
-      <span class="hint">${MOBILE ? 'Когда выходит новая версия, Созвон предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы в голосе — после выхода из него.'}</span></div>
+      <span class="hint">${MOBILE ? 'Когда выходит новая версия, Созвон предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы разговариваете — после того, как закончите.'}</span></div>
     ${MOBILE ? '' : `<div class="group"><span class="lbl">Созвон на телефон</span><div class="qr-row"><div class="qr">${qrSvg('https://chernovone.github.io/zvonok/')}</div>
       <span class="hint" style="flex:1;min-width:200px">Наведите камеру телефона — откроется страница, где можно скачать Созвон для Android. Чтобы войти на телефоне в этот же аккаунт, после установки откройте здесь «Профиль → Подключить телефон».</span></div></div>`}
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
@@ -1906,6 +1936,7 @@ net.on('dms', (m) => {
   const lr = S.cfg.lastRead || {};
   for (const d of S.dms) if (!known.has(d.id) && d.lastTs > (lr[d.id] || 0) && d.id !== S.sel && !S.unread.has(d.id)) S.unread.set(d.id, -1);
   if (m.open && S.dmWant) { S.dmWant = null; selectRoom(m.open); }
+  if (S.sel && S.sel.startsWith('dm_') && !S.dms.some((d) => d.id === S.sel)) selectRoom(S.rooms[0]?.id); // нас убрали из группы
   renderDms(); if (room(S.sel)?.dm) renderHeader();
   updateUnread();
 });
@@ -1938,10 +1969,16 @@ net.on('presence', (m) => {
   for (const id of [...S.speaking]) if (!user(id)?.voice) S.speaking.delete(id);
   if (S.calling) {
     const r = room(S.calling.room);
-    if (r?.dm && S.users.some((u) => u.id === r.with.id && u.voice === r.id)) stopCalling();
+    if (r?.group) { if (S.users.some((u) => u.id !== S.me.id && u.voice === r.id)) stopCalling(); }
+    else if (r?.dm && S.users.some((u) => u.id === r.with.id && u.voice === r.id)) stopCalling();
     else if (r?.dm && S.calling.answered === false && !S.users.some((u) => u.id === r.with.id)) { leaveVoice(true); toast(`${r.name} вышел(а) из сети`, 'warn'); }
   }
-  if (S.voiceRoom && room(S.voiceRoom)?.dm) {
+  if (S.voiceRoom && room(S.voiceRoom)?.group && !S.calling) {
+    // в группе все остальные вышли — звонок закончился
+    const r = room(S.voiceRoom);
+    const had = [...prev.values()].some((u) => u.id !== S.me.id && u.voice === r.id);
+    if (had && !S.users.some((u) => u.id !== S.me.id && u.voice === r.id)) { leaveVoice(true); sounds.leave(); toast('Звонок завершён'); }
+  } else if (S.voiceRoom && room(S.voiceRoom)?.dm) {
     // собеседник положил трубку после разговора
     const r = room(S.voiceRoom);
     const wasIn = prev.get(r.with.id)?.voice === r.id;
@@ -2029,12 +2066,16 @@ net.on('ring_end', (m) => {
     hideRing();
     if (m.reason === 'cancel') missedCall(m.room, m.from);
   }
-  if (S.voiceRoom === m.room && room(m.room)?.dm) {
+  if (S.voiceRoom === m.room && room(m.room)?.group) {
+    if (m.reason === 'offline') { leaveVoice(true); sounds.leave(); toast('В группе сейчас никого нет в сети', 'warn'); }
+  } else if (S.voiceRoom === m.room && room(m.room)?.dm) {
     const name = room(m.room)?.name || 'Собеседник';
     const txt = { decline: `${name} отклонил(а) звонок`, offline: `${name} не в сети`, busy: `${name} сейчас занят(а)` }[m.reason];
     if (txt) { leaveVoice(true); sounds.leave(); toast(txt, 'warn'); }
   }
 });
+
+net.on('call_decline', (m) => { if (S.voiceRoom === m.room) toast(`${m.from.name} ${m.busy ? 'сейчас занят(а)' : 'отклонил(а) звонок'}`); });
 
 // ---------- события интерфейса ----------
 function wireStatic() {
@@ -2043,6 +2084,8 @@ function wireStatic() {
   $('#attach').innerHTML = icon('clip', 18);
   $('#send').innerHTML = icon('send', 18, 2.4);
   $('#add-room').onclick = newRoomDialog;
+  $('#add-group').innerHTML = icon('userPlus', 16);
+  $('#add-group').onclick = () => groupDialog();
   $('#srv-pick').onclick = serverMenu;
   $('#stage').addEventListener('click', stageAction);
   if (MOBILE) {
@@ -2162,7 +2205,7 @@ const SHARE_Q = {
   motion: { w: 1280, h: 720, fps: 60, kbps: 6000, motion: true, t: 'Плавно', d: '720p · 60 к/с — игры и видео' },
 };
 async function openSharePicker() {
-  if (!S.voiceRoom) { toast('Сначала зайдите в голосовую комнату', 'warn'); return; }
+  if (!S.voiceRoom) { toast('Сначала войдите в комнату', 'warn'); return; }
   let sources = [];
   try { sources = await zv.screen.sources(); } catch { /* */ }
   if (!sources.length) { toast('Не удалось получить список экранов', 'warn'); return; }
@@ -2319,10 +2362,10 @@ zv.onUpdate((d) => {
   }
   if (d.state === 'ready') {
     S.updReady = d.version;
-    S.updInfo = S.voiceRoom ? `Версия ${d.version} скачана — установится, когда выйдете из голоса` : `Версия ${d.version} скачана`;
+    S.updInfo = S.voiceRoom ? `Версия ${d.version} скачана — установится, когда закончите разговор` : `Версия ${d.version} скачана`;
     if (S.voiceRoom && !S.updToasted) {
       S.updToasted = true;
-      toast(`Обновление ${d.version} скачано — установится, когда выйдете из голоса`, 'ok', { label: 'Сейчас', fn: installNow }, 9000);
+      toast(`Обновление ${d.version} скачано — установится, когда закончите разговор`, 'ok', { label: 'Сейчас', fn: installNow }, 9000);
     }
     maybeInstallUpdate();
   }
@@ -2360,6 +2403,16 @@ async function runTest(T) {
       await sleep(800);
     }
     if (T.call) { await joinVoice(S.sel, { video: !!T.video }); }
+  }
+  if (T.groupCall) {
+    await sleep(1500);
+    const u = S.users.find((x) => x.name === T.groupCall);
+    if (u) {
+      S.dmWant = 'group'; net.send({ t: 'group_create', name: 'Вечерний созвон', with: [u.id] });
+      for (let i = 0; i < 20 && !room(S.sel)?.group; i++) await sleep(200);
+      net.send({ t: 'msg', room: S.sel, text: 'Всем привет, звоню' });
+      await sleep(500); await joinVoice(S.sel, { video: !!T.video });
+    }
   }
   if (T.share) {
     await sleep(2500);
@@ -2639,6 +2692,56 @@ function adminTab(body) {
   body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Загружаю…</span>';
   if (!net.send({ t: 'admin_get' })) body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Нет связи с сервером</span>';
 }
+// ---------- группы ----------
+// кого можно позвать: кто в сети, и с кем уже была переписка
+function groupCandidates(exclude = []) {
+  const map = new Map();
+  for (const u of S.users) if (u.id !== S.me.id) map.set(u.id, { id: u.id, name: u.name, color: u.color, on: true });
+  for (const d of S.dms) if (!d.group && d.with.id && !map.has(d.with.id)) map.set(d.with.id, { ...d.with, on: false });
+  return [...map.values()].filter((u) => !exclude.includes(u.id)).sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name, 'ru'));
+}
+function groupDialog(pre = [], addTo = null) {
+  const g = addTo ? room(addTo) : null;
+  const list = groupCandidates(g ? g.members.map((x) => x.id) : []);
+  if (!list.length) { toast(g ? 'Все, кого можно позвать, уже в группе' : 'Пока некого позвать: в сети никого нет', 'warn'); return; }
+  openModal(`<form class="dlg grp-dlg" id="grp" autocomplete="off">
+    <span class="dlg-ico">${icon('users', 22)}</span><h3>${g ? `Добавить в «${esc(g.name)}»` : 'Новая группа'}</h3>
+    ${g ? '' : `<p>Общий чат и звонок на несколько человек — как в Telegram. Звонок приходит всем сразу.</p>
+    <label class="field"><span class="lbl">Название</span><input class="txt" id="grp-name" maxlength="40" placeholder="Например, «Вечерний созвон»"></label>`}
+    <div class="field"><span class="lbl">Кого позвать</span><div class="grp-list" id="grp-list">${list.map((u) => `<label class="grp-u"><input type="checkbox" value="${u.id}" ${pre.includes(u.id) ? 'checked' : ''}>${avatar(u, 30)}<span>${esc(u.name)}<small>${u.on ? 'в сети' : 'не в сети'}</small></span></label>`).join('')}</div></div>
+    <div class="dlg-err" id="grp-err"></div>
+    <div class="dlg-btns"><button type="button" class="btn" id="grp-cancel">Отмена</button><button type="submit" class="btn primary">${g ? 'Добавить' : 'Создать'}</button></div>
+  </form>`);
+  $('#grp-cancel').onclick = closeModal;
+  $('#grp').onsubmit = (e) => {
+    e.preventDefault();
+    const ids = [...document.querySelectorAll('#grp-list input:checked')].map((x) => x.value);
+    if (!ids.length) { $('#grp-err').innerHTML = `${icon('warn', 14)}Отметьте хотя бы одного человека`; return; }
+    if (g) { net.send({ t: 'group_update', room: g.id, add: ids }); toast('Добавлено', 'ok'); }
+    else { S.dmWant = 'group'; net.send({ t: 'group_create', name: $('#grp-name').value.trim(), with: ids }); }
+    closeModal();
+  };
+  setTimeout(() => $('#grp-name')?.focus(), 30);
+}
+function groupMenu(anchor, r) {
+  const mine = r.by === S.me.id;
+  const head = `<div class="menu-head">${esc(r.name)}</div>${r.members.map((x) => {
+    const live = user(x.id);
+    return `<div class="grp-m">${avatar(live || x, 24)}<span>${esc(live?.name || x.name)}${x.id === S.me.id ? ' (вы)' : ''}${x.id === r.by ? ' · создатель' : ''}<small>${live ? (live.voice === r.id ? 'в звонке' : 'в сети') : esc(U.fmtSeen(x.lastSeen))}</small></span>${mine && x.id !== S.me.id ? `<button type="button" class="grp-x" data-kick="${x.id}" title="Убрать из группы">${icon('x', 14)}</button>` : ''}</div>`;
+  }).join('')}<div class="sep"></div>`;
+  const items = [
+    { label: 'Добавить участников', icon: 'plus', fn: () => groupDialog([], r.id) },
+    { label: 'Переименовать', icon: 'edit', fn: () => dialog({ title: 'Название группы', field: { label: 'Название', value: r.name, max: 40 }, ok: 'Сохранить', onOk: (v) => { if (v.f1.trim()) net.send({ t: 'group_update', room: r.id, name: v.f1.trim() }); } }) },
+    '-',
+    { label: 'Выйти из группы', icon: 'logout', danger: true, fn: () => dialog({ title: `Выйти из «${r.name}»?`, text: 'Переписка пропадёт из вашего списка. Вернуть вас сможет любой участник группы.', ok: 'Выйти', danger: true, ico: 'logout', onOk: () => { if (S.voiceRoom === r.id) leaveVoice(); net.send({ t: 'group_update', room: r.id, remove: S.me.id }); if (S.sel === r.id) selectRoom(S.rooms[0]?.id); } }) },
+  ];
+  const menu = openMenu(anchor, items, { head, cls: 'grp-menu' });
+  menu.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-kick]');
+    if (k) { e.stopPropagation(); net.send({ t: 'group_update', room: r.id, remove: k.dataset.kick }); closeMenu(); }
+  });
+}
+
 // ---------- помощь ----------
 const FAQ = [
   ['Как сделать свой сервер', `<p>Нужен VPS — арендованный сервер: Ubuntu 22.04 или 24.04, 1 ядро, 1 ГБ памяти и обязательно <b>белый IPv4-адрес</b>. Подойдёт самый дешёвый тариф почти у любого хостера, обычно 150–400 ₽ в месяц. Хостер пришлёт IP-адрес и пароль от пользователя root.</p>
@@ -2649,7 +2752,7 @@ const FAQ = [
     <p>Друг открывает ссылку: если Созвона нет — скачает его (Windows или Android), если есть — сразу подключится. В комнату с паролем по такой ссылке можно войти без пароля.</p>
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
-    <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в голос с телефона, компьютер выйдет из него сам.</p>`],
+    <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
   ['Несколько серверов', `<p>Плашка над комнатами показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
@@ -2659,11 +2762,11 @@ const FAQ = [
     <p><b>«Код не подошёл»</b> — ссылка устарела: владелец сделал новую. Попросите свежую.</p>
     <p><b>«Профиль занят»</b> — этот аккаунт уже есть на сервере с другим секретом. Подключите устройство через «Профиль → Подключить телефон» с того, где вы уже вошли.</p>`],
   ['Плохо слышно или эхо', `<p>«Настройки → Голос и звук»: выберите микрофон, нажмите «Проверить» и послушайте себя. От шума клавиатуры и вентилятора помогает режим шумоподавления «Нейросеть». Эхо обычно из-за колонок — наденьте наушники.</p>
-    <p>Громкость каждого собеседника — нажмите на его карточку в голосе, до 300%.</p>
+    <p>Громкость каждого собеседника — нажмите на его карточку в комнате, до 300%.</p>
     <p>Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер».</p>`],
   ['Видео и звонки', `<p>Личный звонок — кнопка «Позвонить» в чате с человеком. Своя камера показывается окошком в углу: его можно перетащить, щелчок меняет вас местами. Кнопка со стрелками разворачивает звонок на всё окно.</p>
     <p>В голосовых комнатах камеры можно перетаскивать, тянуть за уголок, чтобы сделать больше, и «Крупно» — один человек на всю ширину.</p>`],
-  ['Обновления', `<p>На компьютере Созвон обновляется сам — если вы в голосе, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
+  ['Обновления', `<p>На компьютере Созвон обновляется сам — если вы разговариваете, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
   ['Где хранятся сообщения и насколько это безопасно', `<p>Всё хранится только на вашем сервере: сообщения, файлы и голосовые. Соединение с сервером зашифровано, голос и видео — тоже (WebRTC, DTLS-SRTP). Файлы удаляются через 30 дней (владелец может изменить).</p>
     <p>Ссылка-приглашение и код профиля — это ключи. Не выкладывайте их в открытый доступ.</p>`],
 ];

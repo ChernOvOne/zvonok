@@ -78,3 +78,10 @@ body.mobile .react-pick { flex-wrap: wrap; }
 body.mobile .screen-view .scr-bar { flex-wrap: wrap; }
 body.mobile .side-head #m-ppl2 { margin-left: auto; }
 body.mobile.m-people::after { content: ""; position: fixed; inset: 0; z-index: 24; background: rgba(6, 7, 9, .5); }
+
+/* переключатели-сегменты на всю ширину, подписи переносятся */
+body.mobile .seg2 { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+body.mobile .seg2 button { white-space: normal; line-height: 1.2; padding-inline: 6px; }
+body.mobile .sw > .seg2 { flex: 1 1 100%; }
+body.mobile .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.mobile .seg.three { grid-template-columns: minmax(0, 1fr); }

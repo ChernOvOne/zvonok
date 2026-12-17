@@ -1,7 +1,7 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase)
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP 'zv-e2e'
@@ -32,6 +32,8 @@ foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = '�
   if ($Dm -and $u.id -eq 'testAAAAAA01') { $t.rich = $true }
   if ($Call -and $u.id -eq 'testAAAAAA01') { $t.dm = 'Петя'; $t.call = $true; $t.join = $false }
   if ($Call -and $u.id -eq 'testBBBBBB01') { $t.answer = $true; $t.join = $false }
+  if ($Group -and $u.id -eq 'testAAAAAA01') { $t.groupCall = 'Петя'; $t.join = $false }
+  if ($Group -and $u.id -eq 'testBBBBBB01') { $t.answer = $true; $t.join = $false }
   if ($Video) { $t.video = $true }
   if ($CallTo -and $u.id -eq 'testAAAAAA01') { $t.dm = $CallTo; $t.call = $true; $t.join = $false }
   if ($Share -and $u.id -eq 'testBBBBBB01') { $t.watch = $true }

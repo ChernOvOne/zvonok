@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -109,7 +109,12 @@ let dms = {};
 try { dms = JSON.parse(fs.readFileSync(DMS_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
 const saveDms = () => fsp.writeFile(DMS_FILE, JSON.stringify(dms)).catch((e) => log('dms save', e.message));
 const dmIdFor = (a, b) => 'dm_' + crypto.createHash('sha256').update([a, b].sort().join('|')).digest('base64url').slice(0, 20);
-const dmRoom = (id) => (dms[id] ? { id, dm: dms[id].who } : null);
+const dmRoom = (id) => (dms[id] ? { id, dm: dms[id].who, group: !!dms[id].group } : null);
+// групповой чат (личка на несколько человек): те же история, файлы и звонки, участников до 12
+const GROUP_MAX = 12;
+const knownName = (id) => { const u = users.get(id); return u ? { name: u.name, color: u.color } : SET.names[id] ? { name: SET.names[id].name, color: SET.names[id].color || '#888888' } : null; };
+const cleanGroupName = (s) => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
+const inCallOf = (id) => [...users.values()].filter((u) => u.voice === id);
 const roomById = (id) => rooms.find((r) => r.id === id) || (typeof id === 'string' && id.startsWith('dm_') ? dmRoom(id) : null);
 // когда человек был в сети последний раз
 const SEEN_FILE = path.join(CFG.data, 'seen.json');
@@ -120,17 +125,27 @@ const saveSeen = () => fsp.writeFile(SEEN_FILE, JSON.stringify(seen)).catch(() =
 function pushDmsToPartners(uid) {
   for (const d of Object.values(dms)) {
     if (!d.who.includes(uid)) continue;
-    const other = d.who.find((x) => x !== uid);
-    const u = other && users.get(other);
-    if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) });
+    for (const other of d.who) {
+      const u = other !== uid && users.get(other);
+      if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) });
+    }
   }
 }
 function dmsPayload(u) {
   const out = [];
   for (const [id, d] of Object.entries(dms)) {
     if (!d.who.includes(u.id)) continue;
-    const other = d.who.find((x) => x !== u.id) || u.id;
     const h = hist(id); const last = h[h.length - 1];
+    if (d.group) {
+      // with — для совместимости со старыми версиями: они покажут группу как обычный чат
+      out.push({
+        id, group: true, name: d.name, color: d.color, by: d.by, with: { id: '', name: d.name, color: d.color },
+        members: d.who.map((x) => ({ id: x, ...(d.names[x] || knownName(x) || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(x) ? 0 : (seen[x] || 0) })),
+        lastTs: last ? last.ts : d.ts, otherRead: 0, otherDelivered: 0,
+      });
+      continue;
+    }
+    const other = d.who.find((x) => x !== u.id) || u.id;
     out.push({
       id, with: { id: other, ...(d.names[other] || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(other) ? 0 : (seen[other] || 0) },
       lastTs: last ? last.ts : d.ts,
@@ -391,7 +406,10 @@ function leaveVoice(user) {
   const was = user.voice;
   user.voice = null; user.voiceConn = null; user.screen = false; user.cam = false;
   // звонивший положил трубку до ответа — убираем звонок у собеседника
-  if (was && was.startsWith('dm_') && dms[was]) {
+  if (was && dms[was]?.group) {
+    // последний вышел из группового звонка — у остальных перестаёт звонить
+    if (!inCallOf(was).length) for (const id of dms[was].who) { const o = users.get(id); if (o && o !== user) send(o.ws, { t: 'ring_end', room: was, reason: 'cancel', from: pub(user) }); }
+  } else if (was && was.startsWith('dm_') && dms[was]) {
     const other = users.get(dms[was].who.find((x) => x !== user.id));
     if (other && other.voice !== was) send(other.ws, { t: 'ring_end', room: was, reason: 'cancel', from: pub(user) });
   }
@@ -428,8 +446,15 @@ function handle(user, m, conn) {
       const r = roomById(m.room);
       if (!r) return;
       if (!canAccess(user, r)) return send(user.ws, { t: 'notice', text: r.dm ? 'Это не ваш чат' : 'Нужен пароль комнаты' });
-      let callee = null;
-      if (r.dm) {
+      let callee = null, ringList = [];
+      if (r.group) {
+        // групповой звонок: звоним всем, кто в сети и ещё не в разговоре; если разговор уже идёт — просто присоединяемся
+        const others = r.dm.filter((x) => x !== user.id).map((x) => users.get(x)).filter(Boolean);
+        if (!inCallOf(r.id).some((u) => u !== user)) {
+          if (!others.length) return send(user.ws, { t: 'ring_end', room: r.id, reason: 'offline' });
+          ringList = others.filter((o) => o.voice !== r.id);
+        }
+      } else if (r.dm) {
         // личный звонок: собеседник должен быть в сети, ему уходит «звонок»
         callee = users.get(r.dm.find((x) => x !== user.id));
         if (!callee) return send(user.ws, { t: 'ring_end', room: r.id, reason: 'offline' });
@@ -439,6 +464,7 @@ function handle(user, m, conn) {
       if (user.voice && user.voice !== r.id) leaveVoice(user);
       user.voice = r.id; user.voiceConn = conn; user.muted = !!m.muted; user.deaf = !!m.deaf; user.screen = false; user.cam = false;
       if (callee && callee.voice !== r.id) send(callee.ws, { t: 'ring', room: r.id, from: pub(user), video: !!m.video });
+      for (const o of ringList) send(o.ws, { t: 'ring', room: r.id, from: pub(user), video: !!m.video, group: { name: dms[r.id].name, color: dms[r.id].color, n: r.dm.length } });
       // ответили на одном устройстве — на остальных звонок прекращается
       if (r.dm) for (const c of user.conns) if (c !== conn) send(c.ws, { t: 'ring_end', room: r.id, reason: 'answered' });
       return broadcastPresence();
@@ -452,6 +478,12 @@ function handle(user, m, conn) {
       // собеседник отклонил звонок
       const r = roomById(m.room);
       if (!r || !r.dm || !canAccess(user, r)) return;
+      if (r.group) {
+        // в группе отказ одного не кончает звонок — остальным просто сообщаем
+        for (const o of inCallOf(r.id)) send(o.ws, { t: 'call_decline', room: r.id, from: pub(user), busy: m.reason === 'busy' });
+        for (const c of user.conns) if (c !== conn) send(c.ws, { t: 'ring_end', room: r.id, reason: 'answered' });
+        return;
+      }
       const other = users.get(r.dm.find((x) => x !== user.id));
       if (other && other.voice === r.id) send(other.ws, { t: 'ring_end', room: r.id, reason: m.reason === 'busy' ? 'busy' : 'decline' });
       for (const c of user.conns) if (c !== conn) send(c.ws, { t: 'ring_end', room: r.id, reason: 'answered' });
@@ -572,6 +604,7 @@ function handle(user, m, conn) {
       const ts = Math.min(Number(m.ts) || 0, Date.now());
       if (ts <= (d.read[user.id] || 0)) return;
       d.read[user.id] = ts; saveDms();
+      if (r.group) return;
       const other = users.get(r.dm.find((x) => x !== user.id));
       if (other) send(other.ws, { t: 'read', room: r.id, id: user.id, ts });
       return;
@@ -586,6 +619,42 @@ function handle(user, m, conn) {
       }
       dmTouch(id, user, other);
       return send(user.ws, { t: 'dms', dms: dmsPayload(user), open: id });
+    }
+    case 'group_create': {
+      const ids = [...new Set((Array.isArray(m.with) ? m.with : []).filter((x) => ID_RE.test(x || '') && x !== user.id && knownName(x)))];
+      if (!ids.length) return send(user.ws, { t: 'notice', text: 'Выберите, кого позвать в группу' });
+      if (ids.length + 1 > GROUP_MAX) return send(user.ws, { t: 'notice', text: `В группе может быть до ${GROUP_MAX} человек` });
+      if (Object.values(dms).filter((d) => d.group && d.by === user.id).length >= 50) return send(user.ws, { t: 'notice', text: 'Слишком много групп' });
+      const id = 'dm_g' + crypto.randomBytes(12).toString('base64url');
+      const who = [user.id, ...ids];
+      const names = {}; for (const x of who) names[x] = knownName(x);
+      const fallback = who.slice(0, 3).map((x) => names[x].name).join(', ');
+      dms[id] = { group: true, name: cleanGroupName(m.name) || fallback, color: cleanColor(m.color), by: user.id, who, names, ts: Date.now() };
+      saveDms();
+      for (const x of who) { const u = users.get(x); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u), ...(u === user ? { open: id } : {}) }); }
+      ev('group', `${user.name}: «${dms[id].name}»`);
+      return;
+    }
+    case 'group_update': {
+      const d = dms[m.room];
+      if (!d || !d.group || !d.who.includes(user.id)) return;
+      const before = d.who.slice();
+      if (m.name !== undefined) { const n = cleanGroupName(m.name); if (n) d.name = n; }
+      if (m.color) d.color = cleanColor(m.color);
+      if (Array.isArray(m.add)) {
+        for (const x of m.add) if (ID_RE.test(x || '') && !d.who.includes(x) && knownName(x) && d.who.length < GROUP_MAX) { d.who.push(x); d.names[x] = knownName(x); }
+      }
+      // убрать другого может только создатель; себя — любой (это «выйти из группы»)
+      if (m.remove && d.who.includes(m.remove) && (m.remove === user.id || d.by === user.id)) {
+        d.who = d.who.filter((x) => x !== m.remove);
+        const gone = users.get(m.remove);
+        if (gone && gone.voice === m.room) { leaveVoice(gone); broadcastPresence(); }
+        if (d.by === m.remove) d.by = d.who[0] || null;
+      }
+      if (!d.who.length) delete dms[m.room];
+      saveDms();
+      for (const x of new Set([...before, ...(d.who || [])])) { const u = users.get(x); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) }); }
+      return;
     }
     case 'room_create': {
       if (!SET.membersRooms && hasOwner() && lvl(user) < 1) return send(user.ws, { t: 'notice', text: 'Создавать комнаты могут только модераторы' });
