@@ -4,7 +4,7 @@
 set -uo pipefail
 DATA=/var/lib/zvonok
 REQ="$DATA/sys-request"
-ACT="$(head -c 40 "$REQ" 2>/dev/null | tr -cd 'a-z_')"
+ACT="$(head -c 40 "$REQ" 2>/dev/null | tr -cd 'a-z0-9_')"
 rm -f "$REQ"
 export DEBIAN_FRONTEND=noninteractive
 MSG=""
