@@ -6,7 +6,7 @@ const wsUrl = base.replace(/^http/, 'ws') + '/ws';
 let ok = 0, bad = 0;
 const check = (cond, label) => { if (cond) { ok++; console.log('  ✓', label); } else { bad++; console.log('  ✗', label); } };
 
-function client(id, name, p = pass) {
+function client(id, name, p = pass, extra = {}) {
   return new Promise((resolve) => {
     const ws = new WebSocket(wsUrl);
     const inbox = [];
@@ -27,7 +27,7 @@ function client(id, name, p = pass) {
       }),
       closed: new Promise((r) => ws.on('close', (code) => r(code))),
     };
-    ws.on('open', () => { c.send({ t: 'hello', pass: p, id, name, color: '#3a8ee8' }); resolve(c); });
+    ws.on('open', () => { c.send({ t: 'hello', pass: p, id, name, color: '#3a8ee8', ...extra }); resolve(c); });
   });
 }
 
@@ -210,12 +210,91 @@ function client(id, name, p = pass) {
   check(!re2.reactions['🔥'], 'повторное нажатие снимает реакцию');
   b.send({ t: 'react', room: 'general', id: src.m.id, emoji: '<script>' });
 
-  const a2 = await client('userAAAAAA', 'Вася (второе окно)');
-  const rep = await a.wait((m) => m.t === 'error');
-  check(rep.code === 'replaced', 'повторный вход вытесняет старое подключение');
-  await a2.wait((m) => m.t === 'welcome');
+  const a2 = await client('userAAAAAA', 'Вася (телефон)');
+  const w2 = await a2.wait((m) => m.t === 'welcome');
+  await new Promise((r) => setTimeout(r, 300));
+  check(w2.devices === 2 && a.ws.readyState === 1, 'второе устройство того же профиля не выбивает первое');
+  b.send({ t: 'msg', room: 'general', text: 'обоим' });
+  await a.wait((m) => m.t === 'msg' && m.m.text === 'обоим'); await a2.wait((m) => m.t === 'msg' && m.m.text === 'обоим');
+  check(true, 'сообщение приходит на оба устройства');
+  a.send({ t: 'join_voice', room: 'general' });
+  await b.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'userAAAAAA' && u.voice === 'general'));
+  a2.send({ t: 'join_voice', room: 'games' });
+  check(!!(await a.wait((m) => m.t === 'voice_moved')), 'голос переходит на другое устройство');
+  a.ws.close();
 
   b.ws.close(); a2.ws.close();
+
+  // ---------- профили, роли, админка ----------
+  const OWNER = process.env.ZV_OWNER_KEY || 'owner-key-test-123456';
+  const own = await client('ownerOOOOO', 'Хозяин', pass, { secret: 'secret-owner-1234567890', owner: OWNER });
+  const wo = await own.wait((m) => m.t === 'welcome');
+  check(wo.role === 'owner' && wo.server.managed, 'ссылка владельца делает владельцем');
+  const thief = await client('ownerOOOOO', 'Самозванец', pass, { secret: 'другой-секрет-1234567' });
+  check((await thief.wait((m) => m.t === 'error')).code === 'id_taken' && (await thief.closed) === 4006, 'чужой id без секрета не пускают');
+  const mem = await client('memberMMMM', 'Участник', pass, { secret: 'secret-member-12345678' });
+  await mem.wait((m) => m.t === 'welcome');
+  mem.send({ t: 'admin_get' });
+  await new Promise((r) => setTimeout(r, 300));
+  check(!mem.inbox.some((m) => m.t === 'admin'), 'участнику админка не отвечает');
+  own.send({ t: 'admin_get' });
+  const ad = await own.wait((m) => m.t === 'admin');
+  check(ad.members.some((x) => x.id === 'memberMMMM') && ad.log.some((e) => e.kind === 'id_taken') && ad.log.some((e) => e.kind === 'bad_pass'), 'админка: участники и журнал (чужой профиль, неверная ссылка)');
+  own.send({ t: 'admin_set', name: 'Наш сервер', color: '#46d17e', maxFileMB: 100, fileDays: 7, membersRooms: false });
+  const si = await mem.wait((m) => m.t === 'server_info' && m.name === 'Наш сервер');
+  check(si.maxFile === 100 * 1048576 && si.membersRooms === false, 'настройки сервера доходят до всех');
+  mem.send({ t: 'room_create', name: 'Запрещённая', nonce: 'n1' });
+  check(/модератор/.test((await mem.wait((m) => m.t === 'notice')).text), 'участник не создаёт комнату, если запретили');
+  mem.send({ t: 'room_update', id: 'general', name: 'Взлом' });
+  check(/модератор/.test((await mem.wait((m) => m.t === 'notice')).text), 'участник не меняет чужую комнату');
+  own.send({ t: 'role_set', id: 'memberMMMM', role: 'mod' });
+  check(!!(await mem.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'memberMMMM' && u.role === 'mod'))), 'назначение модератора видно всем');
+  mem.send({ t: 'room_update', id: 'general', topic: 'Про всё', cat: 'Основное', move: 1 });
+  const rr = await own.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.topic === 'Про всё'));
+  check(rr.rooms.find((r) => r.id === 'general').cat === 'Основное' && rr.rooms[0].id !== 'general', 'модератор: описание, категория, порядок');
+  mem.send({ t: 'kick', id: 'ownerOOOOO' });
+  check(/старшая/.test((await mem.wait((m) => m.t === 'notice')).text), 'модератор не трогает владельца');
+  const vic = await client('victimVVVV', 'Хулиган', pass, { secret: 'secret-victim-12345678' });
+  await vic.wait((m) => m.t === 'welcome');
+  mem.send({ t: 'kick', id: 'victimVVVV' });
+  check((await vic.closed) === 4008, 'модератор выгоняет участника');
+  const vic2 = await client('victimVVVV', 'Хулиган', pass, { secret: 'secret-victim-12345678' });
+  check((await vic2.closed) === 4008, 'выгнанный 5 минут не заходит');
+  own.send({ t: 'ban', id: 'victimVVVV' });
+  await own.wait((m) => m.t === 'admin' && m.bans.some((b) => b.id === 'victimVVVV'));
+  own.send({ t: 'unban', id: 'victimVVVV' });
+  check(!!(await own.wait((m) => m.t === 'admin' && !m.bans.length)), 'блокировка и разблокировка');
+  mem.send({ t: 'claim', pass: 'неверный' });
+  check((await mem.wait((m) => m.t === 'claim')).ok === false, 'неверный пароль владельца не подходит');
+  own.send({ t: 'owner_pass', pass: 'мой-пароль-1' });
+  await own.wait((m) => m.t === 'admin' && m.ownerPass);
+  mem.send({ t: 'claim', pass: 'мой-пароль-1' });
+  check((await mem.wait((m) => m.t === 'claim')).ok === true, 'вход по паролю владельца');
+  own.send({ t: 'invite_reset' });
+  const iu = await mem.wait((m) => m.t === 'invite_update');
+  check(iu.k && iu.k !== pass, 'новая ссылка приходит тем, кто в сети');
+  const old = await client('lateLLLLLL', 'Опоздал');
+  check((await old.closed) === 4003, 'старая ссылка больше не работает');
+  const fresh = await client('lateLLLLLL', 'Опоздал', iu.k);
+  check(!!(await fresh.wait((m) => m.t === 'welcome')), 'новая ссылка работает');
+  const back = await client('memberMMMM', 'Участник', 'старый-ключ', { secret: 'secret-member-12345678' });
+  check(!!(await back.wait((m) => m.t === 'welcome')), 'знакомый профиль входит и без общей ссылки');
+  // личные приглашения
+  own.send({ t: 'room_create', name: 'Секретная', pass: 'qwerty1', nonce: 'sec' });
+  const rc = await own.wait((m) => m.t === 'room_created' && m.nonce === 'sec');
+  own.send({ t: 'invite_create', room: rc.id, max: 1, days: 1, nonce: 'x' });
+  const ic = await own.wait((m) => m.t === 'invite_created');
+  const guest = await client('guestGGGGG', 'Гость', ic.code, { secret: 'secret-guest-123456789' });
+  const wg = await guest.wait((m) => m.t === 'welcome');
+  check(wg.openRoom === rc.id && wg.rooms.find((r) => r.id === rc.id).access, 'приглашение в комнату: вход и доступ к комнате с паролем');
+  const guest2 = await client('guest2GGGG', 'Второй гость', ic.code, { secret: 'secret-guest2-12345678' });
+  check((await guest2.closed) === 4003, 'одноразовое приглашение второй раз не работает');
+  own.send({ t: 'admin_set', invitePerm: 'mod' });
+  await own.wait((m) => m.t === 'admin' && m.settings.invitePerm === 'mod');
+  guest.send({ t: 'invite_create' });
+  check(/приглашать/.test((await guest.wait((m) => m.t === 'notice')).text), 'участник не приглашает, если запрещено');
+  check(!!(await back.wait((m) => m.t === 'server_info' && m.invitePerm === 'mod')), 'настройка «кто приглашает» доходит до всех');
+  for (const c of [own, mem, fresh, back, guest]) c.ws.close();
   console.log(`\nИтог: ${ok} прошло, ${bad} не прошло`);
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error('ОШИБКА', e); process.exit(1); });

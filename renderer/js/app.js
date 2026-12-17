@@ -26,6 +26,7 @@ const S = {
   unlockWait: new Map(), createNonce: null, lastState: '', onboarding: false,
   speakingSeen: new Set(), pttHeld: false,
   dms: [], rec: null, cam: null, camEls: new Map(), replyTo: null, readSent: {}, ring: null, calling: null,
+  role: null, info: null, bg: new Map(), afterWelcome: null, admin: null, adminBody: null,
 };
 
 const user = (id) => S.users.find((u) => u.id === id);
@@ -47,6 +48,23 @@ const MOBILE = !!zv.mobile;
 const fileUrl = (id, dl) => `${net.base}/f/${id}?k=${encodeURIComponent(S.filesKey)}${dl ? '&dl=1' : ''}`;
 const saveCfg = (patch) => { Object.assign(S.cfg, patch); zv.cfgSet(patch); };
 const saveReadSoon = U.debounce(() => zv.cfgSet({ lastRead: S.cfg.lastRead }), 800);
+
+// ---------- серверы: у каждого свои пароли комнат, прочитанное и последняя комната ----------
+const PER = ['roomPass', 'lastRead', 'lastRoom', 'hidden'];
+const LV = { owner: 3, admin: 2, mod: 1 };
+const ROLE_NAME = { owner: 'владелец', admin: 'админ', mod: 'модератор' };
+const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
+const entryById = (id) => (S.cfg.servers || []).find((e) => e.id === id);
+const srvName = (e) => e?.name || e?.info?.name || e?.srv?.host || 'Сервер';
+const srvColor = (e) => e?.info?.color || '#f0893b';
+const myLvl = () => LV[S.role] || 0;
+const saveServers = () => saveCfg({ servers: S.cfg.servers });
+const newEntry = (srv, name = '') => ({ id: U.uid(), name, srv, secret: U.uid() + U.uid(), st: {} });
+const helloFor = (e) => () => ({ pass: e.srv.key, id: S.me.id, secret: e.secret, owner: e.srv.owner || undefined, name: S.me.name, color: S.me.color, ver: 1 });
+// управлять комнатой: пока у сервера нет владельца — все; иначе создатель и модераторы
+const canInvite = () => !S.info?.managed || myLvl() >= ({ all: 0, mod: 1, admin: 2 }[S.info?.invitePerm] || 0);
+const canManage = (r) => !S.info?.managed || myLvl() >= 1 || r?.by === S.me?.id;
+const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 
 function avatar(u, size = 36) {
   const fs = Math.round(size * 0.36);
@@ -95,9 +113,9 @@ function openModal(html, { onClose, wide } = {}) {
 }
 function closeModal() { modalClose?.(); }
 
-function openMenu(anchor, items, { pop, head } = {}) {
+function openMenu(anchor, items, { pop, head, cls } = {}) {
   const menu = $('#menu');
-  menu.className = pop ? 'menu pop' : 'menu';
+  menu.className = (pop ? 'menu pop' : 'menu') + (cls ? ' ' + cls : '');
   if (typeof items === 'string') menu.innerHTML = items;
   else {
     menu.innerHTML = (head || '') + items.map((it, i) => (it === '-' ? '<div class="sep"></div>'
@@ -198,7 +216,11 @@ function newRoomDialog() {
 }
 function roomMenu(anchor, r) {
   if (!canUse(r)) return openMenu(anchor, [{ label: 'Ввести пароль', icon: 'unlock', fn: () => selectRoom(r.id) }]);
-  const items = [
+  const inv = canInvite() ? [{ label: 'Пригласить в комнату', icon: 'users', fn: () => inviteDialog(r.id) }] : [];
+  if (!canManage(r)) return openMenu(anchor, inv.length ? inv : [{ label: 'Комнатой управляют её создатель и модераторы', icon: 'lock', fn: () => {} }]);
+  const i = S.rooms.indexOf(r);
+  const cats = [...new Set(S.rooms.map((x) => x.cat).filter(Boolean))];
+  const items = [...inv, ...(inv.length ? ['-'] : []),
     { label: 'Переименовать', icon: 'edit', fn: () => dialog({
       title: 'Переименовать комнату', field: { label: 'Название', value: r.name, max: 40 }, ok: 'Сохранить',
       onOk: (v, err) => { if (!v.f1.trim()) { err('Введите название'); return false; } net.send({ t: 'room_update', id: r.id, name: v.f1.trim() }); },
@@ -216,6 +238,18 @@ function roomMenu(anchor, r) {
     }) },
   ];
   if (r.locked) items.push({ label: 'Убрать пароль', icon: 'unlock', fn: () => { net.send({ t: 'room_update', id: r.id, pass: '' }); toast('Комната открыта для всех', 'ok'); } });
+  items.push({ label: r.topic ? 'Изменить описание' : 'Добавить описание', icon: 'chat', fn: () => dialog({
+    title: 'Описание комнаты', text: 'Показывается в шапке комнаты. Например: «Только по делу» или «Сюда — в доту»',
+    field: { label: 'Описание', value: r.topic || '', max: 200 }, ok: 'Сохранить',
+    onOk: (v) => { net.send({ t: 'room_update', id: r.id, topic: v.f1.trim() }); },
+  }) });
+  items.push({ label: r.cat ? `Категория: ${r.cat}` : 'Положить в категорию', icon: 'folder', fn: () => dialog({
+    title: 'Категория', text: cats.length ? `Уже есть: ${cats.join(', ')}. Напишите одну из них или новую. Пусто — без категории` : 'Комнаты с одной категорией идут в списке вместе под общим заголовком. Пусто — без категории',
+    field: { label: 'Категория', value: r.cat || '', max: 40, placeholder: 'Например, Игры' }, ok: 'Сохранить',
+    onOk: (v) => { net.send({ t: 'room_update', id: r.id, cat: v.f1.trim() }); },
+  }) });
+  if (i > 0) items.push({ label: 'Поднять выше', icon: 'arrowDown', fn: () => net.send({ t: 'room_update', id: r.id, move: -1 }) });
+  if (i < S.rooms.length - 1) items.push({ label: 'Опустить ниже', icon: 'arrowDown', fn: () => net.send({ t: 'room_update', id: r.id, move: 1 }) });
   items.push('-', { label: 'Удалить комнату', icon: 'trash', danger: true, fn: () => dialog({
     title: `Удалить «${r.name}»?`, ico: 'trash', danger: true, ok: 'Удалить',
     text: 'История чата и файлы этой комнаты удалятся с сервера насовсем.',
@@ -260,7 +294,9 @@ function markRead(id) {
 function updateUnread() {
   let n = 0;
   for (const v of S.unread.values()) n += v > 0 ? v : 0;
+  for (const b of S.bg.values()) for (const v of b.unread.values()) n += v;
   zv.setUnread(n);
+  renderServers();
   document.title = n ? `(${n}) Созвон` : 'Созвон';
 }
 
@@ -298,6 +334,7 @@ function leaveVoice(silent) {
   zv.inCall?.(false);
   voice.stop();
   S.voiceRoom = null;
+  S.stageBig = false; S.callSince = 0; S.callSwap = false; S.focusCam = null;
   mic.unuse('voice');
   S.speaking.delete(S.me.id);
   if (!silent) sounds.leave();
@@ -368,16 +405,29 @@ function renderTitle() {
     replaced: ['bad', 'Вы подключились из другого окна'],
     blocked: ['bad', 'Слишком много неверных попыток, подождите минуту'],
     offline: ['', 'Нет подключения'],
+    id_taken: ['bad', 'На этом сервере ваш профиль занят другим устройством'],
+    banned: ['bad', 'Вас заблокировали на этом сервере'],
+    kicked: ['bad', 'Вас выгнали с сервера на 5 минут'],
   }[net.state] || ['', ''];
   const btn = net.state === 'badpass' ? '<button type="button" id="srv-fix">Сменить код</button>'
     : net.state === 'replaced' ? '<button type="button" id="srv-fix">Подключиться здесь</button>' : '';
   $('#srv').innerHTML = `<span class="dot ${st[0]}"></span>${esc(st[1])}${btn}`;
   const fix = $('#srv-fix');
   if (fix) fix.onclick = () => (net.state === 'badpass' ? openSettings('server') : start());
+  renderServers();
 }
 
 function renderRooms() {
-  $('#rooms').innerHTML = S.rooms.map((r) => {
+  const cats = [''];
+  for (const r of S.rooms) if (r.cat && !cats.includes(r.cat)) cats.push(r.cat);
+  $('#rooms').innerHTML = cats.map((c) => {
+    const list = S.rooms.filter((r) => (r.cat || '') === c);
+    return list.length ? (c ? `<div class="cat">${esc(c)}</div>` : '') + list.map(roomHtml).join('') : '';
+  }).join('');
+  renderDms();
+}
+function roomHtml(r) {
+  {
     const inVoice = S.users.filter((u) => u.voice === r.id);
     const un = S.unread.get(r.id);
     const cls = ['room', r.id === S.sel && 'sel', inVoice.length && 'live', !canUse(r) && 'nokey', un && 'unread'].filter(Boolean).join(' ');
@@ -393,8 +443,7 @@ function renderRooms() {
         <button type="button" data-more="${r.id}" title="Настройки комнаты">${icon('dots', 16)}</button>
       </span>
     </div>${vus ? `<div class="in-voice">${vus}</div>` : ''}`;
-  }).join('');
-  renderDms();
+  }
 }
 function renderDms() {
   const list = [...S.dms].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)).map((d) => dmConv(d.id));
@@ -452,7 +501,7 @@ function renderHeader0() {
   else if (S.voiceRoom === r.id) btn = `<button type="button" class="join leave" id="h-voice">${icon('x', 16)}Выйти из голоса</button>`;
   else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? 'Перейти сюда' : 'Войти в голос'}</button>`;
   $('#chead').innerHTML = `<span class="chead-ico">${icon(r.locked ? 'lock' : 'speaker', 18)}</span><h1>${esc(r.name)}</h1>
-    <span class="sub">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в голосе` : 'Голос и чат'}</span>${S.joining ? '' : btn}`;
+    <span class="sub" title="${esc(r.topic || '')}">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в голосе${r.topic ? ' · ' + esc(r.topic) : ''}` : esc(r.topic || 'Голос и чат')}</span>${S.joining ? '' : btn}`;
   const hv = $('#h-voice');
   if (hv) hv.onclick = () => (S.voiceRoom === r.id ? leaveVoice() : joinVoice(r.id));
   const hu = $('#h-unlock');
@@ -484,28 +533,130 @@ function renderStage() {
   const r = room(S.sel);
   const list = r && canUse(r) ? S.users.filter((u) => u.voice === r.id) : [];
   const st = $('#stage');
-  if (!list.length) { st.hidden = true; st.innerHTML = ''; return; }
+  const setBig = (on) => { st.classList.toggle('big', on); document.body.classList.toggle('stage-big', on); };
+  if (!list.length) { st.hidden = true; st.innerHTML = ''; st.className = 'stage'; setBig(false); return; }
   st.hidden = false;
-  list.sort((a, b) => (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name, 'ru')));
-  st.innerHTML = `<div class="tiles">${list.map((u) => {
+  const inHere = S.voiceRoom === r.id;
+  if (!inHere) S.stageBig = false;
+  // личный звонок: собеседник на всю сцену, своя камера — окошком в углу (как в Telegram и FaceTime)
+  if (r.dm && inHere) { renderCall(st, r, list); setBig(!!S.stageBig); return; }
+  st.className = 'stage';
+  const anyCam = inHere && list.some((u) => u.cam);
+  st.classList.toggle('vid', anyCam);
+  setBig(!!S.stageBig && inHere);
+  if (S.focusCam && !list.some((u) => u.id === S.focusCam && u.cam)) S.focusCam = null;
+  // порядок плиток задаёт сам человек перетаскиванием; новые — в конец
+  const ord = (S.tileOrder = S.tileOrder || []);
+  for (const u of list) if (!ord.includes(u.id)) ord.push(u.id);
+  list.sort((a, b) => (a.id === S.focusCam ? -1 : b.id === S.focusCam ? 1 : 0) || (anyCam ? ord.indexOf(a.id) - ord.indexOf(b.id) : 0)
+    || (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name, 'ru')));
+  S.tileK = S.tileK || {};
+  st.innerHTML = `${inHere ? `<div class="stage-tools"><button type="button" class="st-btn" data-stbig title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'arrowDown' : 'expand', 15)}</button></div>` : ''}<div class="tiles">${list.map((u) => {
     const me = u.id === S.me.id;
     const [q, qc] = peerLine(u);
     const vol = voice.userVol[u.id];
     const volTxt = vol?.mute ? 'заглушён' : vol?.vol != null && vol.vol !== 1 ? `${Math.round(vol.vol * 100)}%` : '';
     const cam = u.cam && S.voiceRoom === r.id && (me ? !!S.cam : true);
-    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
+    const k = S.focusCam === u.id ? 2.4 : S.tileK[u.id] || 1;
+    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.focusCam === u.id ? ' focused' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${anyCam ? `draggable="true" data-drag="${u.id}" style="--k:${k}"` : ''} ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
       ${volTxt ? `<span class="tile-vol">${volTxt}</span>` : ''}
       ${statusIcons(u) ? `<span class="tile-st">${statusIcons(u)}</span>` : ''}
-      ${cam ? `<div class="tile-cam" data-cam="${u.id}"></div><button type="button" class="cam-fs" data-camfs="${u.id}" title="Во весь экран">${icon('expand', 14)}</button>` : avatar(u, 54)}
+      ${cam ? `<div class="tile-cam" data-cam="${u.id}"></div><div class="cam-btns"><button type="button" class="cam-fs" data-focus="${u.id}" title="${S.focusCam === u.id ? 'Вернуть всех' : 'Крупно'}">${icon(S.focusCam === u.id ? 'users' : 'eye', 14)}</button><button type="button" class="cam-fs" data-camfs="${u.id}" title="Во весь экран">${icon('expand', 14)}</button></div>` : avatar(u, 54)}
       <span class="tile-name">${esc(u.name)}${me ? ' (вы)' : ''}</span>
       ${u.problem ? `<span class="tile-alert">${icon('warn', 12, 2.2)}${PROBLEM_TEXT[u.problem]}</span>` : `<span class="tile-q ${qc}">${esc(q)}</span>`}
       ${u.screen ? `<span class="tile-live">${icon('screen', 11, 2.4)}В эфире</span>` : ''}
+      ${anyCam ? `<span class="tile-rs" data-rs="${u.id}" title="Потяните, чтобы изменить размер"></span>` : ''}
       ${u.screen && !me ? (S.voiceRoom === r.id
         ? `<button type="button" class="btn small watch${S.watch === u.id ? ' on' : ''}" data-watch="${u.id}">${icon('eye', 14)}${S.watch === u.id ? 'Смотрите' : 'Смотреть'}</button>`
         : '<span class="tile-q">зайдите в голос, чтобы смотреть</span>') : ''}
     </div>`;
   }).join('')}</div>`;
   placeCams(st);
+}
+function renderCall(st, r, list) {
+  const me = list.find((u) => u.id === S.me.id) || S.me;
+  const other = list.find((u) => u.id !== S.me.id);
+  const partner = other || r.with;
+  const oCam = !!other?.cam, mCam = !!S.cam;
+  if (!other) S.callSince = 0; else if (!S.callSince) S.callSince = Date.now();
+  if (!mCam || !oCam) S.callSwap = false;
+  const mainMe = S.callSwap || (mCam && !oCam && !other); // пока собеседник не ответил — своя камера крупно
+  const mainCam = mainMe ? mCam : oCam;
+  const pipId = mainMe ? (oCam ? partner.id : null) : (mCam ? S.me.id : null);
+  const mainU = mainMe ? me : partner;
+  st.className = 'stage call' + (mainCam ? ' has-video' : '');
+  const status = !other ? 'звоним…' : S.speaking.has(partner.id) ? 'говорит' : other.muted ? 'микрофон выключен' : 'идёт звонок';
+  st.innerHTML = `<div class="call-main">
+      ${mainCam ? `<div class="call-video" data-cam="${mainU.id}"></div>` : `<div class="call-who${S.speaking.has(partner.id) ? ' speaking' : ''}">${avatar(partner, 112)}<b>${esc(partner.name)}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>`}
+      ${mainCam ? `<div class="call-top"><b>${esc(mainU.name)}${mainMe ? ' (вы)' : ''}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>` : ''}
+      ${pipId ? `<div class="call-pip ${S.pipCorner || 'br'}" data-cam="${pipId}" data-pip title="Поменять местами"></div>` : ''}
+      <div class="call-ctl">
+        <button type="button" data-cc="mic" class="${S.muted || S.deaf ? 'off' : ''}" title="${S.muted ? 'Включить микрофон' : 'Выключить микрофон'}">${icon(S.muted || S.deaf ? 'micOff' : 'mic', 20)}</button>
+        <button type="button" data-cc="cam" class="${S.cam ? '' : 'off'}" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 20)}</button>
+        ${MOBILE ? '' : `<button type="button" data-cc="share" class="${S.share ? 'on' : ''}" title="${S.share ? 'Остановить показ экрана' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 20)}</button>`}
+        <button type="button" data-cc="big" title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'arrowDown' : 'expand', 20)}</button>
+        <button type="button" data-cc="hang" class="hang" title="Завершить звонок">${icon('hang', 22)}</button>
+      </div>
+    </div>`;
+  placeCams(st);
+  tickCallTime();
+}
+// таймер звонка «03:12» и автоскрытие кнопок, когда видео и мышь не двигается
+function tickCallTime() {
+  for (const el of document.querySelectorAll('.call-time[data-since]')) {
+    const t = +el.dataset.since;
+    if (!t || el.closest('.call-who.speaking')) continue;
+    const sec = Math.floor((Date.now() - t) / 1000);
+    el.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  }
+}
+setInterval(tickCallTime, 1000);
+let ctlTimer = null;
+document.addEventListener('pointermove', (e) => {
+  const st = e.target.closest?.('.stage.call.has-video');
+  if (!st) return;
+  st.classList.remove('idle'); clearTimeout(ctlTimer);
+  ctlTimer = setTimeout(() => st.classList.add('idle'), 3000);
+});
+// окошко своей камеры можно перетащить в любой угол; щелчок — поменять местами
+document.addEventListener('pointerdown', (e) => {
+  const pip = e.target.closest('[data-pip]');
+  if (!pip) return;
+  const box = pip.parentElement.getBoundingClientRect();
+  const r0 = pip.getBoundingClientRect();
+  const sx = e.clientX, sy = e.clientY;
+  let moved = false;
+  pip.setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+    if (!moved) return;
+    pip.style.left = `${r0.left - box.left + dx}px`; pip.style.top = `${r0.top - box.top + dy}px`;
+    pip.style.right = 'auto'; pip.style.bottom = 'auto'; pip.classList.add('drag');
+  };
+  const up = (ev) => {
+    pip.removeEventListener('pointermove', move); pip.removeEventListener('pointerup', up);
+    if (!moved) { S.callSwap = !S.callSwap; renderStage(); return; }
+    const cx = ev.clientX - box.left, cy = ev.clientY - box.top;
+    S.pipCorner = (cy < box.height / 2 ? 't' : 'b') + (cx < box.width / 2 ? 'l' : 'r');
+    pip.removeAttribute('style'); pip.classList.remove('drag');
+    pip.className = `call-pip ${S.pipCorner}`;
+  };
+  pip.addEventListener('pointermove', move); pip.addEventListener('pointerup', up);
+});
+function stageAction(e) {
+  const cc = e.target.closest('[data-cc]');
+  const big = e.target.closest('[data-stbig]');
+  const fo = e.target.closest('[data-focus]');
+  if (fo) { e.stopPropagation(); S.focusCam = S.focusCam === fo.dataset.focus ? null : fo.dataset.focus; renderStage(); return; }
+  if (big) { S.stageBig = !S.stageBig; renderStage(); return; }
+  if (!cc) return;
+  const a = cc.dataset.cc;
+  if (a === 'mic') setMuted(!S.muted);
+  else if (a === 'cam') (S.cam ? stopCam() : startCam());
+  else if (a === 'share') (S.share ? stopShare() : openSharePicker());
+  else if (a === 'big') { S.stageBig = !S.stageBig; renderStage(); }
+  else if (a === 'hang') leaveVoice();
 }
 // видео не пересоздаём при каждой перерисовке: переносим готовые элементы в новые плитки
 function camEl(id) {
@@ -516,16 +667,53 @@ function camEl(id) {
     v = document.createElement('video');
     v.autoplay = true; v.muted = true; v.playsInline = true;
     if (id === S.me.id) v.className = 'mirror';
+    v.addEventListener('resize', () => fitCam(v));
+    v.addEventListener('loadedmetadata', () => fitCam(v));
     S.camEls.set(id, v);
   }
   if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); }
   return v;
 }
+// плитка принимает форму видео: вертикальное с телефона не обрезается в горизонтальную рамку
+function fitCam(v) {
+  const w = v.videoWidth, h = v.videoHeight;
+  if (!w || !h) return;
+  const host = v.closest('.tile, .call-pip');
+  if (!host) return;
+  host.style.setProperty('--ar', `${w} / ${h}`);
+  host.classList.toggle('portrait', h > w);
+}
+// перетаскивание плиток и изменение размера за уголок
+document.addEventListener('dragstart', (e) => { const t = e.target.closest?.('[data-drag]'); if (t) { e.dataTransfer.setData('text/zv-tile', t.dataset.drag); e.dataTransfer.effectAllowed = 'move'; t.classList.add('dragging'); } });
+document.addEventListener('dragend', (e) => { e.target.closest?.('[data-drag]')?.classList.remove('dragging'); });
+document.addEventListener('dragover', (e) => { const t = e.target.closest?.('[data-drag]'); if (t && e.dataTransfer.types.includes('text/zv-tile')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const t = e.target.closest?.('[data-drag]');
+  const from = e.dataTransfer.getData('text/zv-tile');
+  if (!t || !from || from === t.dataset.drag) return;
+  e.preventDefault();
+  const ord = S.tileOrder; const i = ord.indexOf(from); const j = ord.indexOf(t.dataset.drag);
+  if (i < 0 || j < 0) return;
+  ord.splice(i, 1); ord.splice(j, 0, from);
+  renderStage();
+});
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('[data-rs]');
+  if (!h) return;
+  e.preventDefault(); e.stopPropagation();
+  const tile = h.closest('.tile'); const id = h.dataset.rs;
+  const k0 = S.focusCam === id ? 2.4 : S.tileK[id] || 1; const h0 = tile.getBoundingClientRect().height; const y0 = e.clientY;
+  if (S.focusCam === id) S.focusCam = null;
+  h.setPointerCapture(e.pointerId);
+  const move = (ev) => { const k = Math.max(0.6, Math.min(3.2, k0 * (h0 + ev.clientY - y0) / h0)); S.tileK[id] = k; tile.style.setProperty('--k', k); };
+  const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
+  h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+});
 function placeCams(st) {
   const seen = new Set();
   for (const box of st.querySelectorAll('[data-cam]')) {
     const v = camEl(box.dataset.cam);
-    if (v) { box.append(v); seen.add(box.dataset.cam); if (v.paused) v.play().catch(() => {}); }
+    if (v) { box.append(v); seen.add(box.dataset.cam); fitCam(v); if (v.paused) v.play().catch(() => {}); }
   }
   for (const [id, v] of S.camEls) if (!seen.has(id)) { v.srcObject = null; S.camEls.delete(id); }
 }
@@ -608,7 +796,7 @@ function renderPeople() {
     else if (u.voice && u.voice.startsWith('dm_')) line = 'в личном звонке';
     else if (u.voice) { const r = room(u.voice); line = `в голосе · ${r ? r.name : ''}`; }
     const me = u.id === S.me.id;
-    return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}</span><small class="${c}">${esc(line)}</small></div>
+    return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</span><small class="${c}">${esc(line)}</small></div>
       ${me ? '' : `<span class="dm-go">${icon('chat', 15)}</span>`}</div>`;
   }).join('');
 }
@@ -964,10 +1152,11 @@ function stopCalling() {
   sounds.ringback(false);
   S.calling = null;
 }
-function showRing(m) {
+function showRing(m, srv) {
   if (S.voiceRoom === m.room) return;
   hideRing();
-  S.ring = { room: m.room, from: m.from };
+  S.ring = { room: m.room, from: m.from, srv };
+  const sname = srv ? srvName(entryById(srv)) : '';
   sounds.ringtone(true);
   zv.ring?.(m.from.name, m.video);
   zv.showWindow(); zv.attention();
@@ -975,26 +1164,29 @@ function showRing(m) {
   el.className = 'ring'; el.id = 'ring';
   el.innerHTML = `<div class="ring-card" role="alertdialog" aria-label="Входящий звонок">
     <div class="ring-av">${avatar(m.from, 84)}</div>
-    <b>${esc(m.from.name)}</b><span>${m.video ? 'видеозвонок' : 'звонит вам'}${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
+    <b>${esc(m.from.name)}</b><span>${m.video ? 'видеозвонок' : 'звонит вам'}${sname ? ` · сервер «${esc(sname)}»` : ''}${S.voiceRoom ? ' · текущий разговор завершится' : ''}</span>
     <div class="ring-btns">
       <button type="button" class="ring-no" id="ring-no" title="Отклонить">${icon('hang', 24, 2.2)}</button>
       <button type="button" class="ring-yes" id="ring-yes" title="Принять без видео">${icon('phone', 24, 2.2)}</button>
       <button type="button" class="ring-yes" id="ring-vid" title="Принять с видео">${icon('video', 24, 2.2)}</button>
     </div></div>`;
   document.body.append(el);
-  const accept = async (video) => {
+  const accept = (video) => {
     const room2 = m.room; hideRing();
-    if (!dmById(room2)) await ensureDm(m.from.id);
-    await selectRoom(room2);
-    joinVoice(room2, { video });
+    const go = async () => {
+      if (!dmById(room2)) await ensureDm(m.from.id);
+      await selectRoom(room2);
+      joinVoice(room2, { video });
+    };
+    if (srv) switchServer(srv, go); else go();
   };
   $('#ring-yes').onclick = () => accept(false);
   $('#ring-vid').onclick = () => accept(true);
-  $('#ring-no').onclick = () => { net.send({ t: 'ring_end', room: m.room, reason: 'decline' }); hideRing(); };
+  $('#ring-no').onclick = () => { (srv ? S.bg.get(srv)?.net : net)?.send({ t: 'ring_end', room: m.room, reason: 'decline' }); hideRing(); };
   if ((S.cfg.app || {}).notify !== false && !S.focused) {
-    try { const n = new Notification(`${m.from.name} звонит`, { body: 'Личный звонок в Созвоне', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
+    try { const n = new Notification(`${m.from.name} звонит`, { body: sname ? `Личный звонок · ${sname}` : 'Личный звонок в Созвоне', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
   }
-  S.ring.timer = setTimeout(() => { if (S.ring?.room === m.room) { hideRing(); missedCall(m.room, m.from); } }, 50000);
+  S.ring.timer = setTimeout(() => { if (S.ring?.room === m.room) { hideRing(); missedCall(m.room, m.from, srv); } }, 50000);
 }
 function hideRing() {
   if (!S.ring) return;
@@ -1004,8 +1196,9 @@ function hideRing() {
   zv.ringEnd?.();
   $('#ring')?.remove();
 }
-function missedCall(roomId, from) {
-  toast(`Пропущенный звонок от ${from?.name || 'собеседника'}`, 'warn', { label: 'Перезвонить', fn: async () => { await selectRoom(roomId); joinVoice(roomId); } }, 12000);
+function missedCall(roomId, from, srv) {
+  const go = async () => { await selectRoom(roomId); joinVoice(roomId); };
+  toast(`Пропущенный звонок от ${from?.name || 'собеседника'}${srv ? ` (${srvName(entryById(srv))})` : ''}`, 'warn', { label: 'Перезвонить', fn: () => (srv ? switchServer(srv, go) : go()) }, 12000);
 }
 
 // ---------- удаление: у себя или у всех ----------
@@ -1410,6 +1603,12 @@ function profileTab(body) {
     $('#pf-prev').innerHTML = `${avatar(S.me, 56)}<div><b style="font-size:16px">${esc(S.me.name)}</b><div class="hint">Так вас видят остальные</div></div>`;
     renderVpanel();
   };
+  body.insertAdjacentHTML('beforeend', `<div class="group"><span class="lbl">Перенос на другое устройство</span>
+    <span class="hint">Тот же аккаунт на телефоне или другом компьютере: ник, все ваши серверы и права админа. Работает одновременно на нескольких устройствах — сообщения и звонки приходят на все.</span>
+    <div class="keyrow"><button type="button" class="btn primary small" id="pf-qr">${icon('users', 14)}Подключить телефон</button><button type="button" class="btn small" id="pf-code">${icon('copy', 14)}Скопировать код профиля</button></div>
+    <span class="hint">Код профиля пригодится и после переустановки Созвона: вставьте его на первом экране вместо ссылки-приглашения. Он даёт полный доступ к аккаунту — храните как пароль.</span></div>`);
+  $('#pf-qr').onclick = linkDeviceDialog;
+  $('#pf-code').onclick = () => { zv.copy(U.makeProfileCode(S.me, S.cfg.servers || [])); toast('Код профиля скопирован — сохраните его в надёжном месте', 'ok', null, 7000); };
   $('#pf-name').oninput = U.debounce((e) => { const n = e.target.value.trim(); if (n) { S.me = { ...S.me, name: n }; apply(); } }, 400);
   $('#pf-col').onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -1427,14 +1626,22 @@ function serverTab(body) {
         <button type="button" data-v="relay" class="${S.cfg.audio.route === 'relay' ? 'sel' : ''}"><b>Всегда через сервер</b><small>Стабильнее в мобильных и строгих сетях, ваш IP не виден собеседникам. Тратит трафик сервера</small></button>
       </div>
       <span class="hint">Касается голоса и трансляции экрана. Сейчас ${(() => { const ps = [...voice.peers.values()].filter((p) => p.state === 'connected'); return ps.length ? `через сервер: ${ps.filter((p) => p.relay).length} из ${ps.length}` : 'вы ни с кем не соединены'; })()}</span></div>
-    <div class="group"><span class="lbl">Ссылка-приглашение</span>
+    <div class="group"><span class="lbl">Пригласить</span>
+      ${canInvite() ? `<span class="hint">Создайте ссылку — на весь сервер или сразу в комнату, на день или навсегда, для одного человека или для многих. Друг нажмёт на неё — скачает Созвон или сразу подключится.</span>
+      <div><button type="button" class="btn primary small" id="inv-new">${icon('plus', 14)}Создать приглашение</button></div>`
+      : '<span class="hint">На этом сервере приглашать могут только ' + (S.info?.invitePerm === 'admin' ? 'админы' : 'модераторы') + '. Попросите их прислать ссылку другу.</span>'}</div>
+    ${myLvl() >= 2 ? `<div class="group"><span class="lbl">Общая ссылка сервера</span>
       <div class="code-box"><code id="code">${esc(U.inviteLink(s.code).slice(0, 44))}••••••••</code>
-      <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small primary" id="code-copy">${icon('copy', 14)}Копировать</button></div>
-      <span class="hint">Отправьте ссылку другу, например в Telegram. Он нажмёт на неё — скачает Созвон или сразу подключится. Ссылка даёт доступ к серверу, не публикуйте её.</span></div>
-    <div class="group"><span class="lbl">Сменить сервер</span>
-      <textarea class="txt" id="new-code" placeholder="Вставьте ссылку-приглашение на другой сервер"></textarea>
-      <span class="dlg-err" id="new-err"></span>
-      <div><button type="button" class="btn" id="new-go">Подключиться к новому серверу</button></div></div>`;
+      <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small" id="code-copy">${icon('copy', 14)}Копировать</button></div>
+      <span class="hint">Бессрочная и без ограничений — видят только админы. Если утекла, сделайте новую в «Управлении сервером».</span></div>` : ''}
+    ${s.owner ? `<div class="group"><span class="lbl">Ссылка владельца</span>
+      <span class="hint">Она делает админом сервера. Откройте её на другом устройстве или после переустановки Созвона. Никому не отправляйте.</span>
+      <div><button type="button" class="btn small" id="own-copy">${icon('copy', 14)}Скопировать ссылку владельца</button></div></div>` : ''}
+    ${myLvl() >= 3 ? '' : `<div class="group"><span class="lbl">Владелец сервера</span>
+      <span class="hint">Вы ставили этот сервер? Введите пароль владельца — Созвон запомнит, что вы админ.</span>
+      <div><button type="button" class="btn small" id="claim">${icon('unlock', 14)}Войти как владелец</button></div></div>`}
+    <div class="group"><span class="lbl">Другие серверы</span>
+      <span class="hint">Добавить сервер, переключиться или убрать его из списка — в плашке с названием сервера над комнатами.</span></div>`;
   $('#route').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
     for (const x of $('#route').children) x.classList.toggle('sel', x === b);
@@ -1442,19 +1649,11 @@ function serverTab(body) {
     voice.relayOnly = b.dataset.v === 'relay';
     if (voice.room) { voice.rebuild(); toast('Переподключаю голос…'); } else toast('Сохранено', 'ok');
   };
-  $('#code-show').onclick = (e) => { $('#code').textContent = U.inviteLink(s.code); e.target.remove(); };
-  $('#code-copy').onclick = () => { zv.copy(U.inviteLink(s.code)); toast('Ссылка-приглашение скопирована', 'ok'); };
-  if (S.inviteDraft) { $('#new-code').value = U.inviteLink(S.inviteDraft); S.inviteDraft = null; $('#new-go').focus?.(); }
-  $('#new-go').onclick = () => {
-    let srv;
-    try { srv = U.parseInvite($('#new-code').value); } catch (e) { $('#new-err').innerHTML = `${icon('warn', 14)}${esc(e.message)}`; return; }
-    leaveVoice(true);
-    saveCfg({ server: srv, roomPass: {}, lastRead: {}, lastRoom: null });
-    closeModal();
-    S.chats.clear(); S.unread.clear(); S.rooms = []; S.users = []; S.sel = null;
-    start();
-    toast('Подключаюсь к новому серверу…');
-  };
+  const cs = $('#code-show'); if (cs) cs.onclick = (e) => { $('#code').textContent = U.inviteLink(s.code); e.target.remove(); };
+  const cc = $('#code-copy'); if (cc) cc.onclick = () => { zv.copy(U.inviteLink(s.code)); toast('Общая ссылка скопирована', 'ok'); };
+  const iv = $('#inv-new'); if (iv) iv.onclick = () => inviteDialog();
+  const cl = $('#claim'); if (cl) cl.onclick = claimDialog;
+  const oc = $('#own-copy'); if (oc) oc.onclick = () => { zv.copy(U.inviteLink(U.makeInvite(s, true))); toast('Ссылка владельца скопирована', 'ok'); };
 }
 async function appTab(body) {
   const ap = S.cfg.app || {};
@@ -1471,6 +1670,8 @@ async function appTab(body) {
     <div class="group"><span class="lbl">Обновления</span>
       <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button><button type="button" class="btn small primary" id="upd-now" ${S.updReady ? '' : 'hidden'}>Установить сейчас</button></div>
       <span class="hint">${MOBILE ? 'Когда выходит новая версия, Созвон предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы в голосе — после выхода из него.'}</span></div>
+    ${MOBILE ? '' : `<div class="group"><span class="lbl">Созвон на телефон</span><div class="qr-row"><div class="qr">${qrSvg('https://chernovone.github.io/zvonok/')}</div>
+      <span class="hint" style="flex:1;min-width:200px">Наведите камеру телефона — откроется страница, где можно скачать Созвон для Android. Чтобы войти в свой аккаунт на телефоне, после установки нажмите «Профиль → Подключить телефон».</span></div></div>`}
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
   $('#upd-now').onclick = installNow;
@@ -1483,11 +1684,12 @@ async function appTab(body) {
   bindTg('ap-notify', (v) => { setApp({ notify: v }); if (v && Notification.permission === 'default') Notification.requestPermission(); });
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
-const TABS = [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab], ['app', 'Приложение', appTab]].filter(([k]) => !(MOBILE && k === 'keys'));
+const tabs = () => [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab],
+  ...(myLvl() >= 1 ? [['admin', 'Управление сервером', adminTab]] : []), ['app', 'Приложение', appTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
   openModal(`<div class="settings" role="dialog" aria-label="Настройки">
-    <nav class="s-nav"><span class="eyebrow">Настройки</span>${TABS.map(([k, t]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'sel' : ''}">${t}</button>`).join('')}</nav>
+    <nav class="s-nav"><span class="eyebrow">Настройки</span>${tabs().map(([k, t]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'sel' : ''}">${t}</button>`).join('')}</nav>
     <div class="s-wrap" style="position:relative;min-height:0;display:flex"><div class="s-body" style="flex:1"></div>
     <button type="button" class="icon-btn s-close" id="s-close" title="Закрыть (Esc)">${icon('x', 18)}</button></div>
   </div>`, {
@@ -1506,7 +1708,8 @@ function openSettings(tab = 'voice') {
     for (const b of document.querySelectorAll('.s-nav button[data-tab]')) b.classList.toggle('sel', b.dataset.tab === k);
     const body = $('.s-body');
     body.onclick = null;
-    TABS.find((t) => t[0] === k)[2](body);
+    S.adminBody = null;
+    (tabs().find((t) => t[0] === k) || tabs()[0])[2](body);
   };
   $('.s-nav').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); };
   $('#s-close').onclick = closeModal;
@@ -1523,10 +1726,10 @@ function showWelcome(err) {
   w.innerHTML = `<form class="card" id="wf" autocomplete="off">
     <span class="logo-mark">${icon('wave', 24, 2.6)}</span>
     <h2>Голос, чат и файлы для своих</h2>
-    <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна.</p>
+    <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна. Переустановили Созвон — вставьте код профиля.</p>
     <label class="field"><span class="lbl">Ваш ник</span><input class="txt" id="w-name" maxlength="32" value="${esc(name)}" placeholder="Как вас будут видеть" autofocus></label>
     <div class="field"><span class="lbl">Цвет</span><div class="swatches" id="w-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
-    <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="w-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${esc(S.cfg.server?.code ? U.inviteLink(S.cfg.server.code) : '')}</textarea><span class="hint" id="w-hint"></span></label>
+    <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="w-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${esc(curEntry() ? U.inviteLink(U.makeInvite(curEntry().srv, true)) : '')}</textarea><span class="hint" id="w-hint"></span></label>
     <div class="dlg-err" id="w-err">${err ? `${icon('warn', 14)}${esc(err)}` : ''}</div>
     <button type="submit" class="btn primary" id="w-go" style="height:46px">Подключиться</button>
   </form>`;
@@ -1541,12 +1744,26 @@ function showWelcome(err) {
     e.preventDefault();
     const nm = $('#w-name').value.trim();
     const errEl = $('#w-err');
+    let pc;
+    try { pc = U.parseProfileCode($('#w-code').value); } catch (ex) { errEl.innerHTML = `${icon('warn', 14)}${esc(ex.message)}`; return; }
+    if (pc) {
+      // восстановление профиля: ник, серверы, секреты и ссылки владельца
+      const servers = pc.servers.map((x) => ({ ...newEntry(x.srv, x.name), secret: x.secret || U.uid() + U.uid() }));
+      if (!servers.length) { errEl.innerHTML = `${icon('warn', 14)}В коде профиля нет серверов`; return; }
+      $('#w-go').disabled = true; $('#w-go').textContent = 'Подключаюсь…';
+      zv.cfgSet({ roomPass: null, lastRead: null, hidden: null });
+      saveCfg({ profile: pc.profile, servers, cur: servers[0].id, server: servers[0].srv, roomPass: {}, lastRead: {}, lastRoom: null, hidden: {} });
+      start();
+      return;
+    }
     if (!nm) { errEl.innerHTML = `${icon('warn', 14)}Введите ник`; return; }
     let srv;
     try { srv = U.parseInvite($('#w-code').value); } catch (ex) { errEl.innerHTML = `${icon('warn', 14)}${esc(ex.message)}`; return; }
     errEl.innerHTML = '';
     $('#w-go').disabled = true; $('#w-go').textContent = 'Подключаюсь…';
-    saveCfg({ profile: { id: S.cfg.profile?.id || U.uid(), name: nm, color: col }, server: srv });
+    let ent = curEntry();
+    if (ent) ent.srv = srv; else { ent = newEntry(srv); S.cfg.servers = [...(S.cfg.servers || []), ent]; }
+    saveCfg({ profile: { id: S.cfg.profile?.id || U.uid(), name: nm, color: col }, servers: S.cfg.servers, cur: ent.id, server: srv });
     start();
   };
 }
@@ -1560,18 +1777,29 @@ function finishWelcome(ok, why) {
 // ---------- сеть ----------
 function start() {
   S.me = S.cfg.profile;
-  S.server = S.cfg.server;
+  const e = curEntry();
+  S.server = e.srv;
   renderVpanel();
-  net.connect(S.server, () => ({ pass: S.server.key, id: S.me.id, name: S.me.name, color: S.me.color, ver: 1 }));
+  net.connect(S.server, helloFor(e));
+  if (!S.onboarding) for (const x of S.cfg.servers) if (x.id !== e.id) startBg(x);
+  renderServers();
 }
 net.on('status', (s) => {
   renderTitle();
   if (s === 'badpass') finishWelcome(false, 'Код не подошёл. Попросите у друга свежий код');
   if (s === 'unreachable' && S.onboarding) finishWelcome(false, 'Сервер не отвечает. Проверьте интернет и что код скопирован целиком');
+  if (s === 'id_taken' && S.onboarding) finishWelcome(false, 'Этот профиль на сервере уже занят. Вставьте свежий код профиля');
+  if (s === 'banned' && S.onboarding) finishWelcome(false, 'Вас заблокировали на этом сервере');
   if (s !== 'online' && S.voiceRoom) renderVpanel();
 });
 net.on('welcome', (m) => {
+  const wasOnboarding = S.onboarding;
   finishWelcome(true);
+  if (wasOnboarding) for (const x of S.cfg.servers || []) if (x.id !== S.cfg.cur) startBg(x);
+  S.role = m.role || null; S.info = m.server || null;
+  if (m.openRoom) S.cfg.lastRoom = m.openRoom; // пришли по приглашению в комнату — сразу в неё
+  const ce = curEntry();
+  if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || [];
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
   voice.myId = m.you; voice.ice = m.ice;
@@ -1585,6 +1813,7 @@ net.on('welcome', (m) => {
   }
   const lr = S.cfg.lastRead || {};
   for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.lastTs > (lr[r.id] || 0) && r.id !== S.sel && !S.unread.has(r.id)) S.unread.set(r.id, -1);
+  if (m.openRoom && room(m.openRoom)) S.sel = m.openRoom;
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
   if (S.voiceRoom) {
     if (canUse(room(S.voiceRoom))) { net.send({ t: 'join_voice', room: S.voiceRoom, muted: S.muted, deaf: S.deaf }); sendState(); }
@@ -1596,7 +1825,30 @@ net.on('welcome', (m) => {
   renderAll(); renderFeed('bottom');
   if (S.test && !S.testStarted) { S.testStarted = true; runTest(S.test); }
   if (!S.test) zv.updates.config(net.base, S.filesKey);
+  if (S.afterWelcome) { const f = S.afterWelcome; S.afterWelcome = null; f(); }
 });
+net.on('server_info', (m) => {
+  S.info = m; S.maxFile = m.maxFile;
+  const e = curEntry(); if (e) { e.info = { name: m.name, color: m.color }; saveServers(); }
+  renderServers();
+});
+net.on('invite_update', (m) => {
+  const e = curEntry(); if (!e) return;
+  S.filesKey = m.filesKey;
+  if (m.k) {
+    e.srv = { ...e.srv, key: m.k }; e.srv.code = U.makeInvite(e.srv);
+    S.server = e.srv; saveCfg({ servers: S.cfg.servers, server: e.srv });
+    toast('У сервера новая общая ссылка — у вас она уже обновилась', 'ok', null, 7000);
+  }
+  if (!S.test) zv.updates.config(net.base, S.filesKey);
+  renderFeed('keep');
+});
+net.on('voice_moved', () => {
+  if (!S.voiceRoom) return;
+  leaveVoice(true);
+  toast('Разговор продолжается на другом вашем устройстве', 'info', null, 6000);
+});
+net.on('admin', (m) => { S.admin = m; S.role = m.you; renderAdmin(); });
 net.on('rooms', (m) => {
   const before = new Map(S.rooms.map((r) => [r.id, r]));
   S.rooms = m.rooms;
@@ -1632,6 +1884,7 @@ net.on('unlock', (m) => {
 net.on('presence', (m) => {
   const prev = new Map(S.users.map((u) => [u.id, u]));
   S.users = m.users;
+  const mine = S.users.find((u) => u.id === S.me?.id); if (mine) S.role = mine.role || null;
   if (S.voiceRoom && S.me) {
     for (const u of S.users) {
       if (u.id === S.me.id) continue;
@@ -1751,6 +2004,8 @@ function wireStatic() {
   $('#attach').innerHTML = icon('clip', 18);
   $('#send').innerHTML = icon('send', 18, 2.4);
   $('#add-room').onclick = newRoomDialog;
+  $('#srv-pick').onclick = serverMenu;
+  $('#stage').addEventListener('click', stageAction);
   if (MOBILE) {
     $('#add-room').insertAdjacentHTML('beforebegin', `<button class="icon-btn" id="m-ppl2" type="button" title="Кто в сети">${icon('users', 18)}</button>`);
     $('#m-ppl2').onclick = () => document.body.classList.add('m-people');
@@ -1790,7 +2045,7 @@ function wireStatic() {
   $('#rooms').ondblclick = (e) => { const r = e.target.closest('[data-room]'); if (r && !e.target.closest('button')) joinVoice(r.dataset.room); };
   $('#rooms').oncontextmenu = (e) => { const r = e.target.closest('[data-room]'); if (r) { e.preventDefault(); roomMenu(r, room(r.dataset.room)); } };
   $('#rooms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
-  $('#stage').onclick = (e) => { const t = e.target.closest('[data-tile]'); if (t) userPop(t, t.dataset.tile); };
+  $('#stage').onclick = (e) => { if (e.target.closest('[data-rs], [data-focus], [data-camfs], [data-cc], [data-stbig], [data-watch]')) return; const t = e.target.closest('[data-tile]'); if (t) userPop(t, t.dataset.tile); };
   $('#stage').onkeydown = (e) => { const t = e.target.closest('[data-tile]'); if (t && e.key === 'Enter') userPop(t, t.dataset.tile); };
 
   const feed = $('#feed');
@@ -2078,11 +2333,21 @@ async function runTest(T) {
     }
   }
   await sleep(T.duration || 12000);
+  if (T.second && !S.cfg.servers.some((e) => e.srv.port === U.parseInvite(T.second).port)) {
+    // второй сервер в списке (фоном), затем возвращаемся
+    const e2 = newEntry(U.parseInvite(T.second), 'Второй');
+    S.cfg.servers.push(e2); saveServers(); startBg(e2); await sleep(2500);
+  }
   if (T.settings) { openSettings(T.settings); await sleep(1500); }
+  if (T.srvMenu) { serverMenu(); await sleep(600); }
+  if (T.dialog === 'invite') { inviteDialog(); await sleep(400); $('#inv-go').click(); await sleep(1200); }
+  if (T.dialog === 'link') { linkDeviceDialog(); await sleep(600); }
+  if (T.dialog === 'add') { addServerDialog(); await sleep(300); $('#as-mode [data-v="inst"]')?.click(); await sleep(400); }
   if (T.picker) { await openSharePicker(); await sleep(1500); }
   if (T.shot) await zv.test.shot(T.shot);
   const peers = [...voice.peers.values()].map((p) => ({ id: p.id, state: p.state, rtt: p.rtt, relay: p.relay, bytesIn: p.bytesIn, loss: p.lossPct }));
   zv.test.report({
+    servers: (S.cfg.servers || []).map((e) => ({ name: srvName(e), state: e.id === S.cfg.cur ? net.state : S.bg.get(e.id)?.net.state, unread: srvUnread(e) })), role: S.role,
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
     cams: [...S.camEls].map(([id, v]) => `${user(id)?.name}: ${v.videoWidth}×${v.videoHeight}`), camOn: !!S.cam,
@@ -2090,6 +2355,433 @@ async function runTest(T) {
     dms: S.dms.map((d) => ({ with: d.with.name, unread: S.unread.get(d.id) || 0, msgs: chat(d.id).list.map((m) => (m.voice ? `голосовое ${m.voice.dur}с` : m.text)) })),
     watch: S.watch ? { info: voice.peers.get(S.watch)?.screenInfo, frames: voice.peers.get(S.watch)?.framesIn, w: $('#scr-video')?.videoWidth, h: $('#scr-video')?.videoHeight } : null, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),
   });
+}
+
+// ---------- несколько серверов ----------
+// Текущий сервер работает в полную силу (net). С остальными держим лёгкое подключение:
+// счётчики непрочитанного, уведомления и входящие звонки.
+const STATE_SHORT = {
+  connecting: ['warn', 'подключаюсь…'], reconnecting: ['warn', 'переподключаюсь…'], unreachable: ['bad', 'не отвечает'],
+  badpass: ['bad', 'ссылка устарела'], id_taken: ['bad', 'профиль занят'], banned: ['bad', 'вы заблокированы'],
+  kicked: ['bad', 'выгнали на 5 минут'], replaced: ['bad', 'открыт в другом окне'], blocked: ['bad', 'подождите минуту'], offline: ['', 'не подключён'],
+};
+function srvStatus(e) {
+  const cur = e.id === S.cfg.cur;
+  const n = cur ? net : S.bg.get(e.id)?.net;
+  if (!n) return ['', 'не подключён'];
+  if (n.state === 'online') return ['ok', `${cur ? S.users.length : S.bg.get(e.id).users} в сети`];
+  return STATE_SHORT[n.state] || ['', ''];
+}
+function srvUnread(e) {
+  const b = e.id !== S.cfg.cur && S.bg.get(e.id);
+  let n = 0;
+  if (b) for (const v of b.unread.values()) n += v;
+  return n;
+}
+function srvIcon(e, size = 34) {
+  return `<span class="si" style="width:${size}px;height:${size}px;background:${esc(srvColor(e))}">${esc(U.initials(srvName(e)))}</span>`;
+}
+function renderServers() {
+  const el = $('#srv-pick');
+  const e = curEntry();
+  if (!el) return;
+  el.hidden = !e || S.onboarding;
+  if (!e) return;
+  const [cls, txt] = srvStatus(e);
+  const others = (S.cfg.servers || []).reduce((n, x) => n + srvUnread(x), 0);
+  el.innerHTML = `${srvIcon(e)}<span class="sp-t"><b>${esc(srvName(e))}</b><small><span class="dot ${cls}"></span>${esc(txt)}</small></span>
+    ${others ? `<span class="badge" title="Новые сообщения на других серверах">${others > 99 ? '99+' : others}</span>` : ''}<span class="sp-chev">${icon('chevron', 16)}</span>`;
+}
+function serverMenu() {
+  const anchor = $('#srv-pick');
+  const rows = (S.cfg.servers || []).map((e) => {
+    const cur = e.id === S.cfg.cur;
+    const [cls, txt] = srvStatus(e);
+    const n = srvUnread(e);
+    return `<div class="srv-row${cur ? ' cur' : ''}" data-go="${e.id}" role="button" tabindex="0">${srvIcon(e, 30)}
+      <span class="sp-t"><b>${esc(srvName(e))}</b><small><span class="dot ${cls}"></span>${esc(cur && cls === 'ok' ? 'вы здесь · ' + txt : txt)}</small></span>
+      ${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}${cur ? `<span class="srv-ok">${icon('check', 16)}</span>` : ''}
+      <button type="button" class="srv-more" data-more="${e.id}" title="Переименовать или убрать">${icon('dots', 16)}</button></div>`;
+  }).join('');
+  const html = rows + '<div class="sep"></div>'
+    + (canInvite() && net.state === 'online' ? `<button type="button" data-act="invite">${icon('users', 16)}Пригласить людей</button>` : '')
+    + (myLvl() >= 1 ? `<button type="button" data-act="admin">${icon('gear', 16)}Управление сервером</button>` : '')
+    + `<button type="button" data-act="add" class="acc">${icon('plus', 16)}Добавить сервер</button>`;
+  const m = openMenu(anchor, html, { cls: 'srv-menu' });
+  m.onclick = (ev) => {
+    const more = ev.target.closest('[data-more]');
+    if (more) { closeMenu(); serverItemMenu(entryById(more.dataset.more)); return; }
+    const go = ev.target.closest('[data-go]');
+    if (go) { closeMenu(); switchServer(go.dataset.go); return; }
+    const a = ev.target.closest('[data-act]');
+    if (!a) return;
+    closeMenu();
+    if (a.dataset.act === 'add') addServerDialog(); else if (a.dataset.act === 'invite') inviteDialog(); else openSettings('admin');
+  };
+  m.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target.dataset.go) { closeMenu(); switchServer(ev.target.dataset.go); } };
+}
+function serverItemMenu(e) {
+  if (!e) return;
+  openMenu($('#srv-pick'), [
+    { label: 'Переименовать у себя', icon: 'edit', fn: () => dialog({
+      title: 'Название сервера', text: `Видите только вы. Пусто — как назвал владелец${e.info?.name ? ` («${e.info.name}»)` : ''}`,
+      field: { label: 'Название', value: e.name || '', max: 40, placeholder: e.info?.name || '' }, ok: 'Сохранить',
+      onOk: (v) => { e.name = v.f1.trim(); saveServers(); renderServers(); },
+    }) },
+    { label: 'Скопировать приглашение', icon: 'copy', fn: () => { zv.copy(U.inviteLink(U.makeInvite(e.srv))); toast('Ссылка-приглашение скопирована', 'ok'); } },
+    '-',
+    { label: 'Убрать из списка', icon: 'trash', danger: true, fn: () => dialog({
+      title: `Убрать «${srvName(e)}»?`, ico: 'trash', danger: true, ok: 'Убрать',
+      text: 'Сервер пропадёт из списка на этом устройстве. Сообщения и файлы на нём останутся — вернуться можно по ссылке-приглашению.',
+      onOk: () => removeServer(e.id),
+    }) },
+  ]);
+}
+function removeServer(id) {
+  const list = S.cfg.servers || [];
+  if (list.length < 2) { toast('Это единственный сервер. Сначала добавьте другой', 'warn'); return; }
+  if (id === S.cfg.cur) switchServer(list.find((x) => x.id !== id).id);
+  stopBg(id);
+  S.cfg.servers = S.cfg.servers.filter((x) => x.id !== id);
+  saveServers(); renderServers(); updateUnread();
+}
+function switchServer(id, after) {
+  const to = entryById(id);
+  if (!to) return;
+  if (id === S.cfg.cur) { after?.(); return; }
+  leaveVoice(true);
+  cancelEdit?.();
+  const from = curEntry();
+  if (from) from.st = Object.fromEntries(PER.map((k) => [k, S.cfg[k]]));
+  stopBg(id);
+  const st = to.st || {};
+  zv.cfgSet({ roomPass: null, lastRead: null, hidden: null }); // в файле настроек объекты сливаются — сначала очищаем
+  saveCfg({ servers: S.cfg.servers, cur: id, server: to.srv, roomPass: st.roomPass || {}, lastRead: st.lastRead || {}, lastRoom: st.lastRoom || null, hidden: st.hidden || {} });
+  S.chats.clear(); S.unread.clear(); S.typing.clear();
+  S.rooms = []; S.users = []; S.dms = []; S.sel = null; S.readSent = {}; S.role = null; S.info = null; S.admin = null; S.replyTo = null;
+  S.afterWelcome = after || null;
+  if (MOBILE) mobileView('list');
+  start();
+  renderAll(); renderFeed('bottom'); updateUnread();
+}
+function startBg(e) {
+  if (S.bg.has(e.id) || !S.me) return;
+  const n = new Net();
+  const b = { net: n, users: 0, unread: new Map(), rooms: [], dms: [] };
+  S.bg.set(e.id, b);
+  const lastRead = () => (e.st || {}).lastRead || {};
+  n.on('status', () => renderServers());
+  n.on('welcome', (m) => {
+    b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length;
+    if (m.server) { e.info = { name: m.server.name, color: m.server.color }; saveServers(); }
+    b.unread.clear();
+    for (const r of [...b.rooms, ...b.dms]) if (r.access !== false && r.lastTs > (lastRead()[r.id] || 0)) b.unread.set(r.id, 1);
+    updateUnread();
+  });
+  n.on('presence', (m) => { b.users = m.users.length; renderServers(); });
+  n.on('rooms', (m) => { b.rooms = m.rooms; });
+  n.on('dms', (m) => { b.dms = m.dms || []; });
+  n.on('server_info', (m) => { e.info = { name: m.name, color: m.color }; saveServers(); renderServers(); });
+  n.on('invite_update', (m) => { if (m.k) { e.srv = { ...e.srv, key: m.k }; e.srv.code = U.makeInvite(e.srv); saveServers(); } });
+  n.on('msg', ({ m: msg }) => {
+    if (msg.author.id === S.me.id) return;
+    b.unread.set(msg.room, (b.unread.get(msg.room) || 0) + 1);
+    updateUnread();
+    sounds.message(); zv.attention();
+    const r = b.rooms.find((x) => x.id === msg.room);
+    const d = b.dms.find((x) => x.id === msg.room);
+    if ((S.cfg.app || {}).notify !== false) {
+      notify(`${srvName(e)} · ${msg.author.name}${d ? ' · лично' : r ? ` · ${r.name}` : ''}`, msgPreview(msg), () => switchServer(e.id, () => selectRoom(msg.room)));
+    }
+  });
+  n.on('ring', (m) => showRing(m, e.id));
+  n.on('ring_end', (m) => {
+    if (S.ring?.room === m.room && S.ring.srv === e.id) { hideRing(); if (m.reason === 'cancel') missedCall(m.room, m.from, e.id); }
+  });
+  n.connect(e.srv, helloFor(e));
+}
+function stopBg(id) { const b = S.bg.get(id); if (b) { b.net.close(true); S.bg.delete(id); } }
+const msgPreview = (msg) => (msg.text ? U.plain(msg.text) : msg.voice ? 'Голосовое сообщение' : msg.files?.length ? `Файл: ${msg.files[0].name}` : '').slice(0, 200);
+// уведомление с другого сервера: в активном окне — всплывашка, иначе системное
+function notify(title, body, onClick) {
+  if (S.focused && !document.hidden) { toast(`${title}: ${body}`.slice(0, 160), 'info', { label: 'Открыть', fn: onClick }, 6000); return; }
+  try { const n = new Notification(title, { body, silent: true, icon: 'img/icon.png' }); n.onclick = () => { zv.showWindow(); onClick(); }; } catch { /* уведомления недоступны */ }
+}
+// добавить сервер или обновить уже знакомый (новый ключ, ссылка владельца) и перейти на него
+function addServer(srv, name = '') {
+  const ex = (S.cfg.servers || []).find((e) => U.sameServer(e.srv, srv));
+  if (ex) {
+    ex.srv = { ...ex.srv, key: srv.key, fp: srv.fp || ex.srv.fp, owner: srv.owner || ex.srv.owner || '', code: srv.code };
+    if (name) ex.name = name;
+    saveServers();
+    if (ex.id === S.cfg.cur) { saveCfg({ server: ex.srv }); start(); } else { stopBg(ex.id); switchServer(ex.id); }
+    return ex;
+  }
+  const e = newEntry(srv, name);
+  S.cfg.servers = [...(S.cfg.servers || []), e];
+  saveServers();
+  switchServer(e.id);
+  return e;
+}
+function addServerDialog(pre) {
+  const canInstall = !!zv.installServer;
+  openModal(`<form class="dlg add-srv" id="as" autocomplete="off">
+    <span class="dlg-ico">${icon('plus', 22)}</span><h3>Новый сервер</h3>
+    ${canInstall ? `<div class="seg two" id="as-mode"><button type="button" data-v="link" class="sel"><b>По ссылке</b><small>Друг уже держит сервер и прислал приглашение</small></button><button type="button" data-v="inst"><b>Свой сервер</b><small>Есть свой VPS — Созвон сам всё поставит</small></button></div>` : ''}
+    <div id="as-link">
+      <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="as-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${pre ? esc(U.inviteLink(U.makeInvite(pre, true))) : ''}</textarea></label>
+    </div>
+    <div id="as-inst" hidden>
+      <p>Подойдёт любой VPS с Ubuntu 22.04 или 24.04: 1 ядро, 1 ГБ памяти. Пароль нужен один раз — Созвон зайдёт на сервер, поставит всё сам и никуда пароль не сохранит.</p>
+      <div class="ad-row"><label class="field"><span class="lbl">IP-адрес сервера</span><input class="txt" id="as-ip" placeholder="Например, 203.0.113.7"></label>
+        <label class="field" style="max-width:120px"><span class="lbl">Логин</span><input class="txt" id="as-user" value="root"></label></div>
+      <label class="field"><span class="lbl">Пароль от сервера</span><input class="txt" id="as-pass" type="password" placeholder="Из письма или панели хостинга"></label>
+      <pre class="as-log" id="as-log" hidden></pre>
+    </div>
+    <label class="field"><span class="lbl">Как назвать — видите только вы</span><input class="txt" id="as-name" maxlength="40" placeholder="Можно оставить пустым — будет название от владельца"></label>
+    <div class="dlg-err" id="as-err"></div>
+    <div class="dlg-btns"><button type="button" class="btn" id="as-cancel">Отмена</button><button type="submit" class="btn primary" id="as-go">Добавить и подключиться</button></div>
+  </form>`);
+  let mode = 'link', busy = false;
+  const err = (t) => { $('#as-err').innerHTML = t ? `${icon('warn', 14)}${esc(t)}` : ''; };
+  $('#as-cancel').onclick = () => { if (!busy) closeModal(); };
+  if (!pre) zv.clipInvite().then((c) => { if (c && !$('#as-code')?.value) $('#as-code').value = U.inviteLink(c); });
+  const md = $('#as-mode');
+  if (md) md.onclick = (ev) => {
+    const b = ev.target.closest('button'); if (!b || busy) return;
+    mode = b.dataset.v;
+    for (const x of md.children) x.classList.toggle('sel', x === b);
+    $('#as-link').hidden = mode !== 'link'; $('#as-inst').hidden = mode !== 'inst';
+    $('#as-go').textContent = mode === 'link' ? 'Добавить и подключиться' : 'Установить';
+    err('');
+  };
+  $('#as').onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+    const name = $('#as-name').value.trim();
+    if (mode === 'link') {
+      let srv;
+      try { srv = U.parseInvite($('#as-code').value); } catch (e) { err(e.message); return; }
+      closeModal(); addServer(srv, name); toast('Подключаюсь…');
+      return;
+    }
+    const host = $('#as-ip').value.trim(), user = $('#as-user').value.trim() || 'root', password = $('#as-pass').value;
+    if (!/^[\w.-]+$/.test(host)) { err('Введите IP-адрес сервера'); return; }
+    if (!password) { err('Введите пароль от сервера'); return; }
+    busy = true; err('');
+    $('#as-go').disabled = true; $('#as-go').textContent = 'Устанавливаю… 3–5 минут';
+    const log = $('#as-log'); log.hidden = false; log.textContent = 'Подключаюсь к серверу…\n';
+    const res = await zv.installServer({ host, user, password }, (line) => {
+      if (!log.isConnected) return;
+      log.textContent = (log.textContent + line + '\n').split('\n').slice(-14).join('\n');
+      log.scrollTop = log.scrollHeight;
+    });
+    busy = false;
+    if (!$('#as')) return;
+    $('#as-go').disabled = false; $('#as-go').textContent = 'Установить';
+    if (!res.ok) { err(res.error || 'Не получилось установить'); return; }
+    let srv;
+    try { srv = U.parseInvite(res.owner); } catch { err('Сервер установился, но ссылку прочитать не удалось. Покажите журнал выше'); return; }
+    closeModal();
+    addServer(srv, name);
+    toast('Сервер готов, вы его владелец. Приглашение для друзей — в «Настройки → Сервер и приглашение»', 'ok', null, 10000);
+  };
+}
+
+// ---------- управление сервером (модераторам и выше) ----------
+function adminTab(body) {
+  S.adminBody = body;
+  body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Загружаю…</span>';
+  if (!net.send({ t: 'admin_get' })) body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Нет связи с сервером</span>';
+}
+// ---------- приглашения ----------
+function inviteDialog(roomId) {
+  if (!canInvite()) { toast('На этом сервере приглашать могут только модераторы', 'warn'); return; }
+  const rooms = S.rooms.filter(canUse);
+  const sel = roomId || '';
+  openModal(`<form class="dlg inv-dlg" id="inv" autocomplete="off">
+    <span class="dlg-ico">${icon('users', 22)}</span><h3>Пригласить на «${esc(srvName(curEntry()))}»</h3>
+    <label class="field"><span class="lbl">Куда</span><select class="txt" id="inv-room"><option value="">Весь сервер</option>${rooms.map((r) => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>Комната «${esc(r.name)}»${r.locked ? ' — пароль не понадобится' : ''}</option>`).join('')}</select></label>
+    <div class="field"><span class="lbl">Сколько действует</span><div class="seg2" id="inv-days">${[[1, '1 день'], [7, '7 дней'], [30, '30 дней'], [0, 'Всегда']].map(([v, t]) => `<button type="button" data-v="${v}" class="${v === 7 ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
+    <div class="field"><span class="lbl">Сколько человек</span><div class="seg2" id="inv-max">${[[1, '1'], [5, '5'], [10, '10'], [0, 'Без ограничений']].map(([v, t]) => `<button type="button" data-v="${v}" class="${v === 0 ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
+    <div id="inv-out" hidden><div class="code-box"><code id="inv-link"></code></div><div class="qr" id="inv-qr"></div><span class="hint">Отправьте ссылку другу. С телефона можно навести камеру на QR-код.</span></div>
+    <div class="dlg-err" id="inv-err"></div>
+    <div class="dlg-btns"><button type="button" class="btn" id="inv-cancel">Закрыть</button><button type="submit" class="btn primary" id="inv-go">Создать ссылку</button></div>
+  </form>`);
+  const pick = (id) => { const el = $(id); el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; for (const x of el.children) x.classList.toggle('sel', x === b); }; };
+  pick('#inv-days'); pick('#inv-max');
+  $('#inv-cancel').onclick = closeModal;
+  let link = '';
+  $('#inv').onsubmit = (e) => {
+    e.preventDefault();
+    if (link) { zv.copy(link); toast('Приглашение скопировано', 'ok'); return; }
+    const nonce = U.uid();
+    const room2 = $('#inv-room').value || null;
+    const off = net.on('invite_created', (m) => {
+      if (m.nonce !== nonce) return;
+      off();
+      const srv = { ...S.server, key: m.code };
+      link = U.inviteLink(U.makeInvite(srv));
+      if (!$('#inv')) return;
+      $('#inv-out').hidden = false; $('#inv-link').textContent = link;
+      $('#inv-qr').innerHTML = qrSvg(link);
+      $('#inv-go').innerHTML = `${icon('copy', 14)}Копировать`;
+      for (const id of ['#inv-room', '#inv-days', '#inv-max']) $(id).closest('.field').hidden = true;
+      zv.copy(link); toast('Приглашение создано и скопировано', 'ok');
+    });
+    if (!net.send({ t: 'invite_create', room: room2, days: +$('#inv-days .sel').dataset.v, max: +$('#inv-max .sel').dataset.v, nonce })) { off(); $('#inv-err').innerHTML = `${icon('warn', 14)}Нет связи с сервером`; }
+  };
+}
+// QR-код как SVG (библиотека qrcode-generator, лежит в vendor)
+function qrSvg(text) {
+  try {
+    const q = globalThis.qrcode(0, 'L'); q.addData(text); q.make();
+    return q.createSvgTag({ cellSize: 4, margin: 3, scalable: true });
+  } catch { return '<span class="hint">QR-код не поместился — скопируйте ссылку</span>'; }
+}
+// подключить телефон: QR с кодом профиля; камера телефона откроет ссылку, Созвон войдёт в этот же аккаунт
+function linkDeviceDialog() {
+  const link = U.inviteLink(U.makeProfileCode(S.me, S.cfg.servers || []));
+  openModal(`<div class="dlg link-dlg">
+    <h3>Подключить телефон</h3>
+    <p>Наведите камеру телефона на код и откройте ссылку. Если Созвона на телефоне нет — страница предложит его скачать, после установки откройте ссылку ещё раз.</p>
+    <div class="qr big" id="ld-qr">${qrSvg(link)}</div>
+    <p class="hint">На телефоне будет тот же аккаунт: ник, серверы и права. Никому не показывайте этот код — он открывает ваш аккаунт.</p>
+    <div class="dlg-btns"><button type="button" class="btn" id="ld-copy">${icon('copy', 14)}Скопировать ссылку</button><button type="button" class="btn primary" id="ld-ok">Готово</button></div>
+  </div>`);
+  $('#ld-copy').onclick = () => { zv.copy(link); toast('Ссылка для входа скопирована — открывайте только у себя', 'ok'); };
+  $('#ld-ok').onclick = closeModal;
+}
+// пришёл код профиля, а на устройстве уже есть аккаунт
+function importProfile(pc) {
+  const same = pc.profile.id === S.me?.id;
+  dialog({
+    title: same ? 'Обновить серверы из кода?' : `Войти как ${pc.profile.name}?`, ico: 'users', ok: same ? 'Обновить' : 'Войти',
+    text: same ? 'Серверы из кода добавятся к вашему списку.' : `Этот аккаунт заменит «${S.me?.name || ''}» на этом устройстве. Серверы из кода: ${pc.servers.map((x) => x.name || x.srv.host).join(', ')}.`,
+    onOk: async () => {
+      leaveVoice(true);
+      const servers = pc.servers.map((x) => ({ ...newEntry(x.srv, x.name), secret: x.secret || U.uid() + U.uid() }));
+      if (same) for (const e of S.cfg.servers || []) if (!servers.some((x) => U.sameServer(x.srv, e.srv))) servers.push(e);
+      await zv.cfgSet({ roomPass: null, lastRead: null, hidden: null });
+      await zv.cfgSet({ profile: pc.profile, servers, cur: servers[0].id, server: servers[0].srv, lastRoom: null });
+      location.reload();
+    },
+  });
+}
+function claimDialog() {
+  dialog({
+    title: 'Войти как владелец', ico: 'unlock', ok: 'Войти',
+    text: 'Пароль владельца показывается в конце установки сервера. Если вы задали свой — введите его.',
+    field: { label: 'Пароль владельца', type: 'password', max: 200 },
+    onOk: (v, err) => new Promise((resolve) => {
+      if (!v.f1) { err('Введите пароль'); resolve(false); return; }
+      const off = net.on('claim', (m) => {
+        off(); clearTimeout(t);
+        if (m.ok) { toast('Готово — вы владелец сервера', 'ok'); closeModal(); openSettings('admin'); resolve(); }
+        else { err(m.reason === 'limit' ? 'Слишком много попыток. Переподключитесь позже' : 'Пароль не подошёл'); resolve(false); }
+      });
+      const t = setTimeout(() => { off(); err('Сервер не ответил'); resolve(false); }, 8000);
+      if (!net.send({ t: 'claim', pass: v.f1 })) { off(); clearTimeout(t); err('Нет связи с сервером'); resolve(false); }
+    }),
+  });
+}
+const EV_NAME = {
+  bad_owner_pass: 'неверный пароль владельца', owner_pass: 'сменён пароль владельца',
+  join: 'вошёл', leave: 'вышел', bad_pass: 'неверная ссылка', id_taken: 'чужой профиль', banned: 'попытка входа заблокированного',
+  kick: 'выгнан на 5 минут', ban: 'заблокирован', unban: 'разблокирован', role: 'новая роль', owner: 'вошёл по ссылке владельца',
+  invite: 'новая общая ссылка', update: 'обновление сервера', invite_new: 'создал(а) приглашение',
+};
+function renderAdmin() {
+  const body = S.adminBody;
+  if (!body || !body.isConnected || !S.admin) return;
+  const a = S.admin, st = a.settings, me = myLvl(), adm = me >= 2;
+  const when = (ts) => (ts ? `${U.fmtDay(ts)}, ${U.fmtTime(ts)}` : '');
+  const canTouch = (u) => u.id !== S.me.id && me > (LV[u.role] || 0);
+  body.innerHTML = `<h2>Управление сервером</h2>
+    ${adm ? `<div class="group"><span class="lbl">Сервер</span>
+      <label class="field"><span class="lbl">Название — его видят все участники</span><input class="txt" id="ad-name" maxlength="40" value="${esc(st.name)}"></label>
+      <div class="field"><span class="lbl">Цвет значка</span><div class="swatches" id="ad-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === st.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
+      <div class="ad-row"><label class="field"><span class="lbl">Файл не больше, МБ</span><input class="txt" id="ad-mb" type="number" min="1" max="4000" value="${st.maxFileMB}"></label>
+        <label class="field"><span class="lbl">Хранить файлы, дней</span><input class="txt" id="ad-days" type="number" min="1" max="3650" value="${st.fileDays}"></label></div>
+      <div class="switches"><div class="sw"><div>Участники могут создавать комнаты<small>Если выключить — только модераторы и выше</small></div>${tg('ad-rooms', st.membersRooms)}</div></div>
+      <div class="field"><span class="lbl">Кто может приглашать</span><div class="seg2" id="ad-invp">${[['all', 'Все'], ['mod', 'Модераторы и выше'], ['admin', 'Только админы']].map(([v, t]) => `<button type="button" data-v="${v}" class="${st.invitePerm === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
+      <div><button type="button" class="btn primary" id="ad-save">Сохранить</button></div></div>
+    <div class="group"><span class="lbl">Ссылка-приглашение</span>
+      <span class="hint">Если ссылка попала не к тем людям — сделайте новую. Кто сейчас в сети, получит её автоматически, старая перестанет работать.</span>
+      <div><button type="button" class="btn" id="ad-inv">${icon('refresh', 14)}Сделать новую ссылку</button></div></div>` : ''}
+    ${me >= 3 ? `<div class="group"><span class="lbl">Пароль владельца</span>
+      <span class="hint">${a.ownerPass ? 'Пароль задан.' : 'Сейчас работает только пароль из установки сервера — длинный и неудобный.'} С ним на любом устройстве: «Настройки → Сервер и приглашение → Войти как владелец».</span>
+      <div><button type="button" class="btn small" id="ad-opw">${icon('lock', 14)}${a.ownerPass ? 'Сменить пароль' : 'Задать свой пароль'}</button></div></div>` : ''}
+    <div class="group"><span class="lbl">Участники — ${a.members.length}</span><div class="ad-list">${a.members.map((u) => `<div class="ad-m">${avatar(u, 30)}
+      <div class="ad-mn"><b>${esc(u.name)}${u.id === S.me.id ? ' (вы)' : ''}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</b>
+      <small>${u.online ? '<span class="on">в сети</span>' : esc(U.fmtSeen(u.lastSeen))}${u.ip ? ` · ${esc(u.ip)}` : ''}</small></div>
+      ${canTouch(u) ? `<button type="button" class="icon-btn" data-mm="${u.id}" title="Роль, выгнать, заблокировать">${icon('dots', 16)}</button>` : ''}</div>`).join('')}</div></div>
+    ${a.invites?.length ? `<div class="group"><span class="lbl">Действующие приглашения — ${a.invites.length}</span><div class="ad-list">${a.invites.map((v) => `<div class="ad-m"><div class="ad-mn"><b>${v.room ? `В комнату «${esc(v.room)}»` : 'На весь сервер'}</b>
+      <small>создал(а) ${esc(v.by)} · использовано ${v.uses}${v.max ? ` из ${v.max}` : ''} · ${v.exp ? `до ${esc(when(v.exp))}` : 'бессрочно'}</small></div>
+      <button type="button" class="btn small" data-revoke="${v.id}">Отозвать</button></div>`).join('')}</div></div>` : ''}
+    ${a.bans.length ? `<div class="group"><span class="lbl">Заблокированы</span><div class="ad-list">${a.bans.map((b) => `<div class="ad-m"><div class="ad-mn"><b>${esc(b.name)}</b><small>${esc(when(b.ts))}${b.by ? ` · заблокировал(а) ${esc(b.by)}` : ''}</small></div>
+      <button type="button" class="btn small" data-unban="${b.id}">Разблокировать</button></div>`).join('')}</div></div>` : ''}
+    <div class="group"><span class="lbl">Версия сервера</span><div class="keyrow"><span class="hint">Сейчас ${esc(a.version)}${a.latest ? (cmpVer(a.latest, a.version) > 0 ? ` · вышла ${esc(a.latest)}` : ' · последняя') : ''}</span>
+      ${me >= 3 && a.latest && cmpVer(a.latest, a.version) > 0 ? `<button type="button" class="btn small primary" id="ad-upd">Обновить сервер</button>` : ''}</div></div>
+    <div class="group"><span class="lbl">Журнал подключений</span><div class="ad-log">${a.log.length ? a.log.map((e) => `<div><span>${esc(when(e.ts))}</span><span class="${['bad_pass', 'id_taken', 'banned', 'bad_owner_pass'].includes(e.kind) ? 'w' : ''}">${esc(EV_NAME[e.kind] || e.kind)}</span><span>${esc(e.name)}</span><span>${esc(e.ip)}</span></div>`).join('')
+      : '<span class="hint">Пока пусто — журнал ведётся с последнего запуска сервера</span>'}</div></div>`;
+  let col = st.color;
+  const ac = $('#ad-col', body);
+  if (ac) ac.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of ac.children) x.classList.toggle('sel', x === b); };
+  const ip = $('#ad-invp', body);
+  if (ip) ip.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; for (const x of ip.children) x.classList.toggle('sel', x === b); };
+  const tgr = $('#ad-rooms', body);
+  if (tgr) tgr.onclick = () => tgr.setAttribute('aria-checked', String(tgr.getAttribute('aria-checked') !== 'true'));
+  const sv = $('#ad-save', body);
+  if (sv) sv.onclick = () => {
+    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', invitePerm: $('#ad-invp .sel')?.dataset.v });
+    toast('Настройки сервера сохранены', 'ok');
+  };
+  const inv = $('#ad-inv', body);
+  if (inv) inv.onclick = () => dialog({
+    title: 'Сделать новую ссылку-приглашение?', ico: 'refresh', ok: 'Сделать',
+    text: 'Старая ссылка перестанет работать. Кто сейчас в сети, получит новую сам. Тем, кто не в сети, придётся прислать новую ссылку.',
+    onOk: () => { net.send({ t: 'invite_reset' }); },
+  });
+  const opw = $('#ad-opw', body);
+  if (opw) opw.onclick = () => dialog({
+    title: 'Пароль владельца', ico: 'lock', ok: 'Сохранить',
+    text: 'Кто его знает, тот становится владельцем сервера. Не используйте пароль от почты или банка.',
+    field: { label: 'Новый пароль', type: 'password', max: 100, placeholder: 'Минимум 8 символов' },
+    onOk: (v, err) => { if (v.f1.length < 8) { err('Минимум 8 символов'); return false; } net.send({ t: 'owner_pass', pass: v.f1 }); },
+  });
+  const up = $('#ad-upd', body);
+  if (up) up.onclick = () => dialog({
+    title: `Обновить сервер до ${a.latest}?`, ico: 'refresh', ok: 'Обновить',
+    text: 'Сервер скачает новую версию и перезапустится — у всех на минуту пропадёт связь, потом Созвон переподключится сам.',
+    onOk: () => { net.send({ t: 'server_update' }); },
+  });
+  body.onclick = (ev) => {
+    const rv = ev.target.closest('[data-revoke]');
+    if (rv) { net.send({ t: 'invite_revoke', id: rv.dataset.revoke }); return; }
+    const ub = ev.target.closest('[data-unban]');
+    if (ub) { net.send({ t: 'unban', id: ub.dataset.unban }); return; }
+    const mm = ev.target.closest('[data-mm]');
+    if (!mm) return;
+    const u = a.members.find((x) => x.id === mm.dataset.mm);
+    if (!u) return;
+    const items = [];
+    if (me >= 3 && u.role !== 'admin') items.push({ label: 'Сделать админом', icon: 'users', fn: () => net.send({ t: 'role_set', id: u.id, role: 'admin' }) });
+    if (me >= 2 && u.role !== 'mod') items.push({ label: 'Сделать модератором', icon: 'users', fn: () => net.send({ t: 'role_set', id: u.id, role: 'mod' }) });
+    if (u.role) items.push({ label: 'Снять роль', icon: 'x', fn: () => net.send({ t: 'role_set', id: u.id, role: null }) });
+    if (me >= 3) items.push({ label: 'Сделать владельцем', icon: 'users', fn: () => dialog({
+      title: `Сделать ${u.name} владельцем?`, ok: 'Сделать', text: 'У владельцев одинаковые права: они могут назначать админов и снимать друг друга.',
+      onOk: () => { net.send({ t: 'role_set', id: u.id, role: 'owner' }); },
+    }) });
+    if (items.length) items.push('-');
+    if (u.online) items.push({ label: 'Выгнать на 5 минут', icon: 'hang', fn: () => net.send({ t: 'kick', id: u.id }) });
+    if (me >= 2) items.push({ label: 'Заблокировать', icon: 'lock', danger: true, fn: () => dialog({
+      title: `Заблокировать ${u.name}?`, ico: 'lock', danger: true, ok: 'Заблокировать',
+      text: 'Человек не сможет войти ни с этого профиля, ни с этого IP. Если у него осталась ссылка-приглашение, надёжнее ещё и сделать новую.',
+      onOk: () => { net.send({ t: 'ban', id: u.id }); },
+    }) });
+    openMenu(mm, items);
+  };
 }
 
 // ---------- запуск ----------
@@ -2115,6 +2807,13 @@ async function boot() {
   if (S.test?.invite && !S.cfg.server) {
     saveCfg({ profile: { id: S.test.id || U.uid(), name: S.test.name || 'Тест', color: S.test.color || U.COLORS[0] }, server: U.parseInvite(S.test.invite) });
   }
+  // переход со старой версии: один сервер -> список серверов
+  if (!S.cfg.servers && S.cfg.server) {
+    const e = newEntry(S.cfg.server);
+    e.st = Object.fromEntries(PER.map((k) => [k, S.cfg[k]]));
+    saveCfg({ servers: [e], cur: e.id });
+  }
+  if (S.cfg.servers && !curEntry() && S.cfg.servers[0]) saveCfg({ cur: S.cfg.servers[0].id, server: S.cfg.servers[0].srv });
   zv.onInvite(acceptInvite);
   zv.onBack?.(() => {
     if (!$('#menu').hidden) { closeMenu(); return true; }
@@ -2126,7 +2825,7 @@ async function boot() {
   });
   if (MOBILE) document.body.classList.add('mobile');
   const inv = S.test ? null : await zv.takeInvite();
-  if (!S.cfg.profile || !S.cfg.server) { showWelcome(); renderTitle(); if (inv) acceptInvite(inv); return; }
+  if (!S.cfg.profile || !curEntry()) { showWelcome(); renderTitle(); if (inv) acceptInvite(inv); return; }
   start();
   renderAll();
   if (inv) acceptInvite(inv);
@@ -2134,6 +2833,13 @@ async function boot() {
 
 // приглашение пришло по ссылке zvonok://join/…
 function acceptInvite(code) {
+  if (/^ZVP1\./.test(code)) {
+    let pc; try { pc = U.parseProfileCode(code); } catch (e) { toast(e.message, 'warn'); return; }
+    zv.takeInvite();
+    if (S.onboarding) { $('#w-code').value = U.inviteLink(code); $('#wf').requestSubmit(); return; }
+    importProfile(pc);
+    return;
+  }
   let srv;
   try { srv = U.parseInvite(code); } catch (e) { toast(e.message, 'warn'); return; }
   zv.takeInvite();
@@ -2143,10 +2849,14 @@ function acceptInvite(code) {
     if ($('#w-name').value.trim()) $('#wf').requestSubmit(); else $('#w-name').focus();
     return;
   }
-  const cur = S.server;
-  if (cur && cur.host === srv.host && cur.port === srv.port && cur.key === srv.key) { toast('Вы уже на этом сервере', 'ok'); return; }
-  S.inviteDraft = srv.code;
-  openSettings('server');
-  toast('Это приглашение на другой сервер. Нажмите «Подключиться», чтобы перейти', 'warn', null, 8000);
+  const ex = (S.cfg.servers || []).find((e) => U.sameServer(e.srv, srv));
+  if (ex) {
+    const changed = ex.srv.key !== srv.key || (srv.owner && srv.owner !== ex.srv.owner);
+    if (!changed && ex.id === S.cfg.cur) { toast('Вы уже на этом сервере', 'ok'); return; }
+    addServer(srv);
+    toast(srv.owner ? 'Ссылка владельца принята — вы админ этого сервера' : `Переключаюсь на «${srvName(ex)}»`, 'ok');
+    return;
+  }
+  addServerDialog(srv);
 }
 boot();

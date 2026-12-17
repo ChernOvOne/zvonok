@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('zv', {
   copy: (text) => ipcRenderer.send('clip:write', text),
   clipInvite: () => ipcRenderer.invoke('clip:invite'),
   takeInvite: () => ipcRenderer.invoke('invite:take'),
+  installServer: async (opts, onLog) => {
+    const off = on('srv:log', onLog);
+    try { return await ipcRenderer.invoke('srv:install', opts); } finally { off(); }
+  },
   onInvite: (cb) => on('invite', cb),
   screen: {
     sources: () => ipcRenderer.invoke('screen:sources'),

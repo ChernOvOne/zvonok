@@ -105,12 +105,17 @@
         if (a) el.href = a.browser_download_url;
       }).catch(function () {});
   }
-  var m = /ZV1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
+  var m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
   if (!m) { document.getElementById('plain').hidden = false; fixDl(document.getElementById('dl2')); return; }
   var code = m[0];
   var link = location.origin + location.pathname + '#' + code;
   var appUrl = 'zvonok://join/' + code;
   document.getElementById('invited').hidden = false;
+  if (/^ZVP1/.test(code)) {
+    // ссылка «подключить телефон» из приложения на компьютере: вход в тот же аккаунт
+    document.querySelector('#invited h1').textContent = 'Вход в ваш аккаунт Созвона';
+    document.querySelector('#invited h1 + p').textContent = 'Откройте Созвон — он войдёт под тем же ником, с вашими серверами. Никому не пересылайте эту ссылку.';
+  }
   var open = document.getElementById('open');
   var dl = document.getElementById('dl');
   var msg = document.getElementById('msg');

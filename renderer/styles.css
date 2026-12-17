@@ -496,3 +496,125 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 .join.icon-only { width: 40px; padding: 0; justify-content: center; }
 .ring-btns { gap: 30px; }
 .call-btns .join { margin-left: 0; }
+
+/* ---------- серверы: плашка над комнатами и список ---------- */
+.srv-pick { margin: 10px 10px 2px; padding: 8px 10px 8px 8px; border-radius: 12px; background: var(--bg3); display: flex; align-items: center; gap: 10px; text-align: left; box-shadow: inset 0 0 0 1px var(--line2); flex: none; }
+.srv-pick:hover { background: var(--bg4); }
+.si { border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #14110d; flex: none; letter-spacing: -.02em; }
+.sp-t { flex: 1; min-width: 0; }
+.sp-t b { display: block; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-t small { display: flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.sp-chev { color: var(--tx2); display: flex; }
+.menu.srv-menu { width: 300px; }
+.srv-row { display: flex; align-items: center; gap: 10px; padding: 7px 6px 7px 8px; border-radius: 9px; color: var(--tx2); cursor: pointer; }
+.srv-row:hover, .srv-row:focus-visible { background: var(--bg3); }
+.srv-row.cur { background: var(--bg3); }
+.srv-row .sp-t b { color: var(--tx); font-size: 14px; }
+.srv-ok { color: var(--acc); display: flex; }
+.srv-more { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--tx3); flex: none; }
+.srv-more:hover { background: var(--bg4); color: var(--tx); }
+.menu > button.acc { color: var(--acc-hi); }
+.cat { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--tx3); padding: 12px 10px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat:first-child { padding-top: 2px; }
+
+/* роли */
+.role { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 99px; vertical-align: 1px; background: var(--bg4); color: var(--tx2); }
+.role.r-owner { background: var(--acc-soft); color: var(--acc-hi); }
+.role.r-admin { background: rgba(111, 182, 255, .15); color: #8fc6ff; }
+.role.r-mod { background: var(--voice-soft); color: var(--voice); }
+
+/* добавить сервер и установка */
+.add-srv { width: min(520px, calc(100vw - 32px)); }
+.add-srv .seg { grid-template-columns: 1fr 1fr; }
+.add-srv p { margin: 0; color: var(--tx2); font-size: 13px; }
+#as-link, #as-inst { display: flex; flex-direction: column; gap: 12px; }
+.ad-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.ad-row > .field { flex: 1; min-width: 140px; }
+.as-log { margin: 0; max-height: 220px; overflow: auto; background: var(--bg0); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font: 12px/1.5 var(--mono); color: var(--tx2); white-space: pre-wrap; word-break: break-word; }
+
+/* управление сервером */
+.ad-list { display: flex; flex-direction: column; gap: 2px; }
+.ad-m { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; }
+.ad-m:hover { background: var(--bg3); }
+.ad-mn { flex: 1; min-width: 0; }
+.ad-mn b { display: block; font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-mn small { display: block; color: var(--tx3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ad-mn small .on { color: var(--voice); }
+.ad-log { display: flex; flex-direction: column; max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.ad-log > div { display: grid; grid-template-columns: 150px 190px minmax(0, 1fr) 130px; gap: 10px; padding: 6px 10px; font-size: 12.5px; color: var(--tx2); border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.ad-log > div:last-child { border-bottom: 0; }
+.ad-log span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-log span.w { color: var(--warn); }
+.ad-log > .hint { padding: 10px; }
+@media (max-width: 760px) { .ad-log > div { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- сцена: развернуть, крупный план ---------- */
+.stage { position: relative; }
+.stage-tools { position: absolute; top: 10px; right: 12px; z-index: 2; display: flex; gap: 6px; }
+.st-btn { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--tx2); background: var(--bg3); }
+.st-btn:hover { color: var(--tx); background: var(--bg4); }
+body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
+.stage.big { flex: 1; max-height: none; border-bottom: 0; }
+.stage.vid { max-height: 66%; }
+.stage.big.vid { max-height: none; }
+/* видео-плитки: высота общая (--th) × свой размер (--k), ширина — по форме видео */
+.stage.vid .tiles { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px; --th: 190px; padding: 4px 36px 4px 0; }
+.stage.big.vid .tiles { --th: 300px; }
+.stage.vid .tile { height: calc(var(--th) * var(--k, 1)); aspect-ratio: 16 / 9; width: auto; max-width: 100%; justify-content: center; padding: 0; flex: none; }
+.stage.vid .tile.has-cam { grid-column: auto; aspect-ratio: var(--ar, 16 / 9); }
+.stage.vid .tile:not(.has-cam) { aspect-ratio: 4 / 3; height: calc(var(--th) * min(var(--k, 1), 1)); }
+.stage.vid .tile.dragging { opacity: .4; }
+.stage.vid .tile[draggable="true"] { cursor: grab; }
+.tile-rs { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 2; opacity: 0; transition: opacity .15s;
+  background: linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, .55) 50%, rgba(255, 255, 255, .55) 58%, transparent 58%, transparent 70%, rgba(255, 255, 255, .55) 70%, rgba(255, 255, 255, .55) 78%, transparent 78%); border-bottom-right-radius: 12px; }
+.tile:hover .tile-rs { opacity: 1; }
+.tile.focused .tile-cam video, .tile.portrait .tile-cam video { object-fit: contain; }
+.call-pip.portrait { aspect-ratio: var(--ar, 9 / 16); width: clamp(90px, 13%, 170px); }
+.cam-btns { position: absolute; top: 8px; right: 8px; z-index: 1; display: flex; gap: 6px; }
+.cam-btns .cam-fs { position: static; }
+.tile.has-cam:hover .cam-btns .cam-fs { opacity: 1; }
+
+/* ---------- личный звонок ---------- */
+.stage.call { padding: 0; height: 48%; max-height: none; background: radial-gradient(120% 90% at 50% 30%, #1d2129, #0e1014); overflow: hidden; }
+.stage.call.big { height: auto; }
+.call-main { position: absolute; inset: 0; display: grid; place-items: center; }
+.call-video { position: absolute; inset: 0; background: #000; }
+.call-video video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.call-video video.mirror, .call-pip video.mirror { transform: scaleX(-1); }
+.call-who { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding-bottom: 56px; }
+.call-who .av { width: 112px; height: 112px; font-size: 38px; transition: box-shadow .12s; }
+.call-who.speaking .av { box-shadow: 0 0 0 4px #0e1014, 0 0 0 7px var(--voice), 0 0 40px rgba(70, 209, 126, .5); }
+.call-who b { font-size: 20px; font-weight: 650; }
+.call-time { color: var(--tx2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.call-top { position: absolute; top: 0; left: 0; right: 0; padding: 14px 18px 26px; display: flex; align-items: baseline; gap: 10px; background: linear-gradient(180deg, rgba(0, 0, 0, .6), transparent); transition: opacity .25s; }
+.call-top b { font-weight: 600; }
+.call-pip { position: absolute; width: clamp(120px, 22%, 240px); aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .12); cursor: grab; z-index: 2; touch-action: none; transition: top .2s, left .2s, right .2s, bottom .2s; }
+.call-pip.drag { transition: none; cursor: grabbing; }
+.call-pip video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.call-pip.br { right: 14px; bottom: 78px; } .call-pip.bl { left: 14px; bottom: 78px; }
+.call-pip.tr { right: 14px; top: 14px; } .call-pip.tl { left: 14px; top: 14px; }
+.call-ctl { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; padding: 8px; border-radius: 18px; background: rgba(15, 17, 21, .72); backdrop-filter: blur(10px); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); z-index: 3; transition: opacity .25s, transform .25s; }
+.call-ctl button { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; color: var(--tx); background: rgba(255, 255, 255, .08); }
+.call-ctl button:hover { background: rgba(255, 255, 255, .16); }
+.call-ctl button.off { color: var(--off); background: var(--off-soft); }
+.call-ctl button.on { color: var(--voice); background: var(--voice-soft); }
+.call-ctl button.hang { width: 58px; background: var(--off); color: #fff; }
+.call-ctl button.hang:hover { background: #ff6b6b; }
+.stage.call.has-video.idle .call-ctl { opacity: 0; transform: translate(-50%, 10px); pointer-events: none; }
+.stage.call.has-video.idle .call-top { opacity: 0; }
+.stage.call.has-video.idle { cursor: none; }
+
+/* приглашения и QR */
+.inv-dlg, .link-dlg { width: min(500px, calc(100vw - 32px)); }
+.inv-dlg .seg2 { width: auto; max-width: 100%; flex-wrap: wrap; }
+#inv-out { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+#inv-link { word-break: break-all; font-size: 12px; }
+.qr { background: #fff; border-radius: 12px; padding: 6px; width: 180px; line-height: 0; }
+.qr svg { width: 100%; height: auto; }
+.qr.big { width: min(280px, 70vw); align-self: center; }
+.link-dlg p { margin: 0; color: var(--tx2); font-size: 13.5px; }
+.link-dlg { display: flex; flex-direction: column; gap: 14px; }
+#inv-out .code-box { max-width: 100%; width: 100%; }
+#inv-link { white-space: normal; overflow-wrap: anywhere; display: block; max-height: 60px; overflow: hidden; }
+.qr-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.qr-row .qr { width: 132px; }

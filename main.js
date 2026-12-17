@@ -52,6 +52,48 @@ function saveCfgNow() {
   } catch (e) { console.error('config', e.message); }
 }
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+// Установка своего сервера из приложения: заходим по SSH и запускаем тот же get.sh, что и в инструкции.
+// Пароль живёт только в этом вызове; в конце вывода установщик печатает ссылку владельца.
+function installServer({ host, user, password, port = 22 }, onLine) {
+  const { Client } = require('ssh2');
+  return new Promise((resolve) => {
+    const c = new Client();
+    let out = '', done = false, buf = '';
+    const finish = (r) => { if (done) return; done = true; try { c.end(); } catch { /* */ } resolve(r); };
+    const feed = (d) => {
+      const t = d.toString('utf8'); out += t; buf += t;
+      const lines = buf.split(/\r?\n/); buf = lines.pop();
+      for (const l of lines) if (l.trim()) onLine(l.replace(/ZV1\.[A-Za-z0-9_-]{20,}/g, 'ZV1.…'));
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: 'Установка идёт слишком долго (больше 20 минут). Проверьте сервер' }), 20 * 60e3);
+    c.on('ready', () => {
+      onLine('Подключился, запускаю установку…');
+      const sudo = user === 'root' ? '' : 'sudo -S -p "" ';
+      const cmd = `curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh -o /tmp/zv-get.sh && ${sudo}bash /tmp/zv-get.sh ${/^\d+\.\d+\.\d+\.\d+$/.test(host) ? host : ''}`;
+      c.exec(cmd, { pty: false }, (err, st) => {
+        if (err) { clearTimeout(timer); return finish({ ok: false, error: 'Не удалось запустить установку: ' + err.message }); }
+        if (sudo) st.write(password + '\n');
+        st.on('data', feed); st.stderr.on('data', feed);
+        st.on('close', (code) => {
+          clearTimeout(timer);
+          const links = [...out.matchAll(/ZV1\.[A-Za-z0-9_-]{20,}/g)].map((m) => m[0]);
+          const owner = links.find((l) => { try { return !!JSON.parse(Buffer.from(l.slice(4), 'base64url').toString()).a; } catch { return false; } });
+          if (owner) return finish({ ok: true, owner });
+          const tail = out.trim().split('\n').slice(-3).join(' ').slice(0, 300);
+          finish({ ok: false, error: `Установка не завершилась (код ${code}). ${tail}` });
+        });
+      });
+    });
+    c.on('error', (e) => {
+      clearTimeout(timer);
+      const msg = /authentication/i.test(e.message) ? 'Неверный логин или пароль от сервера'
+        : /ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|ECONNREFUSED|Timed out/i.test(e.message) ? 'Сервер не отвечает по SSH. Проверьте IP-адрес' : e.message;
+      finish({ ok: false, error: msg });
+    });
+    c.connect({ host, port, username: user, password, readyTimeout: 20000, tryKeyboard: true });
+    c.on('keyboard-interactive', (_n, _i, _l, prompts, cb) => cb(prompts.map(() => password)));
+  });
+}
 function mergeCfg(patch) {
   for (const [k, v] of Object.entries(patch || {})) {
     if (v === null) delete cfg[k];
@@ -266,6 +308,7 @@ const pendingDl = new Map();
 let dlSeq = 0;
 function wireIpc() {
   ipcMain.handle('cfg:get', () => cfg);
+  ipcMain.handle('srv:install', (e, o) => installServer(o, (line) => { if (!e.sender.isDestroyed()) e.sender.send('srv:log', line); }));
   ipcMain.handle('cfg:set', (_e, patch) => { mergeCfg(patch); return true; });
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.on('open:external', (_e, url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url); });
@@ -276,7 +319,7 @@ function wireIpc() {
   });
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
   // из буфера отдаём только код приглашения, остальное окну не нужно
-  ipcMain.handle('clip:invite', () => (/ZV1\.[A-Za-z0-9_-]{20,}/.exec(clipboard.readText() || '') || [null])[0]);
+  ipcMain.handle('clip:invite', () => (/ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(clipboard.readText() || '') || [null])[0]);
   ipcMain.handle('screen:sources', async () => {
     const own = win ? win.getMediaSourceId() : '';
     const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: true });
@@ -329,7 +372,7 @@ function wireIpc() {
 const inviteFrom = (argv) => {
   for (const a of argv || []) {
     if (!/^zvonok:/i.test(String(a))) continue;
-    const m = /ZV1\.[A-Za-z0-9_-]{20,}/.exec(String(a));
+    const m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(String(a));
     if (m) return m[0];
   }
   return null;
@@ -357,8 +400,10 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     // доверяем только сертификату своего сервера (отпечаток из кода приглашения);
     // то же правило — для сессии, через которую качаются обновления
     const verify = (req, cb) => {
-      const s = cfg.server;
-      if (s && s.fp && req.hostname === s.host) return cb(req.certificate.fingerprint === s.fp ? 0 : -2);
+      // любой из серверов в списке: отпечаток сертификата должен совпасть с тем, что в приглашении
+      const all = [...(cfg.servers || []).map((e) => e.srv), cfg.server].filter(Boolean);
+      const s = all.find((x) => x.fp && x.host === req.hostname);
+      if (s) return cb(req.certificate.fingerprint === s.fp ? 0 : -2);
       cb(-3);
     };
     ses.setCertificateVerifyProc(verify);

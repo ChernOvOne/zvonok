@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.6.1';
+const VERSION = '0.7.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -42,8 +42,36 @@ fs.mkdirSync(DIR_UPDATE, { recursive: true });
 const newId = () => crypto.randomBytes(9).toString('base64url'); // 12 символов
 const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
 const FILE_RE = /^[A-Za-z0-9_-]{12}$/;
-const FILES_KEY = crypto.createHmac('sha256', CFG.groupPass + '|' + CFG.turnSecret)
-  .update('files-v1').digest('base64url').slice(0, 32);
+
+// ---------- настройки сервера, участники и роли (server.json, меняется из админки) ----------
+const OWNER_KEY = process.env.ZV_OWNER_KEY || '';
+const SETTINGS_FILE = path.join(CFG.data, 'server.json');
+let SET = {};
+try { SET = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
+SET.name = SET.name || 'Созвон';
+SET.color = SET.color || '#f0893b';
+for (const k of ['roles', 'secrets', 'bans', 'names', 'invites', 'access']) SET[k] = SET[k] && typeof SET[k] === 'object' ? SET[k] : {};
+if (SET.membersRooms === undefined) SET.membersRooms = true;
+if (!['all', 'mod', 'admin'].includes(SET.invitePerm)) SET.invitePerm = 'all';
+if (SET.groupPass) CFG.groupPass = SET.groupPass;
+if (SET.maxFileMB) CFG.maxFile = SET.maxFileMB * 1048576;
+if (SET.fileDays) CFG.fileDays = SET.fileDays;
+const saveSet = () => fsp.writeFile(SETTINGS_FILE, JSON.stringify(SET, null, 1), { mode: 0o600 }).catch((e) => console.error('server.json', e.message));
+const filesKeyFor = (pass) => crypto.createHmac('sha256', pass + '|' + CFG.turnSecret).update('files-v1').digest('base64url').slice(0, 32);
+let FILES_KEY = filesKeyFor(CFG.groupPass);
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('base64');
+const LV = { owner: 3, admin: 2, mod: 1 };
+const lvl = (u) => LV[SET.roles[u.id]] || 0;
+const hasOwner = () => Object.values(SET.roles).includes('owner');
+// пока у сервера нет владельца, комнатами управляют все (как раньше)
+const canManageRoom = (u, r) => !hasOwner() || lvl(u) >= 1 || (r && r.by === u.id);
+// кто может приглашать: все / модераторы и выше / админы и выше
+const canInvite = (u) => !hasOwner() || lvl(u) >= ({ all: 0, mod: 1, admin: 2 }[SET.invitePerm] || 0);
+const inviteOk = (code) => { const v = typeof code === 'string' && SET.invites[code]; return v && (!v.exp || v.exp > Date.now()) && (!v.max || v.uses < v.max) ? v : null; };
+function cleanInvites() { const now = Date.now(); for (const [c, v] of Object.entries(SET.invites)) if ((v.exp && v.exp < now) || (v.max && v.uses >= v.max)) delete SET.invites[c]; }
+// журнал подключений для админки
+const events = [];
+function ev(kind, name, ip) { events.push({ ts: Date.now(), kind, name: name || '', ip: ip || '' }); if (events.length > 300) events.shift(); }
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -342,16 +370,16 @@ function broadcast(obj, except) {
   const s = JSON.stringify(obj);
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
-const pub = (u) => ({ id: u.id, name: u.name, color: u.color, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam) });
+const pub = (u) => ({ id: u.id, name: u.name, color: u.color, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam) });
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
 const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀']);
-const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id)));
+const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
 const presence = () => [...users.values()].map(pub);
 const broadcastPresence = () => broadcast({ t: 'presence', users: presence() });
 const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
-  return { id: r.id, name: r.name, locked: !!r.hash, access, lastTs: last ? last.ts : 0 };
+  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0 };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
 function broadcastRoom(roomId, obj, except) {
@@ -361,7 +389,7 @@ function broadcastRoom(roomId, obj, except) {
 
 function leaveVoice(user) {
   const was = user.voice;
-  user.voice = null; user.screen = false; user.cam = false;
+  user.voice = null; user.voiceConn = null; user.screen = false; user.cam = false;
   // звонивший положил трубку до ответа — убираем звонок у собеседника
   if (was && was.startsWith('dm_') && dms[was]) {
     const other = users.get(dms[was].who.find((x) => x !== user.id));
@@ -378,11 +406,12 @@ function iceFor(uid) {
   ];
 }
 
-function handle(user, m) {
+function handle(user, m, conn) {
   switch (m.t) {
-    case 'ping': return send(user.ws, { t: 'pong', n: m.n });
+    case 'ping': return send(conn.ws, { t: 'pong', n: m.n });
     case 'profile': {
       user.name = cleanName(m.name); user.color = cleanColor(m.color);
+      SET.names[user.id] = { ...(SET.names[user.id] || {}), name: user.name, color: user.color }; saveSet();
       return broadcastPresence();
     }
     case 'unlock': {
@@ -391,6 +420,7 @@ function handle(user, m) {
       if ((user.unlockFails || 0) >= 10) return send(user.ws, { t: 'unlock', room: r.id, ok: false, reason: 'limit' });
       if (!checkRoomPass(r, m.pass)) { user.unlockFails = (user.unlockFails || 0) + 1; return send(user.ws, { t: 'unlock', room: r.id, ok: false }); }
       user.unlocked.add(r.id);
+      SET.access[user.id] = [...new Set([...(SET.access[user.id] || []), r.id])]; saveSet();
       send(user.ws, { t: 'unlock', room: r.id, ok: true });
       return send(user.ws, { t: 'rooms', rooms: roomsPayload(user) });
     }
@@ -404,13 +434,17 @@ function handle(user, m) {
         callee = users.get(r.dm.find((x) => x !== user.id));
         if (!callee) return send(user.ws, { t: 'ring_end', room: r.id, reason: 'offline' });
       }
+      // голос — только на одном устройстве: прежнее выходит из разговора
+      if (user.voiceConn && user.voiceConn !== conn) { send(user.voiceConn.ws, { t: 'voice_moved' }); if (user.voice) leaveVoice(user, true); }
       if (user.voice && user.voice !== r.id) leaveVoice(user);
-      user.voice = r.id; user.muted = !!m.muted; user.deaf = !!m.deaf;
+      user.voice = r.id; user.voiceConn = conn; user.muted = !!m.muted; user.deaf = !!m.deaf; user.screen = false; user.cam = false;
       if (callee && callee.voice !== r.id) send(callee.ws, { t: 'ring', room: r.id, from: pub(user), video: !!m.video });
+      // ответили на одном устройстве — на остальных звонок прекращается
+      if (r.dm) for (const c of user.conns) if (c !== conn) send(c.ws, { t: 'ring_end', room: r.id, reason: 'answered' });
       return broadcastPresence();
     }
     case 'leave_voice': {
-      if (!user.voice) return;
+      if (!user.voice || user.voiceConn !== conn) return;
       leaveVoice(user);
       return broadcastPresence();
     }
@@ -420,9 +454,11 @@ function handle(user, m) {
       if (!r || !r.dm || !canAccess(user, r)) return;
       const other = users.get(r.dm.find((x) => x !== user.id));
       if (other && other.voice === r.id) send(other.ws, { t: 'ring_end', room: r.id, reason: m.reason === 'busy' ? 'busy' : 'decline' });
+      for (const c of user.conns) if (c !== conn) send(c.ws, { t: 'ring_end', room: r.id, reason: 'answered' });
       return;
     }
     case 'state': {
+      if (user.voice && user.voiceConn !== conn) return; // состояние голоса задаёт устройство, которое в разговоре
       user.muted = !!m.muted; user.deaf = !!m.deaf;
       user.problem = PROBLEMS.has(m.problem) ? m.problem : null;
       user.screen = !!m.screen;
@@ -430,13 +466,13 @@ function handle(user, m) {
       return broadcastPresence();
     }
     case 'speaking': {
-      if (!user.voice) return;
+      if (!user.voice || user.voiceConn !== conn) return;
       return broadcast({ t: 'speaking', id: user.id, on: !!m.on }, user);
     }
     case 'signal': {
       const to = users.get(m.to);
-      if (!to || !user.voice || to.voice !== user.voice) return;
-      return send(to.ws, { t: 'signal', from: user.id, data: m.data });
+      if (!to || !user.voice || user.voiceConn !== conn || to.voice !== user.voice || !to.voiceConn) return;
+      return send(to.voiceConn.ws, { t: 'signal', from: user.id, data: m.data });
     }
     case 'msg': {
       const room = roomById(m.room);
@@ -487,12 +523,12 @@ function handle(user, m) {
       return broadcastRoom(room.id, { t: 'msg', m: msg, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
     }
     case 'history': {
-      if (!canAccess(user, roomById(m.room))) return send(user.ws, { t: 'history', room: m.room, msgs: [], more: false, denied: true });
+      if (!canAccess(user, roomById(m.room))) return send(conn.ws, { t: 'history', room: m.room, msgs: [], more: false, denied: true });
       const h = hist(m.room);
       let end = h.length;
       if (m.before) { const i = h.findIndex((x) => x.id === m.before); if (i >= 0) end = i; }
       const start = Math.max(0, end - 60);
-      return send(user.ws, { t: 'history', room: m.room, msgs: h.slice(start, end), more: start > 0, before: m.before || null });
+      return send(conn.ws, { t: 'history', room: m.room, msgs: h.slice(start, end), more: start > 0, before: m.before || null });
     }
     case 'edit': {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
@@ -507,7 +543,7 @@ function handle(user, m) {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
       const i = h ? h.findIndex((x) => x.id === m.id) : -1;
       // своё — всегда; в личном чате можно удалить у обоих и чужое
-      if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm)) return;
+      if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm && lvl(user) < 1)) return;
       const [msg] = h.splice(i, 1); markDirty(m.room);
       for (const f of msg.files || []) releaseFile(f.id);
       return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
@@ -552,12 +588,14 @@ function handle(user, m) {
       return send(user.ws, { t: 'dms', dms: dmsPayload(user), open: id });
     }
     case 'room_create': {
+      if (!SET.membersRooms && hasOwner() && lvl(user) < 1) return send(user.ws, { t: 'notice', text: 'Создавать комнаты могут только модераторы' });
       if (rooms.length >= CFG.maxRooms) return send(user.ws, { t: 'notice', text: 'Слишком много комнат' });
       const name = cleanText(m.name, 40).trim();
       if (!name) return;
       const pass = cleanPass(m.pass);
       if (pass && pass.length < 4) return send(user.ws, { t: 'notice', text: 'Пароль комнаты — минимум 4 символа' });
-      const room = { id: newId(), name };
+      const room = { id: newId(), name, by: user.id };
+      const cat = cleanText(m.cat, 40).trim(); if (cat) room.cat = cat;
       setRoomPass(room, pass);
       rooms.push(room); saveRooms();
       user.unlocked.add(room.id);
@@ -567,13 +605,22 @@ function handle(user, m) {
     case 'room_update': {
       const r = roomById(m.id);
       if (!canAccess(user, r) || r.dm) return;
+      if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Менять комнату могут её создатель и модераторы' });
       const name = cleanText(m.name ?? r.name, 40).trim();
       if (name) r.name = name;
+      if ('topic' in m) r.topic = cleanText(m.topic, 200).trim();
+      if ('cat' in m) { const c = cleanText(m.cat, 40).trim(); if (c) r.cat = c; else delete r.cat; }
+      if (m.move === -1 || m.move === 1) {
+        const i = rooms.indexOf(r), j = i + m.move;
+        if (j >= 0 && j < rooms.length) { rooms[i] = rooms[j]; rooms[j] = r; }
+      }
       if ('pass' in m) {
         const pass = cleanPass(m.pass);
         if (pass && pass.length < 4) return send(user.ws, { t: 'notice', text: 'Пароль комнаты — минимум 4 символа' });
         setRoomPass(r, pass);
         for (const u of users.values()) if (u !== user) u.unlocked.delete(r.id);
+        for (const [id, list] of Object.entries(SET.access)) if (id !== user.id) SET.access[id] = list.filter((x) => x !== r.id);
+        saveSet();
       }
       saveRooms();
       return broadcastRooms();
@@ -581,6 +628,7 @@ function handle(user, m) {
     case 'room_delete': {
       const r = roomById(m.id);
       if (!canAccess(user, r) || r.dm || rooms.length <= 1) return;
+      if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Удалить комнату могут её создатель и модераторы' });
       if ([...users.values()].some((u) => u.voice === r.id)) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор, удалить нельзя' });
       rooms = rooms.filter((x) => x !== r); saveRooms();
       for (const msg of hist(r.id)) for (const f of msg.files || []) removeFile(f.id);
@@ -588,7 +636,148 @@ function handle(user, m) {
       fs.rm(path.join(DIR_HIST, r.id + '.json'), { force: true }, () => {});
       return broadcastRooms();
     }
+    // ---------- админка ----------
+    case 'admin_get': {
+      if (lvl(user) < 1) return;
+      return adminSend(user);
+    }
+    case 'admin_set': {
+      if (lvl(user) < 2) return;
+      const nm = cleanText(m.name, 40).trim(); if (nm) SET.name = nm;
+      if (/^#[0-9a-fA-F]{6}$/.test(m.color || '')) SET.color = m.color;
+      if (m.maxFileMB !== undefined) { SET.maxFileMB = Math.max(1, Math.min(4000, Math.round(+m.maxFileMB) || 500)); CFG.maxFile = SET.maxFileMB * 1048576; }
+      if (m.fileDays !== undefined) { SET.fileDays = Math.max(1, Math.min(3650, Math.round(+m.fileDays) || 30)); CFG.fileDays = SET.fileDays; }
+      if (m.membersRooms !== undefined) SET.membersRooms = !!m.membersRooms;
+      if (['all', 'mod', 'admin'].includes(m.invitePerm)) SET.invitePerm = m.invitePerm;
+      saveSet();
+      broadcast(serverInfo());
+      return adminSend(user);
+    }
+    case 'role_set': {
+      const role = m.role === 'owner' || m.role === 'admin' || m.role === 'mod' ? m.role : null;
+      const cur = LV[SET.roles[m.id]] || 0, me = lvl(user);
+      if (!ID_RE.test(m.id || '') || !SET.names[m.id]) return;
+      // владелец меняет всех; админ — только модераторов и участников
+      if (me < 3 && (me < 2 || cur >= 2 || (LV[role] || 0) >= 2)) return;
+      if (m.id === user.id && me === 3 && Object.values(SET.roles).filter((x) => x === 'owner').length < 2) return send(user.ws, { t: 'notice', text: 'Сначала назначьте другого владельца' });
+      if (role) SET.roles[m.id] = role; else delete SET.roles[m.id];
+      saveSet(); ev('role', `${SET.names[m.id]?.name || '?'} → ${role || 'участник'}`);
+      broadcastPresence();
+      broadcast(serverInfo());
+      return adminSend(user);
+    }
+    case 'kick':
+    case 'ban': {
+      const need = m.t === 'ban' ? 2 : 1;
+      if (lvl(user) < need || !ID_RE.test(m.id || '') || m.id === user.id) return;
+      if ((LV[SET.roles[m.id]] || 0) >= lvl(user)) return send(user.ws, { t: 'notice', text: 'Нельзя: у человека такая же или старшая роль' });
+      const target = users.get(m.id);
+      const nm = target?.name || SET.names[m.id]?.name || '?';
+      if (m.t === 'ban') { SET.bans[m.id] = { name: nm, ip: target?.ip || SET.names[m.id]?.ip || '', ts: Date.now(), by: user.name }; delete SET.roles[m.id]; saveSet(); }
+      else kicks.set(m.id, Date.now() + 5 * 60e3);
+      ev(m.t, nm, target?.ip);
+      if (target) { send(target.ws, { t: 'error', code: m.t === 'ban' ? 'banned' : 'kicked' }); target.ws.close(m.t === 'ban' ? 4007 : 4008, m.t); }
+      return adminSend(user);
+    }
+    case 'unban': {
+      if (lvl(user) < 2 || !SET.bans[m.id]) return;
+      ev('unban', SET.bans[m.id].name); delete SET.bans[m.id]; saveSet();
+      return adminSend(user);
+    }
+    case 'invite_reset': {
+      // новая ссылка-приглашение: кто сейчас в сети, получит её сам; старая перестаёт работать
+      if (lvl(user) < 2) return;
+      SET.groupPass = crypto.randomBytes(15).toString('base64url');
+      CFG.groupPass = SET.groupPass; FILES_KEY = filesKeyFor(CFG.groupPass);
+      saveSet(); ev('invite', user.name);
+      // общую ссылку получают только те, кому можно приглашать; остальные входят по своему профилю
+      for (const u of users.values()) send(u.ws, canInvite(u) ? { t: 'invite_update', k: CFG.groupPass, filesKey: FILES_KEY } : { t: 'invite_update', filesKey: FILES_KEY });
+      return adminSend(user);
+    }
+    case 'invite_create': {
+      if (!canInvite(user)) return send(conn.ws, { t: 'notice', text: 'На этом сервере приглашать могут только ' + (SET.invitePerm === 'admin' ? 'админы' : 'модераторы') });
+      const room = m.room ? roomById(m.room) : null;
+      if (m.room && (!room || room.dm || !canAccess(user, room))) return;
+      cleanInvites();
+      const code = 'i' + crypto.randomBytes(12).toString('base64url');
+      const days = [1, 7, 30].includes(+m.days) ? +m.days : 0;
+      SET.invites[code] = { by: user.id, room: room ? room.id : null, uses: 0, max: [1, 5, 10, 50].includes(+m.max) ? +m.max : 0, exp: days ? Date.now() + days * 864e5 : 0, ts: Date.now() };
+      saveSet(); ev('invite_new', user.name);
+      return send(conn.ws, { t: 'invite_created', code, room: room ? room.id : null, nonce: m.nonce });
+    }
+    case 'invite_revoke': {
+      if (lvl(user) < 2) return;
+      for (const c of Object.keys(SET.invites)) if (sha(c).slice(0, 10) === m.id) delete SET.invites[c];
+      saveSet();
+      return adminSend(user);
+    }
+    case 'claim': {
+      // «Войти как владелец»: пароль владельца (свой, из админки) или ключ из установки
+      if ((user.claimFails || 0) >= 5) return send(conn.ws, { t: 'claim', ok: false, reason: 'limit' });
+      const pw = typeof m.pass === 'string' ? m.pass.slice(0, 200) : '';
+      const ok = !!pw && ((OWNER_KEY && safeEqual(pw, OWNER_KEY)) || (SET.ownerPass && crypto.timingSafeEqual(Buffer.from(hashPass(pw, SET.ownerPass.salt), 'base64'), Buffer.from(SET.ownerPass.hash, 'base64'))));
+      if (!ok) { user.claimFails = (user.claimFails || 0) + 1; ev('bad_owner_pass', user.name, user.ip); return send(conn.ws, { t: 'claim', ok: false }); }
+      SET.roles[user.id] = 'owner'; saveSet(); ev('owner', user.name, user.ip);
+      send(conn.ws, { t: 'claim', ok: true });
+      broadcastPresence(); broadcast(serverInfo());
+      return;
+    }
+    case 'owner_pass': {
+      if (lvl(user) < 3) return;
+      const pw = typeof m.pass === 'string' ? m.pass : '';
+      if (pw.length < 8 || pw.length > 100) return send(user.ws, { t: 'notice', text: 'Пароль владельца — от 8 символов' });
+      const salt = crypto.randomBytes(16).toString('base64');
+      SET.ownerPass = { salt, hash: hashPass(pw, salt) }; saveSet(); ev('owner_pass', user.name);
+      send(user.ws, { t: 'notice', text: 'Пароль владельца сохранён' });
+      return adminSend(user);
+    }
+    case 'server_update': {
+      if (lvl(user) < 3) return;
+      fs.writeFile(path.join(CFG.data, 'update-request'), String(Date.now()), (e) => {
+        send(user.ws, { t: 'notice', text: e ? 'Не удалось запустить обновление' : 'Обновление запущено — сервер перезапустится через пару минут' });
+      });
+      ev('update', user.name);
+      return;
+    }
   }
+}
+
+const kicks = new Map(); // id -> до какого времени нельзя войти
+const serverInfo = () => ({ t: 'server_info', name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm });
+// одно подключение на человека снаружи, внутри — все его устройства
+function muxWs(user) {
+  return {
+    get readyState() { for (const c of user.conns) if (c.ws.readyState === 1) return 1; return 3; },
+    send(str) { for (const c of user.conns) if (c.ws.readyState === 1) c.ws.send(str); },
+    close(code, why) { for (const c of [...user.conns]) c.ws.close(code, why); },
+  };
+}
+let latest = { v: '', at: 0 };
+async function latestVersion() {
+  if (Date.now() - latest.at < 3600e3) return latest.v;
+  latest.at = Date.now();
+  try {
+    const r = await fetch('https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/server.js', { headers: { range: 'bytes=0-1500' }, signal: AbortSignal.timeout(5000) });
+    const mm = /const VERSION = '([\d.]+)'/.exec(await r.text());
+    if (mm) latest.v = mm[1];
+  } catch { /* нет интернета — не страшно */ }
+  return latest.v;
+}
+async function adminSend(user) {
+  const me = lvl(user);
+  const ids = new Set([...Object.keys(SET.names), ...users.keys()]);
+  const members = [...ids].map((id) => {
+    const u = users.get(id); const n = SET.names[id] || {};
+    return { id, name: u?.name || n.name || 'Без имени', color: u?.color || n.color || '#888888', role: SET.roles[id] || null, online: !!u, lastSeen: u ? 0 : (seen[id] || n.ts || 0), ip: me >= 2 ? (u?.ip || n.ip || '') : '' };
+  }).filter((x) => !SET.bans[x.id]).sort((a, b) => (LV[b.role] || 0) - (LV[a.role] || 0) || b.online - a.online || (b.lastSeen - a.lastSeen));
+  send(user.ws, {
+    t: 'admin', you: SET.roles[user.id] || null, version: VERSION, latest: await latestVersion(),
+    ownerPass: !!SET.ownerPass,
+    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm },
+    invites: me >= 2 ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
+    members, bans: me >= 2 ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
+    log: events.slice(-200).reverse().map((e) => (me >= 2 ? e : { ...e, ip: '' })),
+  });
 }
 
 wss.on('connection', (ws, req) => {
@@ -597,7 +786,7 @@ wss.on('connection', (ws, req) => {
   if (f && f.until > Date.now()) { send(ws, { t: 'error', code: 'blocked' }); return ws.close(4029, 'blocked'); }
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
-  let user = null;
+  let user = null, conn = null;
   const helloTimer = setTimeout(() => ws.close(4000, 'hello timeout'), 10e3);
 
   ws.on('message', (raw, isBinary) => {
@@ -607,28 +796,57 @@ wss.on('connection', (ws, req) => {
     if (!m || typeof m !== 'object') return;
     if (!user) {
       if (m.t !== 'hello') return ws.close(4001, 'hello expected');
-      if (!safeEqual(m.pass, CFG.groupPass)) {
+      if (!ID_RE.test(m.id || '')) return ws.close(4002, 'bad id');
+      // вход: общая ссылка, личное приглашение или уже знакомый профиль (секрет совпал)
+      const secret0 = typeof m.secret === 'string' && m.secret.length >= 16 && m.secret.length <= 100 ? m.secret : '';
+      const member = !!SET.secrets[m.id] && !!secret0 && safeEqual(sha(secret0), SET.secrets[m.id]);
+      const inv = !safeEqual(m.pass, CFG.groupPass) && !member ? inviteOk(m.pass) : null;
+      if (!member && !inv && !safeEqual(m.pass, CFG.groupPass)) {
         const rec = failures.get(ip) || { n: 0, until: 0 };
         rec.n += 1; if (rec.n >= 8) { rec.until = Date.now() + 15 * 60e3; rec.n = 0; }
         failures.set(ip, rec);
         send(ws, { t: 'error', code: 'bad_pass' });
-        log('неверный код от', ip);
+        log('неверный код от', ip); ev('bad_pass', '', ip);
         return ws.close(4003, 'bad pass');
       }
       failures.delete(ip);
       clearTimeout(helloTimer);
-      if (!ID_RE.test(m.id || '')) return ws.close(4002, 'bad id');
-      const old = users.get(m.id);
-      if (old) { old.replaced = true; send(old.ws, { t: 'error', code: 'replaced' }); old.ws.close(4005, 'replaced'); }
-      user = { id: m.id, name: cleanName(m.name), color: cleanColor(m.color), ws, voice: null, muted: false, deaf: false, problem: null, unlocked: new Set() };
-      users.set(user.id, user);
+      const ban = SET.bans[m.id] || Object.values(SET.bans).find((b) => b.ip && b.ip === ip);
+      if (ban) { ev('banned', cleanName(m.name), ip); send(ws, { t: 'error', code: 'banned' }); return ws.close(4007, 'banned'); }
+      if ((kicks.get(m.id) || 0) > Date.now()) { send(ws, { t: 'error', code: 'kicked' }); return ws.close(4008, 'kicked'); }
+      // секрет профиля: кто первым вошёл под этим id, тот им и владеет (id виден всем, секрет — нет)
+      const secret = typeof m.secret === 'string' && m.secret.length >= 16 && m.secret.length <= 100 ? m.secret : '';
+      if (SET.secrets[m.id]) {
+        if (!secret || !safeEqual(sha(secret), SET.secrets[m.id])) { ev('id_taken', cleanName(m.name), ip); send(ws, { t: 'error', code: 'id_taken' }); return ws.close(4006, 'id taken'); }
+      } else if (secret) SET.secrets[m.id] = sha(secret);
+      if (OWNER_KEY && typeof m.owner === 'string' && safeEqual(m.owner, OWNER_KEY) && SET.roles[m.id] !== 'owner') { SET.roles[m.id] = 'owner'; ev('owner', cleanName(m.name), ip); setImmediate(() => broadcast(serverInfo())); }
+      // приглашение в комнату: доступ к ней остаётся навсегда (даже если комната с паролем)
+      const viaInvite = inviteOk(m.pass);
+      if (viaInvite) {
+        viaInvite.uses += 1;
+        if (viaInvite.room) SET.access[m.id] = [...new Set([...(SET.access[m.id] || []), viaInvite.room])];
+      }
+      SET.names[m.id] = { name: cleanName(m.name), color: cleanColor(m.color), ip, ts: Date.now() };
+      saveSet();
+      conn = { ws, ip };
+      user = users.get(m.id);
+      const fresh = !user;
+      if (user && user.conns.size >= 6) { send(ws, { t: 'error', code: 'too_many' }); return ws.close(4009, 'too many devices'); }
+      if (!user) {
+        user = { id: m.id, ip, name: cleanName(m.name), color: cleanColor(m.color), conns: new Set(), voice: null, voiceConn: null, muted: false, deaf: false, problem: null, unlocked: new Set() };
+        user.ws = muxWs(user);
+        users.set(user.id, user);
+      } else { user.name = cleanName(m.name); user.color = cleanColor(m.color); user.ip = ip; }
+      user.conns.add(conn);
       for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(),
         ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
+        server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user),
+        openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
       broadcastPresence();
-      log('вошёл', user.name, ip);
+      log('вошёл', user.name, ip, fresh ? '' : `(устройств: ${user.conns.size})`); ev('join', user.name, ip);
       // всё, что пришло в личку, пока человека не было, теперь доставлено
       for (const [id, d] of Object.entries(dms)) {
         if (!d.who.includes(user.id)) continue;
@@ -639,18 +857,21 @@ wss.on('connection', (ws, req) => {
       pushDmsToPartners(user.id);
       return;
     }
-    try { handle(user, m); } catch (e) { log('handle', m.t, e.message); }
+    try { handle(user, m, conn); } catch (e) { log('handle', m.t, e.message); }
   });
 
   ws.on('close', () => {
     clearTimeout(helloTimer);
-    if (user && users.get(user.id) === user) {
+    if (!user || !conn) return;
+    user.conns.delete(conn);
+    if (user.voiceConn === conn) { leaveVoice(user); if (user.conns.size) broadcastPresence(); }
+    if (user.conns.size === 0 && users.get(user.id) === user) {
       users.delete(user.id);
       if (user.voice) leaveVoice(user);
       seen[user.id] = Date.now(); saveSeen();
       broadcastPresence();
       pushDmsToPartners(user.id);
-      log('вышел', user.name);
+      log('вышел', user.name); ev('leave', user.name, user.ip);
     }
   });
   ws.on('error', () => {});

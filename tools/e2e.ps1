@@ -1,17 +1,23 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '')
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP 'zv-e2e'
 Remove-Item $out -Recurse -Force -EA 0; New-Item -ItemType Directory $out -Force | Out-Null
 $srv = $null
 if (-not $Invite) {
-  $env:ZV_PORT = '8790'; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"
+  $env:ZV_PORT = '8790'; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"; $env:ZV_OWNER_KEY = 'owner-key-test-123456'
   $srv = Start-Process node -ArgumentList "`"$root\server\server.js`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\server.log" -RedirectStandardError "$out\server.err"
+  if ($Multi) {
+    $env:ZV_PORT = '8792'; $env:ZV_DATA = "$out\data2"; $env:ZV_GROUP_PASS = 'test-pass-456'
+    $srv2 = Start-Process node -ArgumentList "`"$root\server\server.js`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\server2.log" -RedirectStandardError "$out\server2.err"
+    $j2 = '{"h":"127.0.0.1","p":8792,"s":0,"f":"","k":"test-pass-456"}'
+    $Second = 'ZV1.' + ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j2)).TrimEnd('=').Replace('+', '-').Replace('/', '_'))
+  }
   Start-Sleep 1.5
-  $json = '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123"}'
+  $json = if ($Owner) { '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123","a":"owner-key-test-123456"}' } else { '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123"}' }
   $Invite = 'ZV1.' + ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)).TrimEnd('=').Replace('+', '-').Replace('/', '_'))
 }
 $electron = if ($Exe) { $Exe } else { Join-Path $root 'node_modules\electron\dist\electron.exe' }
@@ -30,6 +36,9 @@ foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = '�
   if ($CallTo -and $u.id -eq 'testAAAAAA01') { $t.dm = $CallTo; $t.call = $true; $t.join = $false }
   if ($Share -and $u.id -eq 'testBBBBBB01') { $t.watch = $true }
   if ($Settings -and $u.id -eq 'testAAAAAA01') { $t.settings = $Settings }
+  if ($Multi) { $t.second = $Second }
+  if ($SrvMenu -and $u.id -eq 'testAAAAAA01') { $t.srvMenu = $true }
+  if ($Dialog -and $u.id -eq 'testAAAAAA01') { $t.dialog = $Dialog }
   if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
   $env:ZV_TEST = ($t | ConvertTo-Json -Compress)
   $env:ZV_USERDATA = "$out\profile-$($u.id)"
@@ -41,6 +50,7 @@ $deadline = (Get-Date).AddSeconds($Seconds + 40)
 while ((Get-Date) -lt $deadline -and ($procs | ? { -not $_.HasExited })) { Start-Sleep 1 }
 $procs | ? { -not $_.HasExited } | % { Stop-Process -Id $_.Id -Force }
 if ($srv) { Stop-Process -Id $srv.Id -Force -EA 0 }
+if ($srv2) { Stop-Process -Id $srv2.Id -Force -EA 0 }
 foreach ($id in 'testAAAAAA01', 'testBBBBBB01') {
   "===== $id"
   if (Test-Path "$out\$id.json") { Get-Content "$out\$id.json" -Raw -Encoding UTF8 } else { 'НЕТ ОТЧЁТА' }

@@ -5,8 +5,7 @@ export function parseInvite(raw) {
   if (!txt) throw new Error('Вставьте ссылку-приглашение');
   const m = /ZV1\.[A-Za-z0-9_-]+/.exec(txt);
   if (!m) throw new Error('Это не приглашение в Созвон. Скопируйте ссылку целиком');
-  const code = m[0];
-  let b = code.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+  let b = m[0].slice(4).replace(/-/g, '+').replace(/_/g, '/');
   while (b.length % 4) b += '=';
   let j;
   try {
@@ -14,7 +13,32 @@ export function parseInvite(raw) {
     j = JSON.parse(new TextDecoder().decode(bytes));
   } catch { throw new Error('Ссылка повреждена. Скопируйте её ещё раз целиком'); }
   if (!j || typeof j.h !== 'string' || !/^[A-Za-z0-9.:-]+$/.test(j.h) || typeof j.k !== 'string') throw new Error('Код повреждён');
-  return { host: j.h, port: Number(j.p) || 443, fp: typeof j.f === 'string' ? j.f : '', key: j.k, tls: j.s !== 0, code };
+  const srv = { host: j.h, port: Number(j.p) || 443, fp: typeof j.f === 'string' ? j.f : '', key: j.k, tls: j.s !== 0, owner: typeof j.a === 'string' ? j.a : '' };
+  srv.code = makeInvite(srv); // в code ключа владельца нет: эту ссылку показываем и копируем друзьям
+  return srv;
+}
+const b64u = (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => { let b = s.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; return new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0))); };
+// код приглашения без ключа владельца — его можно отдавать друзьям
+export function makeInvite(srv, withOwner) {
+  const j = { h: srv.host, p: srv.port, f: srv.fp, k: srv.key };
+  if (srv.tls === false) j.s = 0;
+  if (withOwner && srv.owner) j.a = srv.owner;
+  return 'ZV1.' + b64u(JSON.stringify(j));
+}
+export const sameServer = (a, b) => !!a && !!b && a.host === b.host && Number(a.port) === Number(b.port);
+// код профиля: перенос ника, серверов и прав на другое устройство или после переустановки
+export function makeProfileCode(profile, servers) {
+  return 'ZVP1.' + b64u(JSON.stringify({ id: profile.id, n: profile.name, c: profile.color,
+    s: servers.map((e) => ({ n: e.name || '', c: makeInvite(e.srv, true), x: e.secret })) }));
+}
+export function parseProfileCode(raw) {
+  const m = /ZVP1\.[A-Za-z0-9_-]+/.exec(String(raw || '').replace(/\s+/g, ''));
+  if (!m) return null;
+  let j;
+  try { j = JSON.parse(unb64u(m[0].slice(5))); } catch { throw new Error('Код профиля повреждён. Скопируйте его целиком'); }
+  if (!j || typeof j.id !== 'string' || !Array.isArray(j.s)) throw new Error('Код профиля повреждён');
+  return { profile: { id: j.id, name: String(j.n || 'Без имени').slice(0, 32), color: j.c }, servers: j.s.map((x) => ({ name: x.n || '', srv: parseInvite(x.c), secret: x.x })) };
 }
 
 export const inviteLink = (code) => `https://chernovone.github.io/zvonok/#${code}`;

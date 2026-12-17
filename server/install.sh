@@ -2,7 +2,7 @@
 # Установка или обновление сервера «Созвон» на чистом Ubuntu 22.04/24.04.
 #   sudo bash server/install.sh            — установить/обновить (IP определится сам)
 #   sudo bash server/install.sh 1.2.3.4    — указать публичный IP вручную
-#   sudo bash server/install.sh --invite   — показать ссылку-приглашение ещё раз
+#   sudo bash server/install.sh --invite   — показать ссылку-приглашение и ссылку владельца ещё раз
 #   sudo bash server/install.sh --new-code — сменить пароль группы (старый код перестанет работать)
 set -euo pipefail
 
@@ -12,23 +12,40 @@ APP=/opt/zvonok
 DATA=/var/lib/zvonok
 ENVF=/etc/zvonok.env
 
+# пароль группы: если его меняли из админки, он лежит в server.json
+group_pass() {
+  local p=""
+  [ -f "$DATA/server.json" ] && p=$(node -e 'try{process.stdout.write(require(process.argv[1]).groupPass||"")}catch{}' "$DATA/server.json" 2>/dev/null || true)
+  [ -n "$p" ] && echo "$p" || echo "$ZV_GROUP_PASS"
+}
+link() { echo "https://chernovone.github.io/zvonok/#ZV1.$(printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '=')"; }
 invite() {
   # shellcheck disable=SC1090
   . "$ENVF"
-  local fp json
+  local fp pass
   fp="sha256/$(openssl x509 -in "$DATA/tls/cert.pem" -outform der | openssl dgst -sha256 -binary | base64)"
-  json=$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$ZV_GROUP_PASS")
+  pass=$(group_pass)
   echo
   echo "Ссылка-приглашение (отправьте друзьям, например в Telegram):"
   echo
-  echo "  https://chernovone.github.io/zvonok/#ZV1.$(printf '%s' "$json" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+  echo "  $(link "$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$pass")")"
+  echo
+  echo "Ссылка владельца — откройте её у себя, и Созвон сделает вас админом сервера."
+  echo "Никому её не отправляйте. Пригодится и после переустановки приложения:"
+  echo
+  echo "  $(link "$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s","a":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$pass" "$ZV_OWNER_KEY")")"
+  echo
+  echo "Или пароль владельца: $ZV_OWNER_KEY"
+  echo "(в Созвоне: Настройки → Сервер и приглашение → Войти как владелец; там же его можно сменить на свой)"
   echo
 }
 
 case "${1:-}" in
   --invite) invite; exit 0 ;;
   --new-code)
-    sed -i "s/^ZV_GROUP_PASS=.*/ZV_GROUP_PASS=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)/" "$ENVF"
+    NEWP=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
+    sed -i "s/^ZV_GROUP_PASS=.*/ZV_GROUP_PASS=$NEWP/" "$ENVF"
+    [ -f "$DATA/server.json" ] && node -e 'const f=process.argv[1],s=require(f);delete s.groupPass;require("fs").writeFileSync(f,JSON.stringify(s,null,1))' "$DATA/server.json"
     systemctl restart zvonok; echo "Пароль группы сменён."; invite; exit 0 ;;
 esac
 
@@ -73,6 +90,7 @@ EOF
 else
   sed -i "s/^ZV_PUBLIC_IP=.*/ZV_PUBLIC_IP=$IP/" "$ENVF"
 fi
+grep -q '^ZV_OWNER_KEY=' "$ENVF" || echo "ZV_OWNER_KEY=$(openssl rand -hex 16)" >> "$ENVF"
 # shellcheck disable=SC1090
 . "$ENVF"
 
@@ -179,7 +197,26 @@ fi
 /etc/letsencrypt/renewal-hooks/deploy/zvonok.sh
 systemctl enable --now certbot.timer >/dev/null 2>&1 || true
 
+# обновление сервера по кнопке из админки: сервер кладёт файл-запрос, systemd запускает get.sh от root
+cat > /etc/systemd/system/zvonok-update.path <<EOF
+[Path]
+PathExists=$DATA/update-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/zvonok-update.service <<EOF
+[Unit]
+Description=Zvonok server self-update
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/rm -f $DATA/update-request
+ExecStart=/bin/bash -c 'curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | bash'
+EOF
+
 systemctl daemon-reload
+systemctl enable --now zvonok-update.path >/dev/null 2>&1 || true
 systemctl enable coturn zvonok >/dev/null 2>&1
 systemctl restart coturn zvonok
 sleep 2

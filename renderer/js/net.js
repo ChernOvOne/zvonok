@@ -53,6 +53,9 @@ export class Net {
       if (this.stopped) return;
       if (e.code === 4003) return this._set('badpass');
       if (e.code === 4005) return this._set('replaced');
+      if (e.code === 4006) return this._set('id_taken');
+      if (e.code === 4007) return this._set('banned');
+      if (e.code === 4008) { this._set('kicked'); this.timer = setTimeout(() => this._open(), 5 * 60e3 + 2000); return; }
       if (e.code === 4029) { this._set('blocked'); this.timer = setTimeout(() => this._open(), 60e3); return; }
       this._schedule();
     };

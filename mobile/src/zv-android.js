@@ -42,7 +42,7 @@
   // ---------- ссылки-приглашения ----------
   let pendingInvite = null;
   const inviteListeners = new Set();
-  const codeFrom = (url) => { const m = /ZV1\.[A-Za-z0-9_-]+/.exec(decodeURIComponent(url || '')); return m ? m[0] : null; };
+  const codeFrom = (url) => { const m = /ZVP?1\.[A-Za-z0-9_-]+/.exec(decodeURIComponent(url || '')); return m ? m[0] : null; };
   const launched = App.getLaunchUrl().then((r) => { const c = codeFrom(r && r.url); if (c) pendingInvite = c; }).catch(() => {});
   App.addListener('appUrlOpen', (e) => { const c = codeFrom(e.url); if (!c) return; if (inviteListeners.size) inviteListeners.forEach((f) => f(c)); else pendingInvite = c; });
 
