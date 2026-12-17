@@ -91,3 +91,37 @@ body.mobile .center > .vpanel .vtools { order: -1; flex: 1 0 100%; display: flex
 body.mobile .center > .vpanel .vtools .vt { flex: 1; height: 34px; }
 body.mobile .center > .vpanel .wbar { order: -1; flex: 1 0 100%; margin: 0; }
 body.mobile .emo-pick, body.mobile .board { width: min(300px, calc(100vw - 32px)); }
+
+/* 0.6.3: всё помещается на телефоне */
+/* шапка комнаты: «Выйти» — только значок, имени комнаты больше места */
+body.mobile #h-voice.leave { font-size: 0; gap: 0; padding: 0 12px; min-width: 40px; }
+body.mobile #h-voice.leave svg { width: 18px; height: 18px; }
+/* голосовая панель: строка состояния, ниже — ровный ряд кнопок */
+body.mobile .center > .vpanel { padding: 8px 10px 10px; row-gap: 8px; column-gap: 6px; }
+body.mobile .center > .vpanel .vconn, body.mobile .center > .vpanel .me { display: contents; }
+body.mobile .center > .vpanel .vconn > div:first-child { order: 0; flex: 1 0 100%; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+body.mobile .center > .vpanel .vconn > div:first-child b { white-space: nowrap; font-size: 13px; }
+body.mobile .center > .vpanel .vconn > div:first-child small { flex: 1; min-width: 0; font-size: 12px; }
+body.mobile .center > .vpanel #v-status { display: none; }
+body.mobile .center > .vpanel button.tog, body.mobile .center > .vpanel button.hang { order: 2; flex: 1 1 0; min-width: 0; height: 44px; border-radius: 12px; }
+body.mobile .center > .vpanel button.tog:not(.on):not(.off) { background: var(--bg3); }
+body.mobile .center > .vpanel #v-mute { order: 1; }
+body.mobile .center > .vpanel #v-deaf { order: 1; }
+body.mobile .center > .vpanel #v-hang { order: 3; }
+body.mobile .center > .vpanel .vtools { order: -2; }
+body.mobile .center > .vpanel .wbar { order: -3; }
+/* плитки: подпись о проблеме в одну строку */
+body.mobile .tile-q { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+body.mobile .tile-alert { white-space: normal; text-align: center; font-size: 11px; line-height: 1.2; padding: 3px 8px; }
+/* уведомления во всю ширину */
+body.mobile .toasts { left: 12px; right: 12px; transform: none; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+body.mobile .toast { max-width: none; width: 100%; box-sizing: border-box; }
+/* смотрим вместе: компактная шапка */
+body.mobile .wt-head { flex-wrap: wrap; gap: 6px; }
+body.mobile .wt-head .btn { padding: 0 10px; height: 32px; font-size: 13px; }
+/* окна-диалоги: кнопки переносятся, а не вылезают */
+body.mobile .dlg-btns { flex-wrap: wrap; }
+body.mobile .dlg-btns .btn { flex: 1 1 auto; }
+body.mobile .perm-list { grid-template-columns: 1fr; }
+body.mobile .tiles { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+body.mobile .tile-name { white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

@@ -12,7 +12,7 @@ const { WebSocketServer } = require('ws');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const VERSION = '0.10.2';
+const VERSION = '0.10.3';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -418,7 +418,7 @@ function broadcast(obj, except) {
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
 const pub = (u) => ({ id: u.id, name: u.name, color: u.color, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
-  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted) });
+  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc) });
 const MODES = new Set(['away', 'dnd']);
 const NAME_RE = /^[a-z0-9_]{2,24}$/;
 const assets = (kind) => Object.entries(SET[kind]).map(([name, v]) => ({ name, file: v.file, by: v.by }));
@@ -568,6 +568,7 @@ function handle(user, m, conn) {
       user.problem = PROBLEMS.has(m.problem) ? m.problem : null;
       user.screen = !!m.screen;
       user.cam = !!m.cam;
+      user.pc = !!m.pc;
       if (!!m.rec !== !!user.rec && user.voice) { user.rec = !!m.rec; toVoice(user.voice, { t: 'rec', from: pub(user), on: user.rec }, user); }
       return broadcastPresence();
     }

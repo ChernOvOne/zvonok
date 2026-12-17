@@ -72,7 +72,13 @@ export class Voice {
     if (!this.room) return;
     const want = new Set(users.filter((u) => u.voice === this.room && u.id !== this.myId).map((u) => u.id));
     for (const id of want) if (!this.peers.has(id)) this._add(id);
-    for (const id of [...this.peers.keys()]) if (!want.has(id)) this._drop(id);
+    for (const id of [...this.peers.keys()]) {
+      if (want.has(id)) continue;
+      // сервер только что перезапустился: живой разговор не рвём, пока люди заново заходят в комнату
+      const p = this.peers.get(id);
+      if (this.graceUntil > Date.now() && p.pc.connectionState === 'connected') continue;
+      this._drop(id);
+    }
   }
 
   _add(id) {
@@ -104,6 +110,12 @@ export class Voice {
       };
       p.sender = p.tx.mic.sender;
     }
+    // каналы данных для удалённого управления: быстрый (без повторов) — движения мыши, надёжный — клики и клавиши
+    try {
+      p.dcm = pc.createDataChannel('rcm', { negotiated: true, id: 7, ordered: false, maxRetransmits: 0 });
+      p.dck = pc.createDataChannel('rck', { negotiated: true, id: 8, ordered: true });
+      for (const dc of [p.dcm, p.dck]) dc.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } this.onRc?.(id, m); };
+    } catch (e) { dbg('нет каналов данных', e); }
     pc.onnegotiationneeded = async () => {
       if (!p.caller) return; // отвечающая сторона не предлагает сама
       try {
@@ -208,6 +220,8 @@ export class Voice {
       p.watching = !!data.watch;
       this._applyScreen(p);
       this._changed();
+    } else if (data.rc) {
+      this.onRc?.(p.id, data.rc);
     } else if (data.restart) {
       if (p.caller) { try { pc.restartIce(); } catch { /* */ } }
     } else if (data.candidate) {
@@ -392,6 +406,17 @@ export class Voice {
     p.framesIn = 0; p.screenInfo = '';
     return stream;
   }
+  /** Удалённое управление: сообщение участнику напрямую, а если канала нет — через сервер. */
+  rcSend(id, msg, fast = false) {
+    const p = this.peers.get(id);
+    if (!p) return false;
+    const dc = fast ? p.dcm : p.dck;
+    if (dc?.readyState === 'open') { try { dc.send(JSON.stringify(msg)); return true; } catch { /* */ } }
+    if (fast) { const now = performance.now(); if (now - (p.rcLast || 0) < 66) return false; p.rcLast = now; }
+    this._signal(id, { rc: msg });
+    return true;
+  }
+  rcDirect(id) { return this.peers.get(id)?.dck?.readyState === 'open'; }
   setWatchQ(q) { this.watchQ = q; if (this.watching && this.peers.has(this.watching)) this._signal(this.watching, { shareQ: q }); }
   unwatch() {
     const id = this.watching;

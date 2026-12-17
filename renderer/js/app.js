@@ -382,6 +382,7 @@ function leaveVoice(silent) {
   stopMovie(true);
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
+  if (S.rc) rcEnd(false);
   stopShare(true); closeWatch(); stopCam(true); recordStop();
   S.whisper = null; S.whispers = new Set(); S.wt = null;
   stopCalling();
@@ -402,7 +403,7 @@ function currentProblem() {
   return voice.netProblem() ? 'net' : null;
 }
 function sendState() {
-  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share, cam: !!S.cam, rec: !!S.rec2 };
+  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share, cam: !!S.cam, rec: !!S.rec2, pc: !MOBILE && !!zv.rc };
   const key = JSON.stringify(st);
   if (key === S.lastState) return;
   if (net.send({ t: 'state', ...st })) S.lastState = key;
@@ -859,6 +860,7 @@ function renderVpanel() {
     const connected = peers.filter((p) => p.state === 'connected').length;
     let label = r?.dm ? 'Идёт звонок' : 'Голос подключён', wait = false;
     if (S.joining || (peers.length && !connected && !voice.netProblem())) { label = 'Подключение…'; wait = true; }
+    else if (net.state !== 'online' && connected) label = 'Голос идёт напрямую'; // сервер недоступен, но разговор жив
     else if (voice.netProblem()) { label = 'Нет связи с участниками'; wait = true; }
     const rtt = voice.avgRtt();
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
@@ -867,7 +869,7 @@ function renderVpanel() {
       <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
       ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
       <button type="button" class="hang" id="v-hang" title="${room(S.voiceRoom)?.dm ? 'Завершить звонок' : 'Выйти из комнаты'}">${icon('hang', 22)}</button></div>
-      ${vtoolsHtml()}
+      ${vtoolsHtml()}${rcHostBar()}
       ${S.share ? `<div class="live-line"><i></i>${S.share.movie ? 'Вы показываете фильм' : 'Вы показываете экран'} · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
   const k = (S.cfg.keys || {}).ptt;
@@ -1530,7 +1532,7 @@ function userPop(anchor, id) {
     <input type="range" id="pv" min="0" max="300" step="5" value="${pct}" style="--p:${pct / 3}%" aria-label="Громкость ${esc(u.name)}">
     <div class="pop-row"><span>Заглушить для себя</span><button type="button" class="toggle" id="pv-mute" role="switch" aria-checked="${v.mute ? 'true' : 'false'}"></button></div>
     <button type="button" class="btn small" id="pv-reset">Сбросить</button>
-    <div class="pop-mod pop-acts">${S.voiceRoom && u.voice === S.voiceRoom && u.id !== S.me.id ? `<button type="button" class="pm" id="pv-wh">${icon('ear', 14)}${S.whisper === id ? 'Перестать шептать' : 'Шепнуть'}</button>` : ''}${u.id !== S.me.id ? `<button type="button" class="pm" id="pv-fav">${icon('star', 14)}${isFav(id) ? 'Из избранного' : 'В избранное'}</button>` : ''}</div>`, { pop: true });
+    <div class="pop-mod pop-acts">${S.voiceRoom && u.voice === S.voiceRoom && u.id !== S.me.id ? `<button type="button" class="pm" id="pv-wh">${icon('ear', 14)}${S.whisper === id ? 'Перестать шептать' : 'Шепнуть'}</button>` : ''}${rcCanAsk(u) && !S.rc ? `<button type="button" class="pm" data-rc="ask" data-uid="${u.id}">${icon('mouse', 14)}Попросить управление</button>` : S.rc?.peer === u.id ? `<button type="button" class="pm danger" data-rc="end">${icon('x', 14)}Закончить управление</button>` : ''}${u.id !== S.me.id ? `<button type="button" class="pm" id="pv-fav">${icon('star', 14)}${isFav(id) ? 'Из избранного' : 'В избранное'}</button>` : ''}</div>`, { pop: true });
   const wh = $('#pv-wh', menu); if (wh) wh.onclick = () => { closeMenu(); whisperTo(id); };
   const mi = modItems(u); if (mi.length) { const box = document.createElement('div'); box.className = 'pop-mod'; box.innerHTML = '<span class="lbl">Модерация</span>' + mi.map((x, i) => `<button type="button" class="pm${x.danger ? ' danger' : ''}" data-pm="${i}">${icon(x.icon, 14)}${esc(x.label)}</button>`).join(''); menu.appendChild(box); box.onclick = (e) => { const b = e.target.closest('[data-pm]'); if (!b) return; closeMenu(); mi[+b.dataset.pm].fn(); }; }
   const fv = $('#pv-fav', menu); if (fv) fv.onclick = () => { closeMenu(); toggleFav(u); };
@@ -1820,6 +1822,10 @@ async function appTab(body) {
     ${zv.overlay ? `<div class="group"><span class="lbl">Оверлей поверх игр</span>
       <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Список комнаты в углу экрана, пока вы в голосе. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div></div>
       <div class="seg2" id="ap-ovc">${[['tl', 'Слева сверху'], ['tr', 'Справа сверху'], ['bl', 'Слева снизу'], ['br', 'Справа снизу']].map(([v, t]) => `<button type="button" data-v="${v}" class="${(S.cfg.overlay?.corner || 'tl') === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>` : ''}
+    ${zv.rc ? `<div class="group"><span class="lbl">Удалённое управление</span>
+      <span class="hint">Друг в той же комнате или звонке может попросить управление вашим компьютером — на его трансляции кнопка «Управлять». Вы каждый раз решаете сами; прекратить — кнопкой «Прекратить» или трижды Esc.</span>
+      ${Object.keys(S.cfg.rcTrust || {}).length ? `<span class="lbl">Разрешено без вопроса</span><div class="ad-list">${Object.entries(S.cfg.rcTrust).map(([id, n]) => `<div class="ad-m"><span style="flex:1">${esc(user(id)?.name || n)}</span><button type="button" class="btn small" data-rcuntrust="${esc(id)}">Убрать</button></div>`).join('')}</div>` : ''}
+      <span class="hint">Игры и программы, запущенные от администратора, принимают управление, только если Созвон тоже запущен от администратора.</span></div>` : ''}
     <div class="group"><span class="lbl">Громкость участников</span>
       <div><button type="button" class="btn" id="ap-vol">Сбросить всем на 100%</button></div></div>
     <div class="group"><span class="lbl">Обновления</span>
@@ -1834,6 +1840,7 @@ async function appTab(body) {
     if (S.voiceRoom) dialog({ title: 'Сменить язык?', text: 'Приложение перезапустится, текущий разговор прервётся.', ok: 'Сменить', onOk: go });
     else go();
   };
+  body.querySelectorAll('[data-rcuntrust]').forEach((b) => { b.onclick = () => { const t = { ...(S.cfg.rcTrust || {}) }; delete t[b.dataset.rcuntrust]; saveCfg({ rcTrust: t }); appTab(body); }; });
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
   $('#upd-now').onclick = installNow;
   const setApp = (p) => saveCfg({ app: { ...(S.cfg.app || {}), ...p } });
@@ -1984,6 +1991,7 @@ net.on('welcome', (m) => {
   if (m.openRoom && room(m.openRoom)) S.sel = m.openRoom;
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
   if (S.voiceRoom) {
+    voice.graceUntil = Date.now() + 25000; clearTimeout(S.graceT); S.graceT = setTimeout(() => voice.sync(S.users), 26000);
     if (canUse(room(S.voiceRoom))) { net.send({ t: 'join_voice', room: S.voiceRoom, muted: S.muted, deaf: S.deaf }); sendState(); }
     else leaveVoice(true);
   }
@@ -2055,6 +2063,7 @@ net.on('presence', (m) => {
   const prev = new Map(S.users.map((u) => [u.id, u]));
   S.users = m.users;
   const mine = S.users.find((u) => u.id === S.me?.id); if (mine) S.role = mine.role || null;
+  if (S.rc && S.users.find((u) => u.id === S.rc.peer)?.voice !== S.voiceRoom) rcEnd(true, `${rcName(S.rc.peer)} вышел(а) — управление закончено`);
   if (S.voiceRoom && S.me) {
     for (const u of S.users) {
       if (u.id === S.me.id) continue;
@@ -2691,6 +2700,266 @@ net.on('wt', (m) => {
   renderWatch(); renderVpanel();
 });
 
+// ---------- удалённое управление: как AnyDesk, только внутри разговора и с согласия ----------
+// Управляющий видит экран через обычную трансляцию, а мышь и клавиши идут напрямую по каналу данных.
+// S.rc = { role: 'host' | 'ctl', peer, since, game, ownShare }
+const rcName = (id) => user(id)?.name || 'собеседник';
+function rcCanAsk(u) { return !!(u && u.id !== S.me?.id && S.voiceRoom && u.voice === S.voiceRoom && u.pc); }
+function rcAsk(uid) {
+  if (S.rc) return toast(S.rc.peer === uid ? 'Управление уже идёт' : 'Сначала закончите текущее управление', 'warn');
+  if (!rcCanAsk(user(uid))) return toast('Управлять можно только компьютером, и только если вы в одной комнате или звонке', 'warn');
+  S.rcPending = uid;
+  voice.rcSend(uid, { t: 'req' });
+  toast(`Ждём, когда ${rcName(uid)} разрешит управление…`, 'info', null, 8000);
+  clearTimeout(S.rcPendingT); S.rcPendingT = setTimeout(() => { if (S.rcPending === uid) { S.rcPending = null; toast(`${rcName(uid)} не ответил(а)`, 'warn'); } }, 45000);
+}
+voice.onRc = (from, m) => {
+  if (!m || typeof m !== 'object') return;
+  // мы — тот, кем управляют
+  if (m.t === 'req') return rcIncoming(from);
+  if (m.t === 'stop') { if (S.rc?.peer === from) rcEnd(true, S.rc.role === 'host' ? `${rcName(from)} закончил(а) управление` : `${rcName(from)} прекратил(а) управление`); return; }
+  if (S.rc?.role === 'host' && S.rc.peer === from && ['m', 'r', 'b', 'w', 'k', 'u', 'up'].includes(m.t)) { zv.rc?.input(m); return; }
+  // мы — управляющий
+  if (m.t === 'ok' && S.rcPending === from) { S.rcPending = null; clearTimeout(S.rcPendingT); rcCtlStart(from); return; }
+  if (m.t === 'no' && S.rcPending === from) {
+    S.rcPending = null; clearTimeout(S.rcPendingT);
+    toast(m.why === 'busy' ? `${rcName(from)} уже управляет кто-то другой` : m.why === 'mobile' ? 'Телефоном управлять нельзя — только компьютером' : `${rcName(from)} не разрешил(а) управление`, 'warn');
+  }
+};
+function rcIncoming(from) {
+  const u = user(from);
+  if (!u || u.voice !== S.voiceRoom) return;
+  if (MOBILE || !zv.rc) return voice.rcSend(from, { t: 'no', why: 'mobile' });
+  if (S.rc) return voice.rcSend(from, { t: 'no', why: 'busy' });
+  if ((S.cfg.rcTrust || {})[from]) { toast(`${u.name} управляет вашим компьютером — вы разрешили это заранее`, 'warn', null, 6000); return rcHostStart(from); }
+  sounds.message();
+  let answered = false;
+  const close = openModal(`<div class="dlg" role="alertdialog" aria-label="Запрос на управление">
+    <span class="dlg-ico warn">${icon('mouse', 22)}</span>
+    <h3>${esc(u.name)} просит управление вашим компьютером</h3>
+    <p>Он увидит ваш экран и сможет двигать мышь и нажимать клавиши. По краю экрана будет красная рамка. Прекратить можно в любой момент — кнопкой в Созвоне или трижды нажав Esc.</p>
+    <label class="chk"><input type="checkbox" id="rc-trust"> Разрешать ${esc(u.name)} без вопроса</label>
+    <div class="dlg-btns"><button type="button" class="btn" id="rc-no">Отказать</button><button type="button" class="btn primary" id="rc-yes">Разрешить</button></div></div>`,
+  { onClose: () => { if (!answered) voice.rcSend(from, { t: 'no' }); } });
+  $('#rc-no').onclick = () => close();
+  $('#rc-yes').onclick = () => {
+    answered = true;
+    if ($('#rc-trust').checked) saveCfg({ rcTrust: { ...(S.cfg.rcTrust || {}), [from]: u.name } });
+    close(); rcHostStart(from);
+  };
+}
+async function rcHostStart(from) {
+  // нужен экран, а не окно: им и будем управлять
+  let ownShare = false;
+  if (!S.share || S.share.movie || !String(S.share.src || '').startsWith('screen')) {
+    let screens = [];
+    try { screens = (await zv.screen.sources()).filter((x) => x.screen); } catch { /* */ }
+    if (!screens.length) { voice.rcSend(from, { t: 'no' }); return toast('Не нашёл экран для показа', 'warn'); }
+    const src = screens.length === 1 ? screens[0] : await rcPickScreen(screens);
+    if (!src) { voice.rcSend(from, { t: 'no' }); return; }
+    if (S.share) stopShare(true);
+    await startShare(src.id, true, 'rc');
+    if (!S.share) { voice.rcSend(from, { t: 'no' }); return; }
+    ownShare = true;
+  }
+  if (!user(from) || user(from).voice !== S.voiceRoom) { if (ownShare) stopShare(); return; }
+  await zv.rc.start(S.share.src, rcName(from));
+  S.rc = { role: 'host', peer: from, since: Date.now(), ownShare };
+  voice.rcSend(from, { t: 'ok' });
+  renderAll();
+}
+function rcPickScreen(screens) {
+  return new Promise((res) => {
+    let done = false;
+    const close = openModal(`<div class="dlg"><h2>${icon('screen', 18)}Каким экраном дать управлять?</h2>
+      <div class="rc-screens">${screens.map((x, i) => `<button type="button" class="rc-scr" data-i="${i}">${x.thumb ? `<img src="${x.thumb}" alt="">` : ''}<span>${esc(x.name)}</span></button>`).join('')}</div>
+      <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button></div></div>`, { onClose: () => { if (!done) res(null); } });
+    document.querySelector('.rc-screens').onclick = (e) => { const b = e.target.closest('[data-i]'); if (!b) return; done = true; close(); res(screens[+b.dataset.i]); };
+  });
+}
+function rcCtlStart(from) {
+  S.rc = { role: 'ctl', peer: from, since: Date.now(), game: false };
+  toast(`Вы управляете компьютером ${rcName(from)}. ${MOBILE ? 'Водите пальцем как по тачпаду' : 'Щёлкните по экрану, чтобы начать'}`, 'ok', null, 6000);
+  const tryOpen = (n) => {
+    if (S.rc?.peer !== from) return;
+    if (user(from)?.screen) { if (S.watch !== from) openWatch(from); else rcAttach(); }
+    else if (n < 40) setTimeout(() => tryOpen(n + 1), 250);
+  };
+  tryOpen(0);
+  renderAll();
+}
+function rcEnd(remote, msg) {
+  const r = S.rc; if (!r) return;
+  S.rc = null;
+  if (!remote) voice.rcSend(r.peer, { t: 'stop' });
+  if (r.role === 'host') { zv.rc?.stop(); if (r.ownShare) stopShare(true); }
+  else { rcDetach(); }
+  toast(msg || 'Управление закончено');
+  renderAll();
+}
+zv.rc?.onAbort(() => { if (S.rc?.role === 'host') rcEnd(false, 'Вы прекратили управление (трижды Esc)'); });
+
+// кнопка в полосе трансляции
+function rcBtn(uid) {
+  if (S.rc?.role === 'ctl' && S.rc.peer === uid) {
+    return `<span class="rc-bar">${MOBILE ? '' : `<button type="button" class="btn small${S.rc.game ? ' on' : ''}" data-rc="game" title="Мышь захватывается целиком — для игр. Выйти — Esc">${icon('gamepad', 14)}Игра</button>`}
+      <button type="button" class="btn small danger-t" data-rc="end">${icon('x', 14)}Отпустить</button></span>`;
+  }
+  if (S.rc || !rcCanAsk(user(uid))) return '';
+  return `<button type="button" class="btn small" data-rc="ask" data-uid="${uid}" title="Попросить управление мышью и клавиатурой">${icon('mouse', 14)}Управлять</button>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-rc]'); if (!b) return;
+  const a = b.dataset.rc;
+  if (b.closest('#menu')) closeMenu();
+  if (a === 'ask') rcAsk(b.dataset.uid);
+  else if (a === 'end' || a === 'hstop') rcEnd(false);
+  else if (a === 'game') rcGame(!S.rc?.game);
+  else if (a === 'kb') rcKeyboard();
+  else if (a.startsWith('key:')) rcTapKeys(a.slice(4).split('+'));
+});
+function refreshRcBtns() { const bar = document.querySelector('#screen .scr-bar [data-rcslot]'); if (bar && S.watch) bar.innerHTML = rcBtn(S.watch); }
+
+// ---- управляющий: перехват мыши и клавиатуры над картинкой ----
+const rcSend = (m, fast) => { if (S.rc?.role === 'ctl') voice.rcSend(S.rc.peer, m, fast); };
+function rcVideoPoint(v, e) {
+  // где картинка внутри <video> с полями (object-fit: contain)
+  const r = v.getBoundingClientRect(), vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const k = Math.min(r.width / vw, r.height / vh), w = vw * k, h = vh * k;
+  const x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+  return { x, y, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1 };
+}
+let rcRaf = 0, rcMove = null;
+function rcAttach() {
+  const v = $('#scr-video'), box = $('#screen');
+  if (!v || !box || S.rc?.role !== 'ctl' || box.querySelector('.rc-layer')) return;
+  refreshRcBtns();
+  const layer = document.createElement('div');
+  layer.className = 'rc-layer'; layer.tabIndex = 0;
+  layer.setAttribute('aria-label', `Экран ${rcName(S.rc.peer)} — управление`);
+  box.appendChild(layer);
+  if (MOBILE) { rcTouch(layer, box); return; }
+  const flushMove = () => { rcRaf = 0; if (rcMove) { rcSend(rcMove, true); rcMove = null; } };
+  layer.addEventListener('pointermove', (e) => {
+    if (S.rc?.game && document.pointerLockElement === layer) { rcSend({ t: 'r', x: e.movementX, y: e.movementY }, true); return; }
+    const p = rcVideoPoint(v, e); if (!p.inside) return;
+    rcMove = { t: 'm', x: p.x, y: p.y };
+    if (!rcRaf) rcRaf = requestAnimationFrame(flushMove);
+  });
+  layer.addEventListener('pointerdown', (e) => {
+    layer.focus({ preventScroll: true });
+    if (S.rc?.game && document.pointerLockElement !== layer) { layer.requestPointerLock?.({ unadjustedMovement: true })?.catch?.(() => layer.requestPointerLock()); }
+    if (!S.rc?.game) { const p = rcVideoPoint(v, e); if (!p.inside) return; rcSend({ t: 'm', x: p.x, y: p.y }); }
+    rcSend({ t: 'b', b: e.button === 2 ? 2 : e.button === 1 ? 1 : 0, d: true });
+    e.preventDefault();
+  });
+  layer.addEventListener('pointerup', (e) => { rcSend({ t: 'b', b: e.button === 2 ? 2 : e.button === 1 ? 1 : 0, d: false }); e.preventDefault(); });
+  layer.addEventListener('contextmenu', (e) => e.preventDefault());
+  layer.addEventListener('dblclick', (e) => { e.stopPropagation(); e.preventDefault(); });
+  layer.addEventListener('wheel', (e) => { e.preventDefault(); const k = e.deltaMode === 1 ? 40 : 1; rcSend({ t: 'w', y: Math.round(-e.deltaY * k * 1.2), x: Math.round(e.deltaX * k * 1.2) }); }, { passive: false });
+  const key = (d) => (e) => {
+    if (document.activeElement !== layer && document.pointerLockElement !== layer) return;
+    if (e.code === 'Escape' && S.rc?.game && d) return; // Esc в игровом режиме отпускает мышь
+    e.preventDefault(); e.stopPropagation();
+    if (d && e.repeat && !['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].includes(e.code)) return;
+    rcSend({ t: 'k', c: e.code, d });
+  };
+  S.rcKeys = { down: key(true), up: key(false), blur: () => rcSend({ t: 'up' }) };
+  window.addEventListener('keydown', S.rcKeys.down, true);
+  window.addEventListener('keyup', S.rcKeys.up, true);
+  layer.addEventListener('blur', S.rcKeys.blur);
+  document.addEventListener('pointerlockchange', rcLockChange);
+  layer.focus({ preventScroll: true });
+}
+function rcLockChange() { if (S.rc?.role === 'ctl' && S.rc.game && !document.pointerLockElement) { S.rc.game = false; rcSend({ t: 'up' }); refreshRcBtns(); } }
+function rcGame(on) {
+  if (S.rc?.role !== 'ctl') return;
+  S.rc.game = on;
+  const layer = $('#screen .rc-layer');
+  if (on && layer) { layer.requestPointerLock?.({ unadjustedMovement: true })?.catch?.(() => layer.requestPointerLock()); toast('Игровой режим: мышь у собеседника, чтобы выйти — Esc', 'info'); }
+  if (!on && document.pointerLockElement) document.exitPointerLock();
+  refreshRcBtns();
+}
+function rcDetach() {
+  if (S.rcKeys) {
+    window.removeEventListener('keydown', S.rcKeys.down, true);
+    window.removeEventListener('keyup', S.rcKeys.up, true);
+    S.rcKeys = null;
+  }
+  document.removeEventListener('pointerlockchange', rcLockChange);
+  if (document.pointerLockElement) document.exitPointerLock();
+  document.querySelector('#screen .rc-layer')?.remove();
+  document.querySelector('#screen .rc-keys')?.remove();
+  refreshRcBtns();
+}
+
+// ---- телефон: экран как тачпад + клавиатура и особые клавиши ----
+function rcTouch(layer, box) {
+  const keys = document.createElement('div');
+  keys.className = 'rc-keys';
+  keys.innerHTML = `<button type="button" class="btn small" data-rc="kb">${icon('keyboard', 15)}</button>
+    ${[['Escape', 'Esc'], ['Tab', 'Tab'], ['MetaLeft', 'Win'], ['Enter', '⏎'], ['Backspace', '⌫'], ['ArrowLeft', '←'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowRight', '→'], ['AltLeft+Tab', 'Alt+Tab'], ['ControlLeft+KeyC', 'Ctrl+C'], ['ControlLeft+KeyV', 'Ctrl+V'], ['ControlLeft+KeyZ', 'Ctrl+Z']].map(([k, t]) => `<button type="button" class="btn small" data-rc="key:${k}">${t}</button>`).join('')}
+    <input class="rc-kbin" id="rc-kbin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Набор текста на компьютере">`;
+  box.appendChild(keys);
+  const inp = $('#rc-kbin');
+  inp.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'deleteContentBackward') { e.preventDefault(); rcTapKeys(['Backspace']); }
+    else if (e.inputType === 'insertLineBreak') { e.preventDefault(); rcTapKeys(['Enter']); }
+  });
+  inp.addEventListener('input', () => { if (inp.value) { rcSend({ t: 'u', s: inp.value }); inp.value = ''; } });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rcTapKeys(['Enter']); } });
+  // жесты: один палец — курсор, касание — щелчок, долгое — правый, два пальца — прокрутка
+  let t0 = null, last = null, moved = 0, two = false, longT = 0, dragging = false, lastTap = 0;
+  layer.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const t = e.touches;
+    two = t.length >= 2;
+    last = { x: t[0].clientX, y: t[0].clientY, y2: two ? (t[0].clientY + t[1].clientY) / 2 : 0 };
+    t0 = Date.now(); moved = 0;
+    clearTimeout(longT);
+    if (!two) {
+      // двойное касание с удержанием — перетаскивание
+      if (Date.now() - lastTap < 300) { dragging = true; rcSend({ t: 'b', b: 0, d: true }); }
+      longT = setTimeout(() => { if (moved < 10 && !dragging) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); navigator.vibrate?.(20); t0 = 0; } }, 550);
+    }
+  }, { passive: false });
+  layer.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    const t = e.touches; if (!last) return;
+    if (t.length >= 2) {
+      const y2 = (t[0].clientY + t[1].clientY) / 2;
+      const dy = y2 - (last.y2 || y2); last.y2 = y2;
+      if (Math.abs(dy) > 1) rcSend({ t: 'w', y: Math.round(dy * 6) });
+      moved += Math.abs(dy); return;
+    }
+    const dx = t[0].clientX - last.x, dy = t[0].clientY - last.y;
+    last.x = t[0].clientX; last.y = t[0].clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    const acc = 1.6 + Math.min(2.4, Math.hypot(dx, dy) / 8); // быстрее ведёшь — дальше едет
+    rcSend({ t: 'r', x: Math.round(dx * acc), y: Math.round(dy * acc) }, true);
+  }, { passive: false });
+  layer.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    clearTimeout(longT);
+    if (e.touches.length) return;
+    if (dragging) { dragging = false; rcSend({ t: 'b', b: 0, d: false }); lastTap = 0; return; }
+    if (t0 && !two && moved < 10 && Date.now() - t0 < 300) { rcSend({ t: 'b', b: 0, d: true }); rcSend({ t: 'b', b: 0, d: false }); lastTap = Date.now(); }
+    if (two && moved < 10 && Date.now() - t0 < 300) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); }
+    last = null; two = false;
+  }, { passive: false });
+}
+function rcKeyboard() { const i = $('#rc-kbin'); if (!i) return; i.focus(); }
+function rcTapKeys(codes) {
+  for (const c of codes) rcSend({ t: 'k', c, d: true });
+  for (const c of [...codes].reverse()) rcSend({ t: 'k', c, d: false });
+}
+
+// у того, кем управляют: полоса «Вами управляет … · Прекратить»
+function rcHostBar() {
+  if (S.rc?.role !== 'host') return '';
+  return `<div class="rc-host">${icon('mouse', 15)}<span>Компьютером управляет <b>${esc(rcName(S.rc.peer))}</b></span><button type="button" class="btn small danger" data-rc="hstop">Прекратить</button></div>`;
+}
+
 // ---------- клип: записать смешной момент из фильма или трансляции вместе с голосами ----------
 const CLIP_MAX = 180;
 function clipBtn() {
@@ -3168,6 +3437,7 @@ function wireStatic() {
 const SHARE_Q = {
   detail: { w: 1920, h: 1080, fps: 30, kbps: 4500, motion: false, t: 'Чётко', d: '1080p · 30 к/с — текст, код, документы' },
   motion: { w: 1280, h: 720, fps: 60, kbps: 6000, motion: true, t: 'Плавно', d: '720p · 60 к/с — игры и видео' },
+  rc: { w: 1920, h: 1080, fps: 60, kbps: 9000, motion: true, hidden: true },
 };
 async function openSharePicker() {
   if (!S.voiceRoom) { toast('Сначала войдите в комнату', 'warn'); return; }
@@ -3181,7 +3451,7 @@ async function openSharePicker() {
     <div class="picker-head"><h3>Показать экран</h3>
       <div class="seg2" id="sp-tab"><button type="button" data-v="screen" class="sel">Экран целиком</button><button type="button" data-v="window">Окно</button></div></div>
     <div class="sp-grid" id="sp-grid"></div>
-    <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
+    <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).filter(([, v]) => !v.hidden).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
     <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Созвона в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Созвона — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
     <span class="hint">${S.cfg.audio.route === 'relay' ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
     <div class="dlg-btns"><button type="button" class="btn" id="sp-cancel">Отмена</button><button type="button" class="btn primary" id="sp-go" disabled>${icon('screen', 16)}Начать трансляцию</button></div>
@@ -3238,13 +3508,14 @@ async function startShare(sourceId, withAudio, qk) {
   video.contentHint = q.motion ? 'motion' : 'detail';
   try { await video.applyConstraints({ width: { max: q.w }, height: { max: q.h }, frameRate: { max: q.fps } }); } catch { /* */ }
   video.onended = () => stopShare();
-  S.share = { stream, q: qk };
+  S.share = { stream, q: qk, src: sourceId };
   voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: q.fps, kbps: q.kbps, motion: q.motion });
   sendState(); renderAll();
-  toast('Трансляция началась. Друзья увидят кнопку «Смотреть» на вашей плитке', 'ok');
+  if (qk !== 'rc') toast('Трансляция началась. Друзья увидят кнопку «Смотреть» на вашей плитке', 'ok');
 }
 function stopShare(silent) {
   if (!S.share) return;
+  if (S.rc?.role === 'host') { S.rc.ownShare = false; rcEnd(false); }
   if (S.share.movie) { wtSend('stop'); stopMovie(silent); return; }
   S.share.stream.getTracks().forEach((t) => t.stop());
   S.share = null;
@@ -3269,7 +3540,7 @@ function openWatch(uid) {
       <span class="scr-info" id="scr-info"></span>
       <span class="scr-vol" title="Громкость звука трансляции">${icon('volume', 15)}<input type="range" id="scr-vol" min="0" max="100" step="5" value="${sv}" style="--p:${sv}%" aria-label="Громкость трансляции"></span>
       <select class="scr-q" id="scr-q" title="Качество трансляции для вас — у остальных своё" aria-label="Качество">${[['auto', 'Авто'], ['high', 'Максимум'], ['mid', 'Среднее'], ['low', 'Экономно']].map(([v, t]) => `<option value="${v}"${(S.cfg.watchQ || 'auto') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
-      ${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}
+      <span data-rcslot>${rcBtn(uid)}</span>${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}
       <button type="button" class="icon-btn" id="scr-full" title="Во весь экран (двойной щелчок)">${icon('expand', 17)}</button>
       <button type="button" class="icon-btn" id="scr-close" title="Перестать смотреть">${icon('x', 18)}</button>
     </div>`;
@@ -3284,12 +3555,14 @@ function openWatch(uid) {
   $('#scr-close').onclick = () => { closeWatch(); renderStage(); };
   $('#scr-q').onchange = (e) => { saveCfg({ watchQ: e.target.value }); voice.setWatchQ(e.target.value); };
   camFloats(el);
+  if (S.rc?.role === 'ctl' && S.rc.peer === uid) rcAttach();
   $('#scr-vol').oninput = (e) => { const x = +e.target.value; e.target.style.setProperty('--p', `${x}%`); voice.setScreenVol(x / 100); };
   renderStage();
 }
 function closeWatch() {
   if (!S.watch) return;
   clipStop();
+  if (S.rc?.role === 'ctl') rcEnd(false);
   voice.unwatch();
   S.watch = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -3379,6 +3652,21 @@ async function runTest(T) {
       if (T.features === 'board') boardMenu($('#vt-sb'));
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
+    }
+    if (T.features === 'rc') {
+      if (T.showcase === 'b') { for (let i = 0; i < 40 && !$('#rc-yes'); i++) await sleep(250); $('#rc-yes')?.click(); for (let i = 0; i < 80 && !$('.rc-scr'); i++) await sleep(150); $('.rc-scr')?.click(); await sleep(7000); await zv.test.shot(T.shot.replace(/\.png$/, '-rc.png')); }
+      else {
+        await sleep(3000); rcAsk('testBBBBBB01'); for (let i = 0; i < 60 && !$('#screen .rc-layer'); i++) await sleep(250); await sleep(1500);
+        const layer = $('#screen .rc-layer'); console.log('rc layer', !!layer, JSON.stringify(S.rc), voice.rcDirect('testBBBBBB01'));
+        if (layer) {
+          const r = layer.getBoundingClientRect();
+          for (let i = 0; i < 30; i++) { layer.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 50 + i * 5, clientY: r.top + 80 + i * 3, bubbles: true })); await sleep(16); }
+          layer.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 200, clientY: r.top + 150, button: 0, bubbles: true }));
+          layer.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 200, clientY: r.top + 150, button: 0, bubbles: true }));
+          layer.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', key: 'a', bubbles: true })); window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', key: 'a', bubbles: true }));
+        }
+        await sleep(800); await zv.test.shot(T.shot.replace(/\.png$/, '-rc.png'));
+      }
     }
     if (T.features === 'ytclip' && T.showcase === 'a') {
       await sleep(2500); net.send({ t: 'wt', act: 'set', kind: 'yt', vid: 'aqz-KE-bpKQ', name: 'YouTube' });

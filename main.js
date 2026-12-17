@@ -61,6 +61,101 @@ async function ytSigned() {
   const c = await session.defaultSession.cookies.get({ domain: '.youtube.com' }).catch(() => []);
   return c.some((x) => x.name === 'LOGIN_INFO' || x.name === 'SAPISID');
 }
+// ---------- удалённое управление: этот компьютер управляется собеседником ----------
+// Помощник на C# (через PowerShell) нажимает клавиши и двигает мышь; рамка на экране показывает, что идёт управление.
+const RC_SCAN = {
+  Escape: [1], Digit1: [2], Digit2: [3], Digit3: [4], Digit4: [5], Digit5: [6], Digit6: [7], Digit7: [8], Digit8: [9], Digit9: [10], Digit0: [11], Minus: [12], Equal: [13], Backspace: [14], Tab: [15],
+  KeyQ: [16], KeyW: [17], KeyE: [18], KeyR: [19], KeyT: [20], KeyY: [21], KeyU: [22], KeyI: [23], KeyO: [24], KeyP: [25], BracketLeft: [26], BracketRight: [27], Enter: [28], ControlLeft: [29],
+  KeyA: [30], KeyS: [31], KeyD: [32], KeyF: [33], KeyG: [34], KeyH: [35], KeyJ: [36], KeyK: [37], KeyL: [38], Semicolon: [39], Quote: [40], Backquote: [41], ShiftLeft: [42], Backslash: [43],
+  KeyZ: [44], KeyX: [45], KeyC: [46], KeyV: [47], KeyB: [48], KeyN: [49], KeyM: [50], Comma: [51], Period: [52], Slash: [53], ShiftRight: [54], NumpadMultiply: [55], AltLeft: [56], Space: [57], CapsLock: [58],
+  F1: [59], F2: [60], F3: [61], F4: [62], F5: [63], F6: [64], F7: [65], F8: [66], F9: [67], F10: [68], NumLock: [69], ScrollLock: [70],
+  Numpad7: [71], Numpad8: [72], Numpad9: [73], NumpadSubtract: [74], Numpad4: [75], Numpad5: [76], Numpad6: [77], NumpadAdd: [78], Numpad1: [79], Numpad2: [80], Numpad3: [81], Numpad0: [82], NumpadDecimal: [83],
+  IntlBackslash: [86], F11: [87], F12: [88],
+  NumpadEnter: [28, 1], ControlRight: [29, 1], NumpadDivide: [53, 1], PrintScreen: [55, 1], AltRight: [56, 1], Home: [71, 1], ArrowUp: [72, 1], PageUp: [73, 1], ArrowLeft: [75, 1], ArrowRight: [77, 1],
+  End: [79, 1], ArrowDown: [80, 1], PageDown: [81, 1], Insert: [82, 1], Delete: [83, 1], MetaLeft: [91, 1], MetaRight: [92, 1], ContextMenu: [93, 1],
+};
+const RC_VK = { Pause: 0x13, MediaPlayPause: 0xB3, MediaTrackNext: 0xB0, MediaTrackPrevious: 0xB1, AudioVolumeUp: 0xAF, AudioVolumeDown: 0xAE, AudioVolumeMute: 0xAD };
+let rcTestLog = [];
+let rcProc = null, rcRect = null, rcFrame = null, rcOn = false, rcDown = new Set(), rcEsc = [];
+function rcHelper() {
+  if (rcProc && !rcProc.killed) return rcProc;
+  const src = fs.readFileSync(path.join(__dirname, 'rc-input.cs'), 'utf8');
+  const ps = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n${src}\n'@; [ZvIn]::Run()`;
+  rcProc = require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '';
+  rcProc.stdout.on('data', (d) => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (line === 'ESC' && rcOn) {
+        const now = Date.now(); rcEsc = rcEsc.filter((t) => now - t < 1500); rcEsc.push(now);
+        if (rcEsc.length >= 3) { rcEsc = []; send('rc:abort', {}); rcStop(); }
+      }
+    }
+  });
+  rcProc.stderr.on('data', (d) => console.warn('[rc]', d.toString().slice(0, 300)));
+  rcProc.on('exit', () => { rcProc = null; });
+  return rcProc;
+}
+const rcWrite = (s) => { try { rcHelper().stdin.write(s + '\n'); } catch { /* */ } };
+function rcReleaseAll() {
+  for (const k of rcDown) { const [t, ...a] = k.split(':'); if (t === 'K') rcWrite(`K ${a[0]} ${a[1]} 0`); else if (t === 'B') rcWrite(`B ${a[0]} 0`); else if (t === 'V') rcWrite(`V ${a[0]} 0`); }
+  rcDown.clear();
+}
+function rcStop() {
+  rcReleaseAll();
+  rcOn = false; rcRect = null;
+  if (rcFrame && !rcFrame.isDestroyed()) rcFrame.close();
+  rcFrame = null;
+}
+function wireRemote() {
+  ipcMain.handle('rc:start', async (_e, { sourceId, name }) => {
+    let disp = screen.getPrimaryDisplay();
+    try {
+      const all = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      const src = all.find((x) => x.id === sourceId);
+      const d = src && screen.getAllDisplays().find((x) => String(x.id) === String(src.display_id));
+      if (d) disp = d;
+    } catch { /* */ }
+    const r = screen.dipToScreenRect(null, disp.bounds);
+    rcRect = `${Math.round(r.x)} ${Math.round(r.y)} ${Math.round(r.width)} ${Math.round(r.height)}`;
+    if (!TEST) rcHelper();
+    rcOn = true; rcEsc = [];
+    // рамка: видно, что компьютером управляют, и как это прекратить
+    if (rcFrame && !rcFrame.isDestroyed()) rcFrame.close();
+    rcFrame = new BrowserWindow({ ...disp.bounds, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false,
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    rcFrame.setAlwaysOnTop(true, 'screen-saver');
+    rcFrame.setIgnoreMouseEvents(true);
+    const who = String(name || '').replace(/[<>&"]/g, '').slice(0, 40);
+    rcFrame.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><body style="margin:0;height:100vh;box-sizing:border-box;border:3px solid #ff5a4e;font:600 13px system-ui,sans-serif;overflow:hidden">
+      <div style="position:absolute;top:0;left:50%;transform:translateX(-50%);background:#ff5a4e;color:#fff;padding:4px 14px;border-radius:0 0 10px 10px">${T('Компьютером управляет')} ${who} · ${T('трижды Esc — прекратить')}</div></body></html>`));
+    rcFrame.once('ready-to-show', () => rcFrame?.showInactive());
+    return true;
+  });
+  ipcMain.handle('rc:stop', () => { rcStop(); return true; });
+  ipcMain.on('rc:input', (_e, m) => {
+    if (!rcOn || !m || typeof m !== 'object') return;
+    if (TEST) { rcTestLog.push(m.t); if (rcTestLog.length % 20 === 1) console.log('[rc-test]', rcTestLog.length, m.t, JSON.stringify(m)); return; } // в тестах настоящую мышь не трогаем
+    const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+v || 0)));
+    switch (m.t) {
+      case 'm': if (rcRect) rcWrite(`M ${Math.max(0, Math.min(1, +m.x || 0)).toFixed(5)} ${Math.max(0, Math.min(1, +m.y || 0)).toFixed(5)} ${rcRect}`); break;
+      case 'r': rcWrite(`R ${n(m.x, -2000, 2000)} ${n(m.y, -2000, 2000)}`); break;
+      case 'b': { const b = n(m.b, 0, 2); rcWrite(`B ${b} ${m.d ? 1 : 0}`); if (m.d) rcDown.add(`B:${b}`); else rcDown.delete(`B:${b}`); break; }
+      case 'w': rcWrite(`W ${n(m.y, -1200, 1200)} 0`); if (m.x) rcWrite(`W ${n(m.x, -1200, 1200)} 1`); break;
+      case 'k': {
+        const sc = RC_SCAN[m.c];
+        if (sc) { rcWrite(`K ${sc[0]} ${sc[1] ? 1 : 0} ${m.d ? 1 : 0}`); if (m.d) rcDown.add(`K:${sc[0]}:${sc[1] ? 1 : 0}`); else rcDown.delete(`K:${sc[0]}:${sc[1] ? 1 : 0}`); }
+        else if (RC_VK[m.c]) { rcWrite(`V ${RC_VK[m.c]} ${m.d ? 1 : 0}`); if (m.d) rcDown.add(`V:${RC_VK[m.c]}`); else rcDown.delete(`V:${RC_VK[m.c]}`); }
+        break;
+      }
+      case 'u': if (typeof m.s === 'string' && m.s.length <= 500) rcWrite(`U ${Buffer.from(m.s, 'utf8').toString('base64')}`); break;
+      case 'up': rcReleaseAll(); break; // управляющий ушёл со страницы — отпустить всё зажатое
+    }
+  });
+  app.on('before-quit', () => { rcStop(); try { rcProc?.kill(); } catch { /* */ } });
+}
 function wireYouTube() {
   ipcMain.handle('yt:status', () => ytSigned());
   ipcMain.handle('yt:login', () => new Promise((resolve) => {
@@ -550,6 +645,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     wireIpc();
     wireOverlay();
     wireYouTube();
+    wireRemote();
     createWindow();
     if (!TEST) createTray();
   });

@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('zv', {
   onDownload: (cb) => on('dl', cb),
   attention: () => ipcRenderer.send('win:attention'),
   idle: () => ipcRenderer.invoke('idle:get'),
+  rc: {
+    start: (sourceId, name) => ipcRenderer.invoke('rc:start', { sourceId, name }),
+    stop: () => ipcRenderer.invoke('rc:stop'),
+    input: (m) => ipcRenderer.send('rc:input', m),
+    onAbort: (cb) => on('rc:abort', cb),
+  },
   yt: { status: () => ipcRenderer.invoke('yt:status'), login: () => ipcRenderer.invoke('yt:login'), logout: () => ipcRenderer.invoke('yt:logout') },
   overlay: {
     set: (on, corner) => ipcRenderer.send('ovl:set', { on, corner }),
