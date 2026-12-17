@@ -76,7 +76,7 @@
     return many;
   }
 
-  const SKIP = '.mt, .mh b, .reply-q, .fwd b, code, pre, textarea, script, style, [data-nt]';
+  const SKIP = '.poll-q, .poll-o span, .evt b, .res > div > span, .menu-head b, .asset b, .mt, .mh b, .reply-q, .fwd b, code, pre, textarea, script, style, [data-nt]';
   const SKIP_ATTR = '.mt, .mh b, .reply-q, [data-nt]'; // подсказку в поле ввода переводим, текст в нём — нет
   const ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
   function skip(el) { return !!el && !!el.closest(SKIP) && !el.closest('.edited'); }

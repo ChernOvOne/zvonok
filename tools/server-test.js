@@ -325,6 +325,144 @@ function client(id, name, p = pass, extra = {}) {
   check(!(await guest.wait((m) => m.t === 'history' && m.room === gid)).denied, 'убрать другого может только создатель');
   back.send({ t: 'group_update', room: gid, remove: 'memberMMMM' });
   check(!!(await back.wait((m) => m.t === 'dms' && !m.dms.some((d) => d.id === gid))), 'выйти из группы');
+  // ---------- 0.6: статусы, закрепы, поиск, опросы, события, эмодзи, звуки, шёпот, просмотр ----------
+  {
+    const x = await client('featXXXXXX', 'Икс', iu.k, { secret: 'secret-featx-123456789' });
+    const wx = await x.wait((m) => m.t === 'welcome');
+    check(Array.isArray(wx.events) && Array.isArray(wx.emoji) && Array.isArray(wx.sounds), 'welcome: события, эмодзи и звуки');
+    const y = await client('featYYYYYY', 'Игрек', iu.k, { secret: 'secret-featy-123456789' });
+    await y.wait((m) => m.t === 'welcome');
+    x.send({ t: 'status', mode: 'dnd', text: 'Играю в CS' });
+    const ps = await y.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'featXXXXXX' && u.mode === 'dnd'));
+    check(ps.users.find((u) => u.id === 'featXXXXXX').stext === 'Играю в CS', 'статус «не беспокоить» и текст видны другим');
+    x.send({ t: 'status', mode: 'bogus' });
+    check(!!(await y.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'featXXXXXX' && u.mode === null))), 'неизвестный режим сбрасывается');
+    // опрос
+    x.send({ t: 'msg', room: 'general', poll: { q: 'Во сколько играем?', opts: ['20', '21', ''], multi: false } });
+    const pm = await y.wait((m) => m.t === 'msg' && m.m.poll);
+    check(pm.m.poll.opts.length === 2 && pm.m.poll.q === 'Во сколько играем?', 'опрос: пустые варианты отброшены');
+    x.send({ t: 'msg', room: 'general', poll: { q: 'один?', opts: ['а'] } });
+    y.send({ t: 'vote', room: 'general', id: pm.m.id, opt: 0 });
+    let pv = await x.wait((m) => m.t === 'poll' && m.id === pm.m.id);
+    check(pv.poll.opts[0].v.includes('featYYYYYY'), 'голос засчитан');
+    y.send({ t: 'vote', room: 'general', id: pm.m.id, opt: 1 });
+    pv = await x.wait((m) => m.t === 'poll' && m.id === pm.m.id);
+    check(!pv.poll.opts[0].v.length && pv.poll.opts[1].v.includes('featYYYYYY'), 'один вариант: голос переносится');
+    // закреп и поиск
+    y.send({ t: 'pin', room: 'general', id: pm.m.id, on: true });
+    check(!!(await x.wait((m) => m.t === 'pin' && m.id === pm.m.id && m.pin)), 'сообщение закреплено');
+    x.send({ t: 'pins', room: 'general' });
+    check((await x.wait((m) => m.t === 'pins')).msgs.some((z) => z.id === pm.m.id), 'список закреплённых');
+    x.send({ t: 'msg', room: 'general', text: 'Уникальная фраза для поиска' });
+    await y.wait((m) => m.t === 'msg' && m.m.text === 'Уникальная фраза для поиска');
+    y.send({ t: 'search', q: 'УНИКАЛЬНАЯ фраза' });
+    const sr0 = await y.wait((m) => m.t === 'search');
+    check(sr0.results.length === 1 && sr0.results[0].room === 'general', 'поиск по всем комнатам находит сообщение');
+    y.send({ t: 'search', q: 'во сколько', room: 'games' });
+    check(!(await y.wait((m) => m.t === 'search')).results.length, 'поиск в другой комнате — пусто');
+    // события
+    x.send({ t: 'event_create', title: 'Катка', ts: Date.now() + 3600e3, room: 'general' });
+    const ev1 = await y.wait((m) => m.t === 'events' && m.events.some((e) => e.title === 'Катка'));
+    const evId = ev1.events.find((e) => e.title === 'Катка').id;
+    check(ev1.events.find((e) => e.id === evId).going.includes('featXXXXXX'), 'событие создано, автор идёт');
+    y.send({ t: 'event_go', id: evId });
+    check(!!(await x.wait((m) => m.t === 'events' && m.events.find((e) => e.id === evId)?.going.length === 2)), 'второй участник идёт');
+    x.send({ t: 'event_create', title: 'Прошлое', ts: Date.now() - 3600e3 });
+    check(!!(await x.wait((m) => m.t === 'notice')), 'событие в прошлом не создаётся');
+    x.send({ t: 'event_create', title: 'Скоро', ts: Date.now() + 5 * 60e3 });
+    check(!!(await y.wait((m) => m.t === 'event_alert' && m.soon && m.ev.title === 'Скоро', 25000)), 'напоминание за 15 минут приходит');
+    // эмодзи сервера
+    const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+    const eu = await (await fetch(base + '/api/upload?name=ok.png', { method: 'POST', body: png, headers: { 'x-zv-key': wx.filesKey, 'content-type': 'image/png' } })).json();
+    own.send({ t: 'asset_add', kind: 'emoji', name: 'pepe_ok', file: eu.id }); // участникам добавлять запрещено настройкой выше
+    const as = await y.wait((m) => m.t === 'assets');
+    check(as.emoji.some((e) => e.name === 'pepe_ok' && e.file === eu.id), 'свой эмодзи добавлен');
+    own.send({ t: 'asset_add', kind: 'emoji', name: 'Плохое имя', file: eu.id });
+    check(!!(await own.wait((m) => m.t === 'notice')), 'недопустимое имя эмодзи отклонено');
+    own.send({ t: 'asset_add', kind: 'sound', name: 'bruh', file: eu.id });
+    check(!!(await own.wait((m) => m.t === 'notice')), 'картинка вместо звука отклонена');
+    x.send({ t: 'asset_add', kind: 'emoji', name: 'nope', file: eu.id });
+    check(!!(await x.wait((m) => m.t === 'notice')), 'если участникам запрещено — не добавят');
+    // голос: звуковая панель, шёпот, совместный просмотр, запись
+    x.send({ t: 'join_voice', room: 'games' }); y.send({ t: 'join_voice', room: 'games' });
+    await x.wait((m) => m.t === 'presence' && m.users.filter((u) => u.voice === 'games').length === 2);
+    x.send({ t: 'sb', sound: 'b:horn' });
+    check((await y.wait((m) => m.t === 'sb')).sound === 'b:horn', 'звук из панели слышат в комнате');
+    x.send({ t: 'sb', sound: 'b:horn' });
+    await new Promise((r) => setTimeout(r, 300));
+    check(!y.inbox.some((m) => m.t === 'sb'), 'слишком частые звуки отсекаются');
+    x.send({ t: 'whisper', to: 'featYYYYYY', on: true });
+    check((await y.wait((m) => m.t === 'whisper')).from === 'featXXXXXX', 'шёпот доходит до собеседника');
+    x.send({ t: 'wt', act: 'set', kind: 'yt', vid: 'aqz-KE-bpKQ', name: 'YouTube' });
+    const wt1 = await y.wait((m) => m.t === 'wt');
+    check(wt1.w.vid === 'aqz-KE-bpKQ' && wt1.w.playing, 'совместный просмотр включён у всех');
+    y.send({ t: 'wt', act: 'pause', pos: 42 });
+    const wt2 = await x.wait((m) => m.t === 'wt' && m.act === 'pause');
+    check(!wt2.w.playing && Math.round(wt2.w.t) === 42, 'пауза у всех');
+    x.send({ t: 'wt', act: 'set', kind: 'yt', vid: 'javascript:1' });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!y.inbox.some((m) => m.t === 'wt' && m.act === 'set'), 'кривая ссылка не принимается');
+    const z = await client('featZZZZZZ', 'Зет', iu.k, { secret: 'secret-featz-123456789' });
+    await z.wait((m) => m.t === 'welcome');
+    z.send({ t: 'join_voice', room: 'games' });
+    check(!!(await z.wait((m) => m.t === 'wt' && m.w.vid === 'aqz-KE-bpKQ')), 'вошедший сразу видит, что смотрят');
+    x.send({ t: 'state', muted: false, deaf: false, rec: true });
+    check(!!(await y.wait((m) => m.t === 'rec' && m.on)), 'все узнают о записи');
+    for (const c of [x, y, z]) c.ws.close();
+  }
+  // ---------- модерация и должности ----------
+  {
+    const md = await client('moderNNNNN', 'Модер', iu.k, { secret: 'secret-moder-1234567890' });
+    await md.wait((m) => m.t === 'welcome');
+    own.send({ t: 'role_set', id: 'moderNNNNN', role: 'mod' });
+    await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'moderNNNNN' && u.role === 'mod'));
+    const q = await client('modQQQQQQQ', 'Ку', iu.k, { secret: 'secret-modq-1234567890' });
+    await q.wait((m) => m.t === 'welcome');
+    q.send({ t: 'join_voice', room: 'games' });
+    await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.voice === 'games'));
+    md.send({ t: 'mod_voice', id: 'modQQQQQQQ', act: 'mute' });
+    check(!!(await q.wait((m) => m.t === 'force_mute' && m.on)), 'модератор глушит участника');
+    q.send({ t: 'state', muted: false, deaf: false });
+    const pm = await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.smuted));
+    check(pm.users.find((u) => u.id === 'modQQQQQQQ').muted, 'заглушённый не включит микрофон сам');
+    md.send({ t: 'mod_voice', id: 'modQQQQQQQ', act: 'kick' });
+    check((await q.wait((m) => m.t === 'voice_kicked')).room === 'games', 'модератор выгоняет из голосовой комнаты');
+    check(!!(await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && !u.voice))), 'после этого человек не в комнате');
+    md.send({ t: 'mod_voice', id: 'ownerOOOOO', act: 'kick' });
+    check(!!(await md.wait((m) => m.t === 'notice' && /старшая/.test(m.text))), 'модератор не трогает владельца');
+    q.send({ t: 'join_voice', room: 'games' });
+    await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.voice === 'games'));
+    md.send({ t: 'room_ban', room: 'games', id: 'modQQQQQQQ', on: true });
+    check(!!(await q.wait((m) => m.t === 'voice_kicked' && m.banned)), 'закрыть доступ в комнату — выгоняет из неё');
+    const rb = await q.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'games' && r.banned));
+    check(!rb.rooms.find((r) => r.id === 'games').bans, 'участник не видит список закрытых');
+    q.send({ t: 'join_voice', room: 'games' });
+    check(!!(await q.wait((m) => m.t === 'notice' && /закрыт/.test(m.text))), 'войти в закрытую комнату нельзя');
+    q.send({ t: 'history', room: 'games' });
+    check((await q.wait((m) => m.t === 'history' && m.room === 'games')).denied, 'и историю её чата не видно');
+    const mr = await md.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'games' && r.bans?.some((b) => b.id === 'modQQQQQQQ')));
+    check(!!mr, 'модератор видит, кому закрыта комната');
+    md.send({ t: 'room_ban', room: 'games', id: 'modQQQQQQQ', on: false });
+    check(!!(await q.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'games' && !r.banned))), 'доступ можно вернуть');
+    // свои должности
+    md.send({ t: 'title_set', name: 'Стример', color: '#f2c14e', lvl: 0 });
+    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 150));
+    check(!md.inbox.some((m) => m.t === 'server_info' && Object.keys(m.roles?.titles || {}).length), 'модератор не создаёт должности');
+    own.send({ t: 'title_set', name: 'Стример', color: '#f2c14e', lvl: 1 });
+    const si = await q.wait((m) => m.t === 'server_info' && Object.values(m.roles?.titles || {}).some((t) => t.name === 'Стример'));
+    const tid = Object.keys(si.roles.titles)[0];
+    own.send({ t: 'role_set', id: 'modQQQQQQQ', role: 't:' + tid });
+    const pr = await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.role === 't:' + tid));
+    check(!!pr, 'должность видна всем в списке');
+    q.send({ t: 'mod_voice', id: 'moderNNNNN', act: 'mute' });
+    check(!!(await q.wait((m) => m.t === 'notice' && /старшая/.test(m.text))), 'права должности — как у модератора, не выше');
+    own.send({ t: 'role_style', role: 'mod', name: 'Смотритель', color: '#ff6b6b' });
+    check((await q.wait((m) => m.t === 'server_info' && m.roles?.style?.mod)).roles.style.mod.name === 'Смотритель', 'модераторов можно переименовать');
+    own.send({ t: 'title_del', id: tid });
+    check(!!(await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && !u.role))), 'удалённая должность снимается со всех');
+    q.ws.close(); md.ws.close();
+  }
   // участники не в сети видны, им можно написать
   guest.ws.close();
   const mm = await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'guestGGGGG'));

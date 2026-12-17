@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld('zv', {
   openFile: (p) => ipcRenderer.send('file:open', p),
   onDownload: (cb) => on('dl', cb),
   attention: () => ipcRenderer.send('win:attention'),
+  idle: () => ipcRenderer.invoke('idle:get'),
+  overlay: {
+    set: (on, corner) => ipcRenderer.send('ovl:set', { on, corner }),
+    data: (list) => ipcRenderer.send('ovl:data', list),
+  },
   showWindow: () => ipcRenderer.send('win:show'),
   setUnread: (n) => ipcRenderer.send('win:unread', n),
   setAutostart: (v) => ipcRenderer.invoke('app:autostart', v),

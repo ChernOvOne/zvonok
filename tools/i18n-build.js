@@ -15,7 +15,7 @@ for (const lang of ['en', 'de']) {
   const miss = keys.filter((k) => !d.t[k]);
   const ph = (s) => (s.match(/\{\d+\}/g) || []).sort().join();
   const wrong = Object.entries(d.t).filter(([k, v]) => ph(k) !== ph(v));
-  if (miss.length || wrong.length) { bad++; console.log(lang, 'без перевода:', miss.length, miss.slice(0, 5), 'вставки не совпадают:', wrong.slice(0, 5)); }
+  if (miss.length || wrong.length) { bad++; console.log(lang, 'без перевода:', miss.length, miss.slice(0, process.env.ALL ? 999 : 5), 'вставки не совпадают:', wrong.slice(0, 5)); }
   fs.writeFileSync(path.join(dir, `${lang}.js`), `(globalThis.ZV_I18N = globalThis.ZV_I18N || {}).${lang} = ${JSON.stringify(d)};\n`);
   console.log(lang, 'фраз:', Object.keys(d.t).length);
 }

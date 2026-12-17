@@ -366,6 +366,13 @@ export class Voice {
     if (this.peers.has(id)) this._signal(id, { watch: false });
   }
   _stopWatchAudio() { if (this.screenAudio) { this.screenAudio.pause(); this.screenAudio.srcObject = null; this.screenAudio = null; } }
+  /** Шёпот: голос уходит только одному участнику, остальным — тишина. null — снова всем. */
+  whisper(id) {
+    this.whisperTo = id || null;
+    for (const p of this.peers.values()) if (p.sender) p.sender.replaceTrack(!this.whisperTo || p.id === this.whisperTo ? this.mic.track : null).catch(() => {});
+  }
+  /** Потоки собеседников — для записи разговора. */
+  remoteStreams() { return [...this.peers.values()].filter((p) => p.stream).map((p) => ({ id: p.id, stream: p.stream })); }
   setScreenVol(v) { this.screenVol = v; this._routeScreen(); }
   _routeScreen() {
     if (!this.screenAudio) return;

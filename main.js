@@ -1,7 +1,7 @@
 'use strict';
 // Созвон — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
 // глобальные клавиши (нажми-и-говори работает и в играх), загрузки, настройки.
-const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer, powerMonitor, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -28,6 +28,51 @@ const MIME = {
 };
 
 let win = null;
+
+// ---------- оверлей поверх игры: кто в комнате и кто говорит ----------
+// Прозрачное окно без рамки, мышь проходит сквозь него. Работает в оконном и «полноэкранном оконном» режиме игр.
+let ovl = null, ovlCorner = 'tl';
+const OVL_HTML = `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent;overflow:hidden;font:600 13px "Segoe UI",system-ui,sans-serif;color:#fff}
+#l{display:flex;flex-direction:column;gap:4px;padding:6px;align-items:flex-start}
+body.r #l{align-items:flex-end}
+.u{display:flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border-radius:99px;background:rgba(15,17,21,.62);opacity:.75;transition:opacity .12s}
+.u.s{opacity:1;box-shadow:0 0 0 2px #46d17e}
+.a{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;color:#111}
+.m{opacity:.7;font-size:11px}
+</style><body><div id="l"></div><script>
+function render(list, right){document.body.className=right?'r':'';document.getElementById('l').innerHTML=list.map(u=>'<div class="u'+(u.s?' s':'')+'"><span class="a" style="background:'+u.c+'">'+u.i+'</span><span></span>'+(u.m?'<span class="m">🔇</span>':'')+'</div>').join('');
+[...document.querySelectorAll('.u')].forEach((el,i)=>el.children[1].textContent=list[i].n);}
+</script>`;
+function placeOverlay() {
+  if (!ovl) return;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const w = 260, h = 420;
+  const x = ovlCorner.includes('r') ? wa.x + wa.width - w - 8 : wa.x + 8;
+  const y = ovlCorner.includes('b') ? wa.y + wa.height - h - 8 : wa.y + 8;
+  ovl.setBounds({ x, y, width: w, height: h });
+}
+function wireOverlay() {
+  ipcMain.on('ovl:set', (_e, { on, corner }) => {
+    if (corner) ovlCorner = String(corner);
+    if (!on) { if (ovl) { ovl.destroy(); ovl = null; } return; }
+    if (!ovl) {
+      ovl = new BrowserWindow({ width: 260, height: 420, frame: false, transparent: true, resizable: false, focusable: false, skipTaskbar: true, show: false, hasShadow: false,
+        webPreferences: { contextIsolation: true, sandbox: true, javascript: true } });
+      ovl.setAlwaysOnTop(true, 'screen-saver');
+      ovl.setIgnoreMouseEvents(true);
+      ovl.setVisibleOnAllWorkspaces(true);
+      ovl.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OVL_HTML));
+      ovl.once('ready-to-show', () => ovl && ovl.showInactive());
+    }
+    placeOverlay();
+  });
+  ipcMain.on('ovl:data', (_e, list) => {
+    if (!ovl || ovl.webContents.isLoading()) return;
+    ovl.webContents.executeJavaScript(`render(${JSON.stringify(Array.isArray(list) ? list.slice(0, 15) : [])}, ${ovlCorner.includes('r')})`).catch(() => {});
+  });
+  ipcMain.handle('idle:get', () => powerMonitor.getSystemIdleTime());
+}
 let tray = null;
 let quitting = false;
 
@@ -372,6 +417,7 @@ function wireIpc() {
     if (!TEST) return false;
     const img = await win.webContents.capturePage();
     await fsp.writeFile(file, img.toPNG());
+    if (ovl) await fsp.writeFile(file.replace(/\.png$/, '-ovl.png'), (await ovl.webContents.capturePage()).toPNG());
     return true;
   });
 }
@@ -433,6 +479,10 @@ if (!app.requestSingleInstanceLock() && !TEST) {
       cb(allowed.has(perm));
     });
     ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
+    // YouTube в «Смотреть вместе»: встроенный плеер требует адрес страницы, у приложения его нет
+    ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube-nocookie.com/*', 'https://*.youtube.com/*', 'https://*.googlevideo.com/*'] }, (d, cb) => {
+      d.requestHeaders.Referer = 'https://chernovone.github.io/'; cb({ requestHeaders: d.requestHeaders });
+    });
     ses.on('will-download', (_e, item) => {
       const meta = pendingDl.get(item.getURL()) || { id: ++dlSeq, name: item.getFilename() };
       pendingDl.delete(item.getURL());
@@ -455,6 +505,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
 
     Menu.setApplicationMenu(null);
     wireIpc();
+    wireOverlay();
     createWindow();
     if (!TEST) createTray();
   });

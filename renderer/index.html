@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Созвон</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob: mediastream:; connect-src 'self' https: http: wss: ws:; font-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob: mediastream:; connect-src 'self' https: http: wss: ws:; font-src 'self'; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -24,6 +24,7 @@
         <div class="rooms" id="rooms"></div>
         <div class="side-head dm-head"><span class="eyebrow">Личные сообщения</span><button class="icon-btn" id="add-group" type="button" title="Новая группа — чат и звонок на несколько человек"></button></div>
         <div class="rooms" id="dms"></div>
+        <div class="events" id="events"></div>
       </div>
       <div class="vpanel" id="vpanel"></div>
     </aside>
@@ -31,6 +32,7 @@
     <section class="center" id="center">
       <header class="chead" id="chead"></header>
       <div class="stage" id="stage" hidden></div>
+      <div class="wt" id="wt" hidden></div>
       <div class="screen-view" id="screen" hidden></div>
       <div class="feed-wrap" id="feed-wrap">
         <div class="feed" id="feed" aria-live="polite"></div>
@@ -42,9 +44,10 @@
         <div class="edit-bar" id="edit-bar" hidden></div>
         <div class="tray" id="tray" hidden></div>
         <div class="input">
-          <button class="icon-btn" id="attach" type="button" title="Прикрепить файл"></button>
+          <button class="icon-btn" id="attach" type="button" title="Файл, опрос или событие"></button>
           <textarea id="msg" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
           <div class="recbar" id="recbar" hidden></div>
+          <button class="icon-btn" id="emo" type="button" title="Эмодзи и стикеры"></button>
           <button class="icon-btn rec" id="rec" type="button" title="Записать голосовое"></button>
           <button class="send" id="send" type="button" title="Отправить"></button>
         </div>

@@ -85,3 +85,9 @@ body.mobile .seg2 button { white-space: normal; line-height: 1.2; padding-inline
 body.mobile .sw > .seg2 { flex: 1 1 100%; }
 body.mobile .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 body.mobile .seg.three { grid-template-columns: minmax(0, 1fr); }
+/* 0.6: кнопки «Звуки / Вместе» и шёпот — отдельной строкой над панелью звонка */
+body.mobile .center > .vpanel { flex-wrap: wrap; }
+body.mobile .center > .vpanel .vtools { order: -1; flex: 1 0 100%; display: flex; gap: 6px; padding: 0 0 4px; }
+body.mobile .center > .vpanel .vtools .vt { flex: 1; height: 34px; }
+body.mobile .center > .vpanel .wbar { order: -1; flex: 1 0 100%; margin: 0; }
+body.mobile .emo-pick, body.mobile .board { width: min(300px, calc(100vw - 32px)); }
