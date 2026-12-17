@@ -205,6 +205,6 @@ export async function listDevices() {
   const all = await navigator.mediaDevices.enumerateDevices();
   const clean = (l) => l.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '');
   const map = (kind) => all.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'communications')
-    .map((d) => ({ id: d.deviceId, label: d.deviceId === 'default' ? `Как в Windows${d.label ? ' — ' + clean(d.label.replace(/^(По умолчанию|Default)\s*-\s*/i, '')) : ''}` : clean(d.label || 'Устройство') }));
+    .map((d) => ({ id: d.deviceId, label: d.deviceId === 'default' ? `${window.zv?.mobile ? 'Как в телефоне' : 'Как в Windows'}${d.label ? ' — ' + clean(d.label.replace(/^(По умолчанию|Default)\s*-\s*/i, '')) : ''}` : clean(d.label || 'Устройство') }));
   return { inputs: map('audioinput'), outputs: map('audiooutput') };
 }

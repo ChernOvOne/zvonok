@@ -491,7 +491,7 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 .tile.has-cam:hover .cam-fs, .cam-fs:focus-visible { opacity: 1; }
 .tile.has-cam .tile-st { right: 44px; }
 .tile-cam video:fullscreen { object-fit: contain; background: #000; }
-.tog.cam.on { color: var(--voice); background: var(--voice-soft); }
+.tog.cam.on, .tog[data-route].on { color: var(--voice); background: var(--voice-soft); }
 .call-btns { display: flex; gap: 6px; margin-left: auto; }
 .join.icon-only { width: 40px; padding: 0; justify-content: center; }
 .ring-btns { gap: 30px; }

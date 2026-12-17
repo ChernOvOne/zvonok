@@ -112,6 +112,7 @@
     inCall: (on) => Nat.setState({ call: !!on }).catch(noop),
     ring: (name, video) => { if (document.hidden) Nat.incomingCall({ name, video: !!video }).catch(noop); },
     ringEnd: () => Nat.cancelCall().catch(noop),
+    audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
     onBack: (fn) => { backFn = fn; },
   };
   const bg = load().app?.background !== false;

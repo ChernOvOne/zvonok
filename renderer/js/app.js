@@ -301,6 +301,19 @@ function updateUnread() {
 }
 
 // ---------- голос ----------
+// куда идёт звук на телефоне: громкая связь или динамик у уха; наушники Android выбирает сам
+async function setRoute(route) {
+  S.route = route;
+  const res = await zv.audioRoute(route);
+  S.headset = !!res?.headset;
+  renderVpanel(); if (S.voiceRoom && room(S.voiceRoom)?.dm) renderStage();
+}
+function routeBtn(cls, size) {
+  if (!zv.audioRoute || !S.voiceRoom) return '';
+  const sp = S.route === 'speaker';
+  return `<button type="button" class="${cls}${sp ? ' on' : ''}" data-route title="${sp ? 'Громкая связь — нажмите, чтобы слушать у уха' : 'Динамик у уха — нажмите для громкой связи'}">${icon(sp ? 'speaker' : 'phone', size)}</button>`;
+}
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-route]')) setRoute(S.route === 'speaker' ? 'earpiece' : 'speaker'); });
 async function joinVoice(id, { video = false } = {}) {
   const r = room(id);
   if (!r || S.joining) return;
@@ -321,6 +334,8 @@ async function joinVoice(id, { video = false } = {}) {
   sounds.join();
   S.joining = false;
   zv.inCall?.(true);
+  // телефон: голосовой звонок в личке — к уху, видео и комнаты — на громкую (как в Telegram)
+  if (zv.audioRoute) setRoute(r.dm && !video ? 'earpiece' : 'speaker');
   voice.sync(S.users);
   if (r.dm) startCalling(r);
   renderAll();
@@ -332,6 +347,7 @@ function leaveVoice(silent) {
   stopShare(true); closeWatch(); stopCam(true);
   stopCalling();
   zv.inCall?.(false);
+  if (zv.audioRoute) { zv.audioRoute('off'); S.route = null; }
   voice.stop();
   S.voiceRoom = null;
   S.stageBig = false; S.callSince = 0; S.callSwap = false; S.focusCam = null;
@@ -611,6 +627,7 @@ function renderCall(st, r, list) {
       ${pipId ? `<div class="call-pip ${S.pipCorner || 'br'}" data-cam="${pipId}" data-pip title="Поменять местами"></div>` : ''}
       <div class="call-ctl">
         <button type="button" data-cc="mic" class="${S.muted || S.deaf ? 'off' : ''}" title="${S.muted ? 'Включить микрофон' : 'Выключить микрофон'}">${icon(S.muted || S.deaf ? 'micOff' : 'mic', 20)}</button>
+        ${routeBtn('', 20)}
         <button type="button" data-cc="cam" class="${S.cam ? '' : 'off'}" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 20)}</button>
         ${MOBILE ? '' : `<button type="button" data-cc="share" class="${S.share ? 'on' : ''}" title="${S.share ? 'Остановить показ экрана' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 20)}</button>`}
         <button type="button" data-cc="big" title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'arrowDown' : 'expand', 20)}</button>
@@ -782,6 +799,7 @@ function renderVpanel() {
     const rtt = voice.avgRtt();
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
     vc = `<div class="vconn${wait ? ' wait' : ''}"><div><b>${pingBars(wait ? 0 : rtt)}${label}</b><small>${esc(sub)}</small></div>
+      ${routeBtn('tog', 18)}
       <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
       ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
       <button type="button" class="hang" id="v-hang" title="Выйти из голоса">${icon('hang', 18, 2.2)}</button></div>
@@ -1569,8 +1587,8 @@ async function voiceTab(body) {
     if (warn) {
       const p = !ok ? 'nomic' : mic.problem;
       warn.hidden = !p;
-      if (p) warn.textContent = p === 'nomic' ? 'Микрофон не найден или запрещён. Проверьте, что он подключён, и разрешите доступ: Параметры Windows → Конфиденциальность → Микрофон'
-        : 'С микрофона не идёт сигнал. Проверьте, не выключен ли он кнопкой на самом микрофоне или в Windows';
+      if (p) warn.textContent = p === 'nomic' ? (MOBILE ? 'Нет доступа к микрофону. Разрешите его: Настройки телефона → Приложения → Созвон → Разрешения → Микрофон' : 'Микрофон не найден или запрещён. Проверьте, что он подключён, и разрешите доступ: Параметры Windows → Конфиденциальность → Микрофон')
+        : (MOBILE ? 'С микрофона не идёт сигнал. Проверьте, не занят ли он другим приложением, и попробуйте ещё раз' : 'С микрофона не идёт сигнал. Проверьте, не выключен ли он кнопкой на самом микрофоне или в Windows');
     }
     if (lvl) {
       const pct = Math.max(0, Math.min(100, ((mic.level + 80) / 70) * 100));

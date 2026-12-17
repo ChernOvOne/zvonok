@@ -9,6 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.PowerManager;
 import android.media.RingtoneManager;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
@@ -94,5 +97,62 @@ public class ZvNativePlugin extends Plugin {
         JSObject r = new JSObject();
         try { r.put("version", getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName); } catch (Exception e) { r.put("version", "?"); }
         pc.resolve(r);
+    }
+
+    private PowerManager.WakeLock prox;
+
+    private static boolean isHeadset(int t) {
+        return t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+            || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_USB_HEADSET
+            || (Build.VERSION.SDK_INT >= 31 && t == AudioDeviceInfo.TYPE_BLE_HEADSET);
+    }
+
+    /** Куда идёт звук разговора: speaker — громкая связь, earpiece — динамик у уха, off — звонок закончен. */
+    @PluginMethod
+    public void audioRoute(PluginCall pc) {
+        String r = pc.getString("route", "speaker");
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        boolean headset = false;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) if (isHeadset(d.getType())) headset = true;
+        if ("off".equals(r)) {
+            if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice(); else am.setSpeakerphoneOn(false);
+            am.setMode(AudioManager.MODE_NORMAL);
+            proximity(false);
+        } else {
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            boolean speaker = "speaker".equals(r);
+            if (Build.VERSION.SDK_INT >= 31) {
+                AudioDeviceInfo pick = null;
+                for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                    int t = d.getType();
+                    // наушники главнее: если подключены, звук идёт в них
+                    if (headset && isHeadset(t)) { pick = d; break; }
+                    if (speaker && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
+                    if (!speaker && t == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) pick = d;
+                }
+                if (pick != null) am.setCommunicationDevice(pick);
+                else if (!speaker) am.clearCommunicationDevice();
+            } else {
+                am.setSpeakerphoneOn(speaker && !headset);
+            }
+            // у уха экран гаснет, чтобы не нажать щекой
+            proximity(!speaker && !headset);
+        }
+        JSObject o = new JSObject();
+        o.put("headset", headset);
+        pc.resolve(o);
+    }
+
+    private void proximity(boolean on) {
+        try {
+            if (on) {
+                if (prox == null) {
+                    PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                    if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return;
+                    prox = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "zvonok:ear");
+                }
+                if (!prox.isHeld()) prox.acquire(4 * 3600 * 1000L);
+            } else if (prox != null && prox.isHeld()) prox.release();
+        } catch (Exception ignored) { }
     }
 }
