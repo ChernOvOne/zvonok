@@ -211,8 +211,7 @@ Description=Zvonok server self-update
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/rm -f $DATA/update-request
-ExecStart=/bin/bash -c 'curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | bash'
+ExecStart=/bin/bash -c 'R=\$\$(cat $DATA/update-request 2>/dev/null); rm -f $DATA/update-request; [[ "\$\$R" =~ ^v[0-9.]+\$\$ ]] || R=main; curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/\$\$R/server/get.sh | ZV_REF=\$\$R bash'
 EOF
 
 systemctl daemon-reload

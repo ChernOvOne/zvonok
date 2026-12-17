@@ -662,3 +662,9 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .person.off { opacity: .55; }
 .person.off:hover { opacity: 1; }
 .off-more { margin: 6px 8px; }
+.p-search { display: block; padding: 0 4px 10px; }
+.p-search input { width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg0, #0e1116); color: inherit; font: inherit; font-size: 13px; }
+.p-search input:focus { outline: none; border-color: var(--acc); }
+#people-list { display: flex; flex-direction: column; gap: 2px; }
+.p-none { padding: 8px; }
+.person.off .av::after { display: none; }

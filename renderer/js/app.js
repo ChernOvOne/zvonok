@@ -857,8 +857,10 @@ function renderVpanel() {
 }
 
 function renderPeople() {
+  const q = ($('#p-q')?.value || '').trim().toLowerCase();
+  if (q) return renderSearch(q);
   const list = [...S.users].sort((a, b) => (!!b.voice - !!a.voice) || a.name.localeCompare(b.name, 'ru'));
-  $('#people').innerHTML = `<span class="eyebrow">В сети — ${list.length}</span>` + list.map((u) => {
+  $('#people-list').innerHTML = `<span class="eyebrow">В сети — ${list.length}</span>` + list.map((u) => {
     let line = 'в сети', c = '';
     if (u.problem && u.voice) { line = PROBLEM_TEXT[u.problem].toLowerCase(); c = 'w'; }
     else if (u.voice && u.voice.startsWith('dm_')) line = 'в личном звонке';
@@ -878,6 +880,26 @@ function offlineHtml() {
     `<div class="person off can-dm" data-dm="${u.id}" title="Написать ${esc(u.name)} лично — прочитает, когда зайдёт">${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</span><small>${esc(U.fmtSeen(u.lastSeen))}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`).join('')
     + (showAll ? '' : `<button type="button" class="btn small off-more" id="off-more">Показать всех (${off.length})</button>`);
 }
+// поиск по нику: на этом сервере и на всех остальных подключённых
+function renderSearch(q) {
+  const hit = (u) => u.name.toLowerCase().includes(q);
+  const row = (u, on, srv) => `<div class="person can-dm${on ? '' : ' off'}" data-dm="${u.id}"${srv ? ` data-srv="${esc(srv)}"` : ''} title="Написать ${esc(u.name)} лично">${avatar(u, 32)}<div><span class="pn">${esc(u.name)}</span><small>${on ? 'в сети' : esc(U.fmtSeen(u.lastSeen))}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`;
+  const group = (title, online, members, srv) => {
+    const on = new Set(online.map((u) => u.id));
+    const seen = new Set();
+    const all = [...online, ...members].filter((u) => u.id !== S.me.id && !seen.has(u.id) && seen.add(u.id) && hit(u));
+    all.sort((a, b) => (on.has(b.id) - on.has(a.id)) || a.name.localeCompare(b.name));
+    return all.length ? `<span class="eyebrow">${esc(title)} — ${all.length}</span>` + all.slice(0, 50).map((u) => row(u, on.has(u.id), srv)).join('') : '';
+  };
+  const cur = (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
+  let html = group(cur ? srvName(cur) : 'Этот сервер', S.users, S.members || [], '');
+  for (const e of S.cfg.servers || []) {
+    const b = e.id !== S.cfg.cur && S.bg.get(e.id);
+    if (b) html += group(srvName(e), b.online || [], b.members || [], e.id);
+  }
+  $('#people-list').innerHTML = html || `<span class="hint p-none">Никого с ником «${esc(q)}» нет ни на одном сервере</span>`;
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'p-q') renderPeople(); });
 document.addEventListener('click', (e) => { if (e.target.closest?.('#off-more')) { S.offAll = true; renderPeople(); } });
 
 function renderSpeaking() {
@@ -2143,7 +2165,11 @@ function wireStatic() {
   };
   $('#dms').onclick = (e) => { const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room); };
   $('#dms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
-  $('#people').onclick = (e) => { const p = e.target.closest('[data-dm]'); if (p) openDm(p.dataset.dm); };
+  $('#people').onclick = (e) => {
+    const p = e.target.closest('[data-dm]'); if (!p) return;
+    const q = $('#p-q'); if (q.value) { q.value = ''; renderPeople(); }
+    if (p.dataset.srv) switchServer(p.dataset.srv, () => openDm(p.dataset.dm)); else openDm(p.dataset.dm);
+  };
   if (MOBILE) document.addEventListener('click', (e) => { if (document.body.classList.contains('m-people') && !e.target.closest('#people, #m-ppl, #m-ppl2')) { e.stopPropagation(); document.body.classList.remove('m-people'); } }, true);
   $('#rec').innerHTML = icon('mic', 18);
   $('#rec').onclick = () => (S.rec ? stopRec(false) : startRec());
@@ -2406,6 +2432,7 @@ async function runTest(T) {
   if (r) await selectRoom(r.id);
   if (T.msg && !T.showcase) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
+  if (T.search) setTimeout(() => { const q = $('#p-q'); q.value = T.search; renderPeople(); }, 4000);
   if (T.showcase && r) {
     if (T.showcase === 'a') {
       for (const t of ({ en: ['Call tonight at 9 pm, who’s in?', 'I’m in, just grabbing food 🍜', 'Posted the replay from last match, check it out 🔥'], de: ['Heute um 21 Uhr Call, wer ist dabei?', 'Bin dabei, esse nur noch kurz 🍜', 'Hab die Aufnahme vom letzten Match hochgeladen 🔥'] }[globalThis.ZV_LANG?.lang] || ['Вечером созвон в 21:00, кто с нами?', 'Я буду, только поем 🍜', 'Скинул запись прошлой катки, гляньте 🔥'])) { net.send({ t: 'msg', room: S.sel, text: t }); await sleep(250); }
@@ -2593,13 +2620,14 @@ function startBg(e) {
   const lastRead = () => (e.st || {}).lastRead || {};
   n.on('status', () => renderServers());
   n.on('welcome', (m) => {
-    b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length;
+    b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || [];
     if (m.server) { e.info = { name: m.server.name, color: m.server.color }; saveServers(); }
     b.unread.clear();
     for (const r of [...b.rooms, ...b.dms]) if (r.access !== false && r.lastTs > (lastRead()[r.id] || 0)) b.unread.set(r.id, 1);
     updateUnread();
   });
-  n.on('presence', (m) => { b.users = m.users.length; renderServers(); });
+  n.on('presence', (m) => { b.users = m.users.length; b.online = m.users; renderServers(); });
+  n.on('members', (m) => { b.members = m.members || []; });
   n.on('rooms', (m) => { b.rooms = m.rooms; });
   n.on('dms', (m) => { b.dms = m.dms || []; });
   n.on('server_info', (m) => { e.info = { name: m.name, color: m.color }; saveServers(); renderServers(); });
@@ -2928,6 +2956,7 @@ function renderAdmin() {
       <button type="button" class="btn small" data-unban="${b.id}">Разблокировать</button></div>`).join('')}</div></div>` : ''}
     <div class="group"><span class="lbl">Версия сервера</span><div class="keyrow"><span class="hint">Сейчас ${esc(a.version)}${a.latest ? (cmpVer(a.latest, a.version) > 0 ? ` · вышла ${esc(a.latest)}` : ' · последняя') : ''}</span>
       ${me >= 3 && a.latest && cmpVer(a.latest, a.version) > 0 ? `<button type="button" class="btn small primary" id="ad-upd">Обновить сервер</button>` : ''}</div></div>
+    ${me >= 3 ? `<div class="switches"><div class="sw"><div>Обновлять автоматически<small>Ночью, с 4 до 6 по времени сервера, если вышел новый выпуск и никто не разговаривает. Перерыв — несколько секунд</small></div>${tg('ad-auto', a.autoUpdate !== false)}</div></div>` : ''}
     <div class="group"><span class="lbl">Журнал подключений</span><div class="ad-log">${a.log.length ? a.log.map((e) => `<div><span>${esc(when(e.ts))}</span><span class="${['bad_pass', 'id_taken', 'banned', 'bad_owner_pass'].includes(e.kind) ? 'w' : ''}">${esc(EV_NAME[e.kind] || e.kind)}</span><span>${esc(e.name)}</span><span>${esc(e.ip)}</span></div>`).join('')
       : '<span class="hint">Пока пусто — журнал ведётся с последнего запуска сервера</span>'}</div></div>`;
   let col = st.color;
@@ -2935,6 +2964,8 @@ function renderAdmin() {
   if (ac) ac.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of ac.children) x.classList.toggle('sel', x === b); };
   const ip = $('#ad-invp', body);
   if (ip) ip.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; for (const x of ip.children) x.classList.toggle('sel', x === b); };
+  const au = $('#ad-auto', body);
+  if (au) au.onclick = () => { const on = au.getAttribute('aria-checked') !== 'true'; au.setAttribute('aria-checked', String(on)); net.send({ t: 'auto_update', on }); };
   const tgr = $('#ad-rooms', body);
   if (tgr) tgr.onclick = () => tgr.setAttribute('aria-checked', String(tgr.getAttribute('aria-checked') !== 'true'));
   const sv = $('#ad-save', body);

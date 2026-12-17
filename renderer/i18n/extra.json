@@ -25,7 +25,14 @@
   "{0} мин назад": "{0} min ago",
   "только что": "just now",
   "сегодня в {0}": "today at {0}",
-  "вчера в {0}": "yesterday at {0}"
+  "вчера в {0}": "yesterday at {0}",
+  "Поиск по нику": "Search by nickname",
+  "Никого с ником «{0}» нет ни на одном сервере": "No one named “{0}” on any of your servers",
+  "Этот сервер": "This server",
+  "Обновлять автоматически": "Update automatically",
+  "Ночью, с 4 до 6 по времени сервера, если вышел новый выпуск и никто не разговаривает. Перерыв — несколько секунд": "At night, 4–6 am server time, when a new release is out and nobody is talking. Takes a few seconds",
+  "автоматически": "automatically",
+  "автообновление": "auto-update"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -53,6 +60,13 @@
   "{0} мин назад": "vor {0} Min.",
   "только что": "gerade eben",
   "сегодня в {0}": "heute um {0}",
-  "вчера в {0}": "gestern um {0}"
+  "вчера в {0}": "gestern um {0}",
+  "Поиск по нику": "Nach Nickname suchen",
+  "Никого с ником «{0}» нет ни на одном сервере": "Niemand namens „{0}“ auf deinen Servern",
+  "Этот сервер": "Dieser Server",
+  "Обновлять автоматически": "Automatisch aktualisieren",
+  "Ночью, с 4 до 6 по времени сервера, если вышел новый выпуск и никто не разговаривает. Перерыв — несколько секунд": "Nachts zwischen 4 und 6 Uhr Serverzeit, wenn ein neues Release da ist und niemand spricht. Dauert nur ein paar Sekunden",
+  "автоматически": "automatisch",
+  "автообновление": "Auto-Update"
  }
 }

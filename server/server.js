@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -52,6 +52,7 @@ SET.name = SET.name || 'Созвон';
 SET.color = SET.color || '#f0893b';
 for (const k of ['roles', 'secrets', 'bans', 'names', 'invites', 'access']) SET[k] = SET[k] && typeof SET[k] === 'object' ? SET[k] : {};
 if (SET.membersRooms === undefined) SET.membersRooms = true;
+if (SET.autoUpdate === undefined) SET.autoUpdate = true; // ночное автообновление до опубликованного выпуска
 if (!['all', 'mod', 'admin'].includes(SET.invitePerm)) SET.invitePerm = 'all';
 if (SET.groupPass) CFG.groupPass = SET.groupPass;
 if (SET.maxFileMB) CFG.maxFile = SET.maxFileMB * 1048576;
@@ -813,11 +814,16 @@ function handle(user, m, conn) {
     }
     case 'server_update': {
       if (lvl(user) < 3) return;
-      fs.writeFile(path.join(CFG.data, 'update-request'), String(Date.now()), (e) => {
-        send(user.ws, { t: 'notice', text: e ? 'Не удалось запустить обновление' : 'Обновление запущено — сервер перезапустится через пару минут' });
+      latestVersion().then(() => {
+        requestUpdate(latest.tag, user.name);
+        send(user.ws, { t: 'notice', text: 'Обновление запущено — сервер перезапустится через пару минут' });
       });
-      ev('update', user.name);
       return;
+    }
+    case 'auto_update': {
+      if (lvl(user) < 3) return;
+      SET.autoUpdate = !!m.on; saveSet();
+      return adminSend(user);
     }
   }
 }
@@ -832,17 +838,39 @@ function muxWs(user) {
     close(code, why) { for (const c of [...user.conns]) c.ws.close(code, why); },
   };
 }
-let latest = { v: '', at: 0 };
+// последняя версия сервера — только из опубликованного выпуска на GitHub, не из текущей разработки
+let latest = { v: '', tag: '', at: 0 };
 async function latestVersion() {
   if (Date.now() - latest.at < 3600e3) return latest.v;
   latest.at = Date.now();
   try {
-    const r = await fetch('https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/server.js', { headers: { range: 'bytes=0-1500' }, signal: AbortSignal.timeout(5000) });
+    const rel = await (await fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest', { headers: { 'user-agent': 'zvonok-server', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) })).json();
+    const tag = String(rel.tag_name || '');
+    if (!/^v[\d.]+$/.test(tag)) return latest.v;
+    const r = await fetch(`https://raw.githubusercontent.com/ChernOvOne/zvonok/${tag}/server/server.js`, { headers: { range: 'bytes=0-1500' }, signal: AbortSignal.timeout(5000) });
     const mm = /const VERSION = '([\d.]+)'/.exec(await r.text());
-    if (mm) latest.v = mm[1];
+    if (mm) { latest.v = mm[1]; latest.tag = tag; }
   } catch { /* нет интернета — не страшно */ }
   return latest.v;
 }
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+function requestUpdate(tag, who) {
+  fs.writeFile(path.join(CFG.data, 'update-request'), /^v[\d.]+$/.test(tag || '') ? tag : 'main', () => {});
+  ev('update', who);
+}
+// ночью (4–6 утра по времени сервера), если вышел новый выпуск и никто не разговаривает — обновляемся сами
+let autoTried = 0;
+setInterval(async () => {
+  if (!SET.autoUpdate || process.env.ZV_NO_AUTOUPDATE) return;
+  const h = new Date().getHours();
+  if (h < 4 || h >= 6 || Date.now() - autoTried < 20 * 3600e3) return;
+  if ([...users.values()].some((u) => u.voice)) return;
+  const v = await latestVersion();
+  if (!v || !newer(v, VERSION)) return;
+  autoTried = Date.now();
+  log('автообновление', VERSION, '→', v);
+  requestUpdate(latest.tag, 'автоматически');
+}, 10 * 60e3).unref();
 async function adminSend(user) {
   const me = lvl(user);
   const ids = new Set([...Object.keys(SET.names), ...users.keys()]);
@@ -851,7 +879,7 @@ async function adminSend(user) {
     return { id, name: u?.name || n.name || 'Без имени', color: u?.color || n.color || '#888888', role: SET.roles[id] || null, online: !!u, lastSeen: u ? 0 : (seen[id] || n.ts || 0), ip: me >= 2 ? (u?.ip || n.ip || '') : '' };
   }).filter((x) => !SET.bans[x.id]).sort((a, b) => (LV[b.role] || 0) - (LV[a.role] || 0) || b.online - a.online || (b.lastSeen - a.lastSeen));
   send(user.ws, {
-    t: 'admin', you: SET.roles[user.id] || null, version: VERSION, latest: await latestVersion(),
+    t: 'admin', you: SET.roles[user.id] || null, version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
     ownerPass: !!SET.ownerPass,
     settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm },
     invites: me >= 2 ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
