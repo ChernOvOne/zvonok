@@ -45,6 +45,7 @@ foreach ($u in @(@{ n = $nA; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Прив
   if ($SrvMenu -and $u.id -eq 'testAAAAAA01') { $t.srvMenu = $true }
   if ($Dialog -and $u.id -eq 'testAAAAAA01') { $t.dialog = $Dialog }
   if ($Features) { $t.features = $Features }
+  if ($Features -eq 'ytclip') { $t.fakeMedia = $false }
   if ($Showcase) { $t.showcase = $(if ($u.id -eq 'testAAAAAA01') { 'a' } else { 'b' }) }
   if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
   $env:ZV_TEST = ($t | ConvertTo-Json -Compress)

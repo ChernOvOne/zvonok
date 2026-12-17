@@ -54,19 +54,20 @@ function placeOverlay() {
 }
 // вход в YouTube для «Смотреть вместе»: с адресов VPN встроенный плеер просит подтвердить, что вы не бот.
 // Окно входа Google в той же сессии — дальше плеер в приложении открывается от аккаунта. Пароль видит только Google.
+let lw = null; // окно входа в YouTube
+const LOGIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
 const CHROME_UA = () => session.defaultSession.getUserAgent().replace(/\s*(Electron|zvonok|Созвон)\/\S+/gi, '');
 async function ytSigned() {
   const c = await session.defaultSession.cookies.get({ domain: '.youtube.com' }).catch(() => []);
   return c.some((x) => x.name === 'LOGIN_INFO' || x.name === 'SAPISID');
 }
 function wireYouTube() {
-  let lw = null;
   ipcMain.handle('yt:status', () => ytSigned());
   ipcMain.handle('yt:login', () => new Promise((resolve) => {
     if (lw && !lw.isDestroyed()) { lw.focus(); return resolve(false); }
     lw = new BrowserWindow({ parent: win, width: 480, height: 720, title: 'YouTube', autoHideMenuBar: true, backgroundColor: '#ffffff',
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
-    lw.webContents.setUserAgent(CHROME_UA());
+    lw.webContents.setUserAgent(LOGIN_UA); // Google не пускает встроенные браузеры с подписью Chromium
     lw.webContents.setWindowOpenHandler(({ url }) => { lw.loadURL(url); return { action: 'deny' }; });
     let done = false;
     const check = async (url) => {
@@ -417,6 +418,7 @@ function wireIpc() {
       thumb: s.thumbnail.toDataURL(), icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '',
     }));
   });
+  ipcMain.handle('screen:self', () => (win && !win.isDestroyed() ? win.getMediaSourceId() : null));
   ipcMain.handle('screen:pick', (_e, p) => { screenPick = p && typeof p.id === 'string' ? { id: p.id, audio: !!p.audio } : null; return true; });
   ipcMain.handle('invite:take', () => { const c = pendingInvite; pendingInvite = null; return c; });
   ipcMain.handle('app:autostart', (_e, on) => {
@@ -518,8 +520,10 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     });
     ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
     // YouTube в «Смотреть вместе»: встроенный плеер требует адрес страницы, у приложения его нет
-    ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube-nocookie.com/*', 'https://*.youtube.com/*', 'https://*.googlevideo.com/*'] }, (d, cb) => {
-      if (win && !win.isDestroyed() && d.webContentsId === win.webContents.id) d.requestHeaders.Referer = 'https://chernovone.github.io/';
+    ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube-nocookie.com/*', 'https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://*.google.com/*', 'https://*.gstatic.com/*'] }, (d, cb) => {
+      if (win && !win.isDestroyed() && d.webContentsId === win.webContents.id && !/google\.com|gstatic/.test(new URL(d.url).hostname)) d.requestHeaders.Referer = 'https://chernovone.github.io/';
+      // окно входа: прикидываемся Firefox до конца — убираем подсказки Chromium
+      if (lw && !lw.isDestroyed() && d.webContentsId === lw.webContents.id) for (const k of Object.keys(d.requestHeaders)) if (/^sec-ch-ua/i.test(k)) delete d.requestHeaders[k];
       cb({ requestHeaders: d.requestHeaders });
     });
     ses.on('will-download', (_e, item) => {

@@ -470,6 +470,31 @@ function client(id, name, p = pass, extra = {}) {
     check(!!(await q.wait((m) => m.t === 'notice' && /старшая/.test(m.text))), 'права должности — как у модератора, не выше');
     own.send({ t: 'role_style', role: 'mod', name: 'Смотритель', color: '#ff6b6b' });
     check((await q.wait((m) => m.t === 'server_info' && m.roles?.style?.mod)).roles.style.mod.name === 'Смотритель', 'модераторов можно переименовать');
+    // права галочками: убрали у модераторов «выключать микрофон» — не могут
+    own.send({ t: 'role_style', role: 'mod', perms: ['voice_kick', 'room_ban'] });
+    await md.wait((m) => m.t === 'server_info' && m.roles?.perms?.mod?.length === 2);
+    q.send({ t: 'join_voice', room: 'games' });
+    await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.voice === 'games'));
+    md.send({ t: 'mod_voice', id: 'modQQQQQQQ', act: 'mute' });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!q.inbox.some((m) => m.t === 'force_mute' && m.on), 'без права «выключать микрофон» модератор не глушит');
+    md.send({ t: 'kick', id: 'modQQQQQQQ' });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!q.inbox.some((m) => m.t === 'error' && m.code === 'kicked'), 'и не выгоняет с сервера без права');
+    own.send({ t: 'role_style', role: 'mod', perms: ['voice_kick', 'voice_mute', 'room_ban', 'kick', 'msg_del', 'rooms', 'events', 'assets', 'invite'] });
+    // своя должность только с правом смотреть состояние сервера
+    own.send({ t: 'title_set', name: 'Техник', color: '#f2c14e', lvl: 0, perms: ['stats'] });
+    const si2 = await q.wait((m) => m.t === 'server_info' && Object.values(m.roles?.titles || {}).some((t) => t.name === 'Техник'));
+    const tech = Object.entries(si2.roles.titles).find(([, t]) => t.name === 'Техник');
+    check(tech[1].perms.length === 1 && tech[1].perms[0] === 'stats', 'должность с выбранными правами');
+    own.send({ t: 'role_set', id: 'modQQQQQQQ', role: 't:' + tech[0] });
+    await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && u.role === 't:' + tech[0]));
+    q.send({ t: 'sys_get' });
+    check(!!(await q.wait((m) => m.t === 'sys')), 'право «состояние сервера» работает');
+    q.send({ t: 'admin_set', name: 'Взлом' });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!q.inbox.some((m) => m.t === 'server_info' && m.name === 'Взлом'), 'без права настроек сервер не меняется');
+    own.send({ t: 'title_del', id: tech[0] });
     own.send({ t: 'title_del', id: tid });
     check(!!(await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && !u.role))), 'удалённая должность снимается со всех');
     q.ws.close(); md.ws.close();

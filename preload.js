@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('zv', {
   screen: {
     sources: () => ipcRenderer.invoke('screen:sources'),
     pick: (id, audio) => ipcRenderer.invoke('screen:pick', { id, audio }),
+    self: () => ipcRenderer.invoke('screen:self'),
   },
   download: (url, name) => ipcRenderer.invoke('file:download', { url, name }),
   showFile: (p) => ipcRenderer.send('file:show', p),

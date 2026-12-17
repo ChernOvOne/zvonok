@@ -844,3 +844,20 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .screen-view { flex: 1 1 58%; min-height: 160px; }
 .scr-q { height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .15); background: rgba(0, 0, 0, .45); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer; }
 .scr-q option { background: var(--bg2); color: var(--tx); }
+/* права должности */
+.dlg-role { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 60px); overflow-y: auto; }
+.perm-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+.perm { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; border-radius: 8px; font-size: 13px; cursor: pointer; line-height: 1.3; }
+.perm:hover { background: var(--bg3); }
+.perm input { margin-top: 2px; accent-color: var(--acc); flex: none; }
+.perm.off { opacity: .45; cursor: not-allowed; }
+@media (max-width: 520px) { .perm-list { grid-template-columns: 1fr; } }
+/* клип */
+.clip-btn.rec { background: rgba(255, 77, 77, .18); color: #ff6b6b; font-variant-numeric: tabular-nums; }
+.clip-btn.rec svg { animation: clipBlink 1s steps(2) infinite; }
+@keyframes clipBlink { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .clip-btn.rec svg { animation: none; } }
+.dlg-clip { width: min(640px, calc(100vw - 32px)); }
+.clip-prev { width: 100%; max-height: 50vh; border-radius: 10px; background: #000; display: block; margin: 4px 0; }
+.clip-btns { flex-wrap: wrap; }
+.clip-btns #cl-del { margin-right: auto; }

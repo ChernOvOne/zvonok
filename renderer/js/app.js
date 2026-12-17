@@ -62,8 +62,24 @@ const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
 const entryById = (id) => (S.cfg.servers || []).find((e) => e.id === id);
 const srvName = (e) => e?.name || e?.info?.name || e?.srv?.host || 'Сервер';
 const srvColor = (e) => e?.info?.color || '#f0893b';
-const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') ? S.info?.roles?.titles?.[r.slice(2)]?.lvl || 0 : 0) : 0);
+const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') && S.info?.roles?.titles?.[r.slice(2)] ? S.info.roles.titles[r.slice(2)].lvl || 0.5 : 0) : 0);
 const myLvl = () => roleLvl(S.role);
+// права: у каждой должности свой набор, сервер присылает их в server_info
+const PERM_NAMES = [
+  ['voice_kick', 'Выгонять из голосовых комнат'], ['voice_mute', 'Выключать микрофон другим'], ['room_ban', 'Закрывать доступ в комнаты'],
+  ['kick', 'Выгонять с сервера на 5 минут'], ['ban', 'Блокировать на сервере'], ['msg_del', 'Удалять чужие сообщения'],
+  ['rooms', 'Создавать и менять любые комнаты'], ['events', 'Удалять чужие события'], ['assets', 'Добавлять эмодзи и звуки сервера'],
+  ['invite', 'Приглашать людей'], ['settings', 'Настройки сервера и ссылки-приглашения'], ['roles', 'Назначать должности ниже своей'],
+  ['stats', 'Смотреть состояние сервера'],
+];
+function permsOfRole(r) {
+  if (!r) return [];
+  if (r === 'owner') return PERM_NAMES.map(([k]) => k);
+  if (r === 'admin' || r === 'mod') return S.info?.roles?.perms?.[r] || [];
+  return (String(r).startsWith('t:') && S.info?.roles?.titles?.[r.slice(2)]?.perms) || [];
+}
+const myCan = (p) => !S.info?.managed || S.role === 'owner' || permsOfRole(S.role).includes(p);
+const hasAnyPerm = () => S.role === 'owner' || permsOfRole(S.role).length > 0;
 const ROLE_COLOR = { owner: '#ffa45e', admin: '#8fc6ff', mod: '#46d17e' };
 function roleInfo(r) {
   if (!r) return null;
@@ -78,8 +94,8 @@ const saveServers = () => saveCfg({ servers: S.cfg.servers });
 const newEntry = (srv, name = '') => ({ id: U.uid(), name, srv, secret: U.uid() + U.uid(), st: {} });
 const helloFor = (e) => () => ({ pass: e.srv.key, id: S.me.id, secret: e.secret, owner: e.srv.owner || undefined, name: S.me.name, color: S.me.color, ver: 1 });
 // управлять комнатой: пока у сервера нет владельца — все; иначе создатель и модераторы
-const canInvite = () => !S.info?.managed || myLvl() >= ({ all: 0, mod: 1, admin: 2 }[S.info?.invitePerm] || 0);
-const canManage = (r) => !S.info?.managed || myLvl() >= 1 || r?.by === S.me?.id;
+const canInvite = () => !S.info?.managed || S.info?.invitePerm === 'all' || myCan('invite') || myLvl() >= ({ all: 0, mod: 1, admin: 2 }[S.info?.invitePerm] || 0);
+const canManage = (r) => !S.info?.managed || myCan('rooms') || r?.by === S.me?.id;
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 
 function avatar(u, size = 36) {
@@ -112,6 +128,8 @@ function toast(text, kind = 'info', action = null, ms = 4500) {
 
 // ---------- модальные окна и меню ----------
 let modalClose = null;
+// кнопки «Отмена» / «Закрыть» в окнах
+document.addEventListener('click', (e) => { if (e.target.closest?.('#modal [data-close]')) closeModal(); });
 function openModal(html, { onClose, wide } = {}) {
   closeModal();
   const m = $('#modal');
@@ -239,7 +257,7 @@ function roomMenu(anchor, r) {
   const i = S.rooms.indexOf(r);
   const cats = [...new Set(S.rooms.map((x) => x.cat).filter(Boolean))];
   const items = [...inv, ...(inv.length ? ['-'] : []),
-    ...(myLvl() >= 1 && S.info?.managed ? [{ label: `Кому закрыт доступ${r.bans?.length ? ` (${r.bans.length})` : ''}`, icon: 'lock', fn: () => roomBansDialog(r) }] : []),
+    ...(myCan('room_ban') && S.info?.managed ? [{ label: `Кому закрыт доступ${r.bans?.length ? ` (${r.bans.length})` : ''}`, icon: 'lock', fn: () => roomBansDialog(r) }] : []),
     { label: 'Переименовать', icon: 'edit', fn: () => dialog({
       title: 'Переименовать комнату', field: { label: 'Название', value: r.name, max: 40 }, ok: 'Сохранить',
       onOk: (v, err) => { if (!v.f1.trim()) { err('Введите название'); return false; } net.send({ t: 'room_update', id: r.id, name: v.f1.trim() }); },
@@ -1331,7 +1349,7 @@ function delDialog(id) {
   const r = room(S.sel);
   const m = chat(S.sel).list.find((x) => x.id === id);
   if (!m || !r) return;
-  const forAll = m.author.id === S.me.id || r.dm;
+  const forAll = m.author.id === S.me.id || r.dm || myCan('msg_del');
   openModal(`<div class="dlg" role="dialog" aria-label="Удалить сообщение">
     <span class="dlg-ico danger">${icon('trash', 22)}</span>
     <h3>Удалить сообщение?</h3>
@@ -1760,7 +1778,7 @@ function serverTab(body) {
       ${canInvite() ? `<span class="hint">Создайте ссылку — на весь сервер или сразу в комнату, на день или навсегда, для одного человека или для многих. Друг нажмёт на неё — скачает Созвон или сразу подключится.</span>
       <div><button type="button" class="btn primary small" id="inv-new">${icon('plus', 14)}Создать приглашение</button></div>`
       : '<span class="hint">На этом сервере приглашать могут только ' + (S.info?.invitePerm === 'admin' ? 'админы' : 'модераторы') + '. Попросите их прислать ссылку другу.</span>'}</div>
-    ${myLvl() >= 2 ? `<div class="group"><span class="lbl">Общая ссылка сервера</span>
+    ${myCan('settings') && S.info?.managed ? `<div class="group"><span class="lbl">Общая ссылка сервера</span>
       <div class="code-box"><code id="code">${esc(U.inviteLink(s.code).slice(0, 44))}••••••••</code>
       <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small" id="code-copy">${icon('copy', 14)}Копировать</button></div>
       <span class="hint">Бессрочная и без ограничений — видят только админы. Если утекла, сделайте новую в «Управлении сервером».</span></div>` : ''}
@@ -1832,7 +1850,7 @@ async function appTab(body) {
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
 const tabs = () => [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab],
-  ...(myLvl() >= 1 ? [['admin', 'Управление сервером', adminTab]] : []), ...(myLvl() >= 2 ? [['sys', 'Состояние сервера', sysTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
+  ...(hasAnyPerm() ? [['admin', 'Управление сервером', adminTab]] : []), ...(S.info?.managed && myCan('stats') ? [['sys', 'Состояние сервера', sysTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
   openModal(`<div class="settings" role="dialog" aria-label="Настройки">
@@ -1981,6 +1999,7 @@ net.on('server_info', (m) => {
   S.info = m; S.maxFile = m.maxFile;
   const e = curEntry(); if (e) { e.info = { name: m.name, color: m.color }; saveServers(); }
   renderServers();
+  renderAdmin(); // права и должности могли поменяться
 });
 net.on('invite_update', (m) => {
   const e = curEntry(); if (!e) return;
@@ -2354,7 +2373,7 @@ function eventMenu(anchor, id) {
   const items = [];
   if (e.room && room(e.room)) items.push({ label: 'Войти в комнату', icon: 'phone', fn: () => { selectRoom(e.room); joinVoice(e.room); } });
   items.push({ label: e.going.includes(S.me.id) ? 'Не пойду' : 'Пойду', icon: 'check', fn: () => net.send({ t: 'event_go', id }) });
-  if (e.by.id === S.me.id || myLvl() >= 1 || !S.info?.managed) items.push('-', { label: 'Удалить событие', icon: 'trash', danger: true, fn: () => net.send({ t: 'event_del', id }) });
+  if (e.by.id === S.me.id || myCan('events')) items.push('-', { label: 'Удалить событие', icon: 'trash', danger: true, fn: () => net.send({ t: 'event_del', id }) });
   openMenu(anchor, items, { head: `<div class="menu-head"><b>${esc(e.title)}</b><br>${esc(fmtWhen(e.ts))}${e.desc ? `<br>${esc(e.desc)}` : ''}<br>Идут: ${esc(names.join(', ') || 'пока никто')}</div>` });
 }
 document.addEventListener('click', (e) => {
@@ -2543,6 +2562,7 @@ function startMovie(file) {
 }
 function stopMovie(silent) {
   if (!S.movie) return;
+  clipStop();
   if (S.share?.movie) { S.share.stream.getTracks().forEach((t) => t.stop()); voice.setShare(null); S.share = null; sendState(); }
   URL.revokeObjectURL(S.movie.url); S.movie = null;
   if (!silent) renderAll();
@@ -2600,11 +2620,11 @@ function renderWatch() {
     box.innerHTML = `<div class="wt-head">${icon('tv', 15)}<b>${local ? 'Показываете фильм' : 'Смотрим вместе'}</b><span>${esc(w.name || '')}${local ? '' : ` · включил(а) ${esc(w.by || '')}`}</span>
       ${w.kind === 'yt' && zv.yt && !S.ytSigned ? `<button type="button" class="btn small" id="wt-yt" title="Если YouTube просит войти или подтвердить, что вы не бот">Войти в YouTube</button>` : ''}
       ${local ? '' : `<span class="scr-vol wt-vol" title="Громкость — только у вас">${icon('volume', 15)}<input type="range" id="wt-vol" min="0" max="100" step="5" value="${vol}" style="--p:${vol}%" aria-label="Громкость"></span>`}
-      ${cfBtn() || '<span data-cftog hidden></span>'}<button type="button" class="icon-btn" id="wt-full" title="Во весь экран — камеры останутся поверх">${icon('expand', 16)}</button>
+      ${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}<button type="button" class="icon-btn" id="wt-full" title="Во весь экран — камеры останутся поверх">${icon('expand', 16)}</button>
       <button type="button" class="btn small" id="wt-stop">Закончить у всех</button></div>
       <div class="wt-body">${w.kind === 'yt'
         ? `<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen src="https://www.${S.ytSigned ? 'youtube.com' : 'youtube-nocookie.com'}/embed/${w.vid}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=${encodeURIComponent(org)}"></iframe>`
-        : `<video src="${local ? S.movie.url : fileUrl(w.vid)}" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline${local ? ' autoplay' : ''}></video>`}</div>
+        : `<video ${local ? '' : 'crossorigin="anonymous" '}src="${local ? S.movie.url : fileUrl(w.vid)}" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline${local ? ' autoplay' : ''}></video>`}</div>
       ${local ? '<span class="hint wt-note">Остальные видят фильм трансляцией со звуком, громкость у каждого своя. Пауза и перемотка — у вас.</span>' : ''}`;
     WT.el = box;
     $('#wt-stop').onclick = () => { wtSend('stop'); stopMovie(); };
@@ -2670,6 +2690,125 @@ net.on('wt', (m) => {
   if (!S.wt && had && S.watch && !user(S.watch)?.screen) closeWatch();
   renderWatch(); renderVpanel();
 });
+
+// ---------- клип: записать смешной момент из фильма или трансляции вместе с голосами ----------
+const CLIP_MAX = 180;
+function clipBtn() {
+  if (MOBILE) return '';
+  if (S.clip) return `<button type="button" class="btn small clip-btn rec" data-clip title="Остановить запись">${icon('stop', 13)}${fmtClip((Date.now() - S.clip.since) / 1000)}</button>`;
+  return `<button type="button" class="btn small clip-btn" data-clip title="Записать момент — видео, звук и ваши голоса">${icon('rec', 13)}Клип</button>`;
+}
+const fmtClip = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+function clipSource() {
+  // что сейчас смотрим: свой фильм, чужую трансляцию или видео из чата
+  if (S.share?.movie) return { video: S.share.stream.getVideoTracks()[0], audio: S.share.stream.getAudioTracks()[0], name: S.wt?.name || 'фильм' };
+  if (S.watch) {
+    const v = $('#scr-video'), a = voice.screenAudio?.srcObject;
+    return { video: v?.srcObject?.getVideoTracks()[0], audio: a?.getAudioTracks?.()[0], name: user(S.watch)?.name || 'трансляция' };
+  }
+  const wv = $('#wt .wt-body video');
+  if (wv) { try { const st = wv.captureStream(); return { video: st.getVideoTracks()[0], audio: st.getAudioTracks()[0], name: S.wt?.name || 'видео' }; } catch { return null; } }
+  return null;
+}
+function clipStart() {
+  if (S.clip) return;
+  if (S.wt?.kind === 'yt' && !S.watch) return ytClipStart();
+  const src = clipSource();
+  if (!src?.video) return toast('Нечего записывать — видео ещё не началось', 'warn');
+  // звук: фильм + голоса всех в комнате + ваш микрофон
+  const ctx = new AudioContext(); const dest = ctx.createMediaStreamDestination();
+  const add = (track) => { if (!track) return; try { ctx.createMediaStreamSource(new MediaStream([track])).connect(dest); } catch { /* */ } };
+  add(src.audio);
+  if (mic.track && !S.muted) add(mic.track);
+  for (const { stream } of voice.remoteStreams()) add(stream.getAudioTracks()[0]);
+  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((x) => MediaRecorder.isTypeSupported(x)) || '';
+  let rec;
+  try { rec = new MediaRecorder(new MediaStream([src.video, ...dest.stream.getAudioTracks()]), { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 6e6, audioBitsPerSecond: 160000 }); } catch { ctx.close(); return toast('Не получилось начать запись', 'warn'); }
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    clearInterval(S.clip?.timer); ctx.close().catch(() => {});
+    const dur = (Date.now() - (S.clip?.since || Date.now())) / 1000, name = S.clip?.name || 'клип';
+    S.clip = null; refreshClipBtns();
+    if (!chunks.length) return;
+    clipDialog(new Blob(chunks, { type: 'video/webm' }), name, dur);
+  };
+  rec.start(1000);
+  S.clip = { rec, since: Date.now(), name: src.name, timer: setInterval(() => { refreshClipBtns(); if ((Date.now() - S.clip.since) / 1000 >= CLIP_MAX) clipStop(); }, 500) };
+  refreshClipBtns();
+}
+// YouTube не отдаёт картинку напрямую: снимаем своё окно и вырезаем плеер, звук — со звуковой карты
+async function ytClipStart() {
+  const f = $('#wt iframe'); if (!f || !zv.screen?.self) return toast('Не получилось начать запись', 'warn');
+  let st;
+  try {
+    const id = await zv.screen.self(); if (!id) throw new Error('нет окна');
+    await zv.screen.pick(id, true);
+    st = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 30 } }, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { console.warn('clip', e); return toast('Не получилось начать запись', 'warn'); }
+  const v = document.createElement('video'); v.muted = true; v.srcObject = st; await v.play().catch(() => {});
+  const c = document.createElement('canvas'); const g = c.getContext('2d');
+  let raf = 0;
+  const draw = () => {
+    const r = f.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (vw && r.width) {
+      const ox = Math.max(0, (vw - innerWidth * dpr) / 2), oy = Math.max(0, vh - innerHeight * dpr - ox); // рамка окна, если есть
+      const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      g.drawImage(v, ox + r.left * dpr, oy + r.top * dpr, w, h, 0, 0, w, h);
+    }
+    raf = requestAnimationFrame(draw);
+  };
+  draw();
+  const video = c.captureStream(30).getVideoTracks()[0];
+  const ctx = new AudioContext(); const dest = ctx.createMediaStreamDestination();
+  const add = (track) => { if (!track) return; try { ctx.createMediaStreamSource(new MediaStream([track])).connect(dest); } catch { /* */ } };
+  add(st.getAudioTracks()[0]); // YouTube и голоса друзей уже в звуке компьютера
+  if (mic.track && !S.muted) add(mic.track);
+  const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((x) => MediaRecorder.isTypeSupported(x)) || '';
+  const rec = new MediaRecorder(new MediaStream([video, ...dest.stream.getAudioTracks()]), { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 6e6, audioBitsPerSecond: 160000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    cancelAnimationFrame(raf); st.getTracks().forEach((t) => t.stop()); video.stop(); ctx.close().catch(() => {});
+    clearInterval(S.clip?.timer);
+    const dur = (Date.now() - (S.clip?.since || Date.now())) / 1000;
+    S.clip = null; refreshClipBtns();
+    if (chunks.length) clipDialog(new Blob(chunks, { type: 'video/webm' }), 'YouTube', dur);
+  };
+  rec.start(1000);
+  S.clip = { rec, since: Date.now(), name: 'YouTube', timer: setInterval(() => { refreshClipBtns(); if ((Date.now() - S.clip.since) / 1000 >= CLIP_MAX) clipStop(); }, 500) };
+  refreshClipBtns();
+}
+function clipStop() { if (S.clip && S.clip.rec.state !== 'inactive') S.clip.rec.stop(); }
+function refreshClipBtns() { for (const b of document.querySelectorAll('[data-clip]')) b.outerHTML = clipBtn(); }
+function clipDialog(blob, srcName, dur) {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // иначе окно не видно поверх полноэкранного видео
+  const url = URL.createObjectURL(blob);
+  const d = new Date();
+  const name = `Клип ${srcName} ${U.fmtTime(d)}.webm`.replace(/[\\/:*?\x22<>|]/g, '-');
+  const r = room(S.voiceRoom);
+  let done = false;
+  const close = openModal(`<div class="dlg dlg-clip"><h2>${icon('rec', 18)}Клип готов</h2>
+    <video src="${url}" controls autoplay playsinline class="clip-prev"></video>
+    <span class="hint">${fmtClip(dur)} · ${U.fmtSize(blob.size)}</span>
+    <div class="dlg-btns clip-btns"><button type="button" class="btn danger-t" id="cl-del">${icon('trash', 14)}Удалить</button>
+      <button type="button" class="btn" id="cl-save">${icon('download', 14)}Сохранить на компьютер</button>
+      ${r ? `<button type="button" class="btn primary" id="cl-send">${icon('send', 14)}Отправить в чат${r.dm ? '' : ` «${esc(r.name)}»`}</button>` : ''}</div></div>`,
+  { onClose: () => setTimeout(() => URL.revokeObjectURL(url), 60000) });
+  $('#cl-del').onclick = () => { done = true; close(); };
+  $('#cl-save').onclick = () => { zv.download(url, name); toast('Выберите, куда сохранить клип'); };
+  const sb = $('#cl-send');
+  if (sb) sb.onclick = async () => {
+    if (blob.size > (S.maxFile || 5e8)) return toast(`Клип больше ${U.fmtSize(S.maxFile)} — сохраните его на компьютер`, 'warn');
+    sb.disabled = true; sb.textContent = 'Отправляю…';
+    const it = { key: U.uid(), file: blob, name, size: blob.size, mime: 'video/webm', progress: 0 };
+    try { const meta = await upload(it); net.send({ t: 'msg', room: r.id, text: '', files: [meta.id] }); toast('Клип отправлен в чат', 'ok'); close(); }
+    catch (e) { sb.disabled = false; sb.textContent = 'Отправить в чат'; if (e.message !== 'abort') toast(`Не отправилось: ${e.message}`, 'warn'); }
+  };
+}
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-clip]')) (S.clip ? clipStop() : clipStart()); });
 
 // ---------- камеры поверх фильма и трансляции: таскать, тянуть за угол, скрывать ----------
 S.cfHidden = new Set();
@@ -2774,23 +2913,23 @@ document.addEventListener('click', (e) => {
 // ---------- модерация: выгнать, заглушить, закрыть комнату, заблокировать ----------
 function modItems(u) {
   const me = myLvl();
-  if (!S.info?.managed || me < 1 || u.id === S.me.id || roleLvl(u.role ?? roleOf(u.id)) >= me) return [];
+  if (!S.info?.managed || u.id === S.me.id || roleLvl(u.role ?? roleOf(u.id)) >= me) return [];
   const on = user(u.id);
   const items = [];
   if (on?.voice && !on.voice.startsWith('dm_')) {
-    items.push({ label: 'Выгнать из комнаты', icon: 'hang', fn: () => net.send({ t: 'mod_voice', id: u.id, act: 'kick' }) });
-    items.push(on.smuted ? { label: 'Разрешить микрофон', icon: 'mic', fn: () => net.send({ t: 'mod_voice', id: u.id, act: 'unmute' }) }
+    if (myCan('voice_kick')) items.push({ label: 'Выгнать из комнаты', icon: 'hang', fn: () => net.send({ t: 'mod_voice', id: u.id, act: 'kick' }) });
+    if (myCan('voice_mute')) items.push(on.smuted ? { label: 'Разрешить микрофон', icon: 'mic', fn: () => net.send({ t: 'mod_voice', id: u.id, act: 'unmute' }) }
       : { label: 'Выключить микрофон для всех', icon: 'micOff', fn: () => net.send({ t: 'mod_voice', id: u.id, act: 'mute' }) });
   }
   const r = room(on?.voice && !on.voice.startsWith('dm_') ? on.voice : S.sel);
-  if (r && !r.dm) {
+  if (r && !r.dm && myCan('room_ban')) {
     const banned = (r.bans || []).some((b) => b.id === u.id);
     items.push(banned ? { label: 'Вернуть доступ в комнату', icon: 'unlock', fn: () => net.send({ t: 'room_ban', room: r.id, id: u.id, on: false }) }
       : { label: 'Закрыть доступ в комнату', icon: 'lock', fn: () => dialog({ title: `Закрыть ${u.name} доступ в «${r.name}»?`, ico: 'lock', danger: true, ok: 'Закрыть',
         text: 'Человек не увидит чат комнаты и не сможет в неё войти, пока вы не откроете доступ снова.', onOk: () => net.send({ t: 'room_ban', room: r.id, id: u.id, on: true }) }) });
   }
-  if (on) items.push({ label: 'Выгнать с сервера (5 мин)', icon: 'logout', fn: () => net.send({ t: 'kick', id: u.id }) });
-  if (me >= 2) items.push({ label: 'Заблокировать на сервере', icon: 'lock', danger: true, fn: () => dialog({ title: `Заблокировать ${u.name}?`, ico: 'lock', danger: true, ok: 'Заблокировать',
+  if (on && myCan('kick')) items.push({ label: 'Выгнать с сервера (5 мин)', icon: 'logout', fn: () => net.send({ t: 'kick', id: u.id }) });
+  if (myCan('ban')) items.push({ label: 'Заблокировать на сервере', icon: 'lock', danger: true, fn: () => dialog({ title: `Заблокировать ${u.name}?`, ico: 'lock', danger: true, ok: 'Заблокировать',
     text: 'Человек не сможет войти ни с этого профиля, ни с этого IP. Снять блокировку можно в управлении сервером.', onOk: () => net.send({ t: 'ban', id: u.id }) }) });
   return items;
 }
@@ -2813,39 +2952,60 @@ function roomBansDialog(r) {
   for (const b of document.querySelectorAll('[data-unrb]')) b.onclick = () => { net.send({ t: 'room_ban', room: r.id, id: b.dataset.unrb, on: false }); b.closest('.res').remove(); };
 }
 // своя должность: название, цвет, права
+// галочки прав: дать можно только то, что есть у самого
+function permsBox(id, cur) {
+  return `<div class="perm-list" id="${id}">${PERM_NAMES.map(([k, n]) => {
+    const mine = myCan(k);
+    return `<label class="perm${mine ? '' : ' off'}" title="${mine ? '' : 'Этого права нет у вас самого'}"><input type="checkbox" value="${k}"${cur.includes(k) ? ' checked' : ''}${mine ? '' : ' disabled'}><span>${n}</span></label>`;
+  }).join('')}</div>`;
+}
+const readPerms = (id) => [...document.querySelectorAll(`#${id} input:checked`)].map((x) => x.value);
+const PRESET = { 0: [], 1: ['voice_kick', 'voice_mute', 'room_ban', 'kick', 'msg_del', 'rooms', 'events', 'assets', 'invite'], 2: PERM_NAMES.map(([k]) => k) };
+function swatches(id, cur) { return `<div class="swatches" id="${id}">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === cur ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div>`; }
+function pickOne(el, attr, set) { el.onclick = (e) => { const b = e.target.closest(`[${attr}]`); if (!b) return; set(b.getAttribute(attr)); for (const x of el.children) x.classList.toggle('sel', x === b); }; }
 function titleDialog(t = null) {
   const me = myLvl();
-  const cur = t ? { ...S.info.roles.titles[t] } : { name: '', color: '#f2c14e', lvl: 0 };
-  const lv = [[0, 'Как у участника'], [1, 'Модератор'], [2, 'Админ']].filter(([v]) => v < me);
-  openModal(`<div class="dlg"><h2>${icon('users', 18)}${t ? 'Должность' : 'Новая должность'}</h2>
+  const cur = t ? { ...S.info.roles.titles[t] } : { name: '', color: '#f2c14e', lvl: 0, perms: [] };
+  const lv = [[0, 'Выше участников'], [1, 'Как модератор'], [2, 'Как админ']].filter(([v]) => (v || 0.5) < me);
+  openModal(`<div class="dlg dlg-role"><h2>${icon('users', 18)}${t ? 'Должность' : 'Новая должность'}</h2>
     <label class="lbl" for="tt-n">Название</label><input id="tt-n" maxlength="24" value="${esc(cur.name)}" placeholder="Стример">
-    <span class="lbl">Цвет</span><div class="swatches" id="tt-c">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === cur.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div>
-    <span class="lbl">Права</span><div class="seg2" id="tt-l">${lv.map(([v, n]) => `<button type="button" data-v="${v}" class="${v === cur.lvl ? 'sel' : ''}">${n}</button>`).join('')}</div>
-    <span class="hint">Модератор может выгонять из комнат, глушить и закрывать доступ в комнату. Админ ещё и блокирует на сервере, меняет настройки и назначает модераторов.</span>
+    <span class="lbl">Цвет</span>${swatches('tt-c', cur.color)}
+    <span class="lbl">Старшинство</span><div class="seg2" id="tt-l">${lv.map(([v, n]) => `<button type="button" data-v="${v}" class="${v === (cur.lvl || 0) ? 'sel' : ''}">${n}</button>`).join('')}</div>
+    <span class="hint">Кого можно модерировать: только тех, у кого должность ниже.</span>
+    <span class="lbl">Права</span>${permsBox('tt-p', cur.perms || [])}
     <div class="dlg-btns">${t ? `<button type="button" class="btn danger-t" id="tt-del">Удалить</button>` : ''}<button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="tt-ok">Сохранить</button></div></div>`);
-  let col = cur.color, l = cur.lvl;
-  $('#tt-c').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; col = b.dataset.c; for (const x of b.parentNode.children) x.classList.toggle('sel', x === b); };
-  $('#tt-l').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; l = +b.dataset.v; for (const x of b.parentNode.children) x.classList.toggle('sel', x === b); };
-  $('#tt-ok').onclick = () => { const n = $('#tt-n').value.trim(); if (!n) return toast('Назовите должность', 'warn'); net.send({ t: 'title_set', id: t || undefined, name: n, color: col, lvl: l }); closeModal(); };
+  let col = cur.color, l = cur.lvl || 0;
+  pickOne($('#tt-c'), 'data-c', (v) => { col = v; });
+  pickOne($('#tt-l'), 'data-v', (v) => {
+    l = +v;
+    // старшинство подставляет обычный набор прав — дальше можно поправить галочками
+    for (const x of document.querySelectorAll('#tt-p input')) if (!x.disabled) x.checked = PRESET[l].includes(x.value);
+  });
+  $('#tt-ok').onclick = () => { const n = $('#tt-n').value.trim(); if (!n) return toast('Назовите должность', 'warn'); net.send({ t: 'title_set', id: t || undefined, name: n, color: col, lvl: l, perms: readPerms('tt-p') }); closeModal(); };
   const d = $('#tt-del'); if (d) d.onclick = () => { net.send({ t: 'title_del', id: t }); closeModal(); };
 }
 function roleStyleDialog(role) {
   const i = roleInfo(role);
-  openModal(`<div class="dlg"><h2>${icon('users', 18)}${role === 'admin' ? 'Админы' : 'Модераторы'}</h2>
+  openModal(`<div class="dlg dlg-role"><h2>${icon('users', 18)}${role === 'admin' ? 'Админы' : 'Модераторы'}</h2>
     <label class="lbl" for="rs-n">Как называть</label><input id="rs-n" maxlength="24" value="${esc(S.info?.roles?.style?.[role]?.name || '')}" placeholder="${esc(ROLE_NAME[role])}">
-    <span class="lbl">Цвет</span><div class="swatches" id="rs-c">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === i.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div>
+    <span class="lbl">Цвет</span>${swatches('rs-c', i.color)}
+    <span class="lbl">Права</span>${permsBox('rs-p', permsOfRole(role))}
     <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="rs-ok">Сохранить</button></div></div>`);
   let col = i.color;
-  $('#rs-c').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; col = b.dataset.c; for (const x of b.parentNode.children) x.classList.toggle('sel', x === b); };
-  $('#rs-ok').onclick = () => { net.send({ t: 'role_style', role, name: $('#rs-n').value.trim(), color: col }); closeModal(); };
+  pickOne($('#rs-c'), 'data-c', (v) => { col = v; });
+  $('#rs-ok').onclick = () => { net.send({ t: 'role_style', role, name: $('#rs-n').value.trim(), color: col, perms: readPerms('rs-p') }); closeModal(); };
 }
 function rolesGroupHtml(me) {
-  if (me < 2) return '';
+  if (!myCan('roles')) return '';
   const titles = Object.entries(S.info?.roles?.titles || {});
-  const row = (key, label, edit) => { const i = roleInfo(key); return `<div class="ad-m"><span class="role" data-nt style="color:${esc(i.color)};background:${esc(i.color)}22">${esc(label)}</span><span class="hint" style="flex:1">${key.startsWith('t:') ? ['права участника', 'права модератора', 'права админа'][S.info.roles.titles[key.slice(2)].lvl] : key === 'admin' ? 'всё, кроме передачи сервера' : 'выгнать, заглушить, закрыть комнату'}</span>${edit ? `<button type="button" class="btn small" ${edit}>Изменить</button>` : ''}</div>`; };
+  const total = PERM_NAMES.length;
+  const row = (key, label, edit) => {
+    const i = roleInfo(key), n = permsOfRole(key).length;
+    return `<div class="ad-m"><span class="role" data-nt style="color:${esc(i.color)};background:${esc(i.color)}22">${esc(label)}</span><span class="hint" style="flex:1">${n ? `прав: ${n} из ${total}` : 'без особых прав'}</span>${edit ? `<button type="button" class="btn small" ${edit}>Изменить</button>` : ''}</div>`;
+  };
   return `<div class="group"><span class="lbl">Должности</span><div class="ad-list">
-    ${row('admin', roleInfo('admin').name, me >= 3 ? 'data-rstyle="admin"' : '')}${row('mod', roleInfo('mod').name, 'data-rstyle="mod"')}
-    ${titles.map(([id, t]) => row('t:' + id, t.name, t.lvl < me ? `data-tedit="${id}"` : '')).join('')}</div>
+    ${row('admin', roleInfo('admin').name, me >= 3 ? 'data-rstyle="admin"' : '')}${row('mod', roleInfo('mod').name, me > 1 ? 'data-rstyle="mod"' : '')}
+    ${titles.map(([id, t]) => row('t:' + id, t.name, (t.lvl || 0.5) < me ? `data-tedit="${id}"` : '')).join('')}</div>
     <div><button type="button" class="btn small" id="ad-title">${icon('plus', 14)}Новая должность</button></div>
     <span class="hint">Должность видна у имени в списках, в комнате и в чате. Назначить — меню «⋯» у участника ниже.</span></div>`;
 }
@@ -3109,7 +3269,7 @@ function openWatch(uid) {
       <span class="scr-info" id="scr-info"></span>
       <span class="scr-vol" title="Громкость звука трансляции">${icon('volume', 15)}<input type="range" id="scr-vol" min="0" max="100" step="5" value="${sv}" style="--p:${sv}%" aria-label="Громкость трансляции"></span>
       <select class="scr-q" id="scr-q" title="Качество трансляции для вас — у остальных своё" aria-label="Качество">${[['auto', 'Авто'], ['high', 'Максимум'], ['mid', 'Среднее'], ['low', 'Экономно']].map(([v, t]) => `<option value="${v}"${(S.cfg.watchQ || 'auto') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
-      ${cfBtn() || '<span data-cftog hidden></span>'}
+      ${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}
       <button type="button" class="icon-btn" id="scr-full" title="Во весь экран (двойной щелчок)">${icon('expand', 17)}</button>
       <button type="button" class="icon-btn" id="scr-close" title="Перестать смотреть">${icon('x', 18)}</button>
     </div>`;
@@ -3129,6 +3289,7 @@ function openWatch(uid) {
 }
 function closeWatch() {
   if (!S.watch) return;
+  clipStop();
   voice.unwatch();
   S.watch = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -3219,6 +3380,11 @@ async function runTest(T) {
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
     }
+    if (T.features === 'ytclip' && T.showcase === 'a') {
+      await sleep(2500); net.send({ t: 'wt', act: 'set', kind: 'yt', vid: 'aqz-KE-bpKQ', name: 'YouTube' });
+      await sleep(6000); $('[data-clip]')?.click(); await sleep(3000); $('[data-clip]')?.click(); await sleep(2000);
+      await zv.test.shot(T.shot.replace(/\.png$/, '-clip.png'));
+    }
     if (T.features === 'movie') {
       await sleep(1000); await startCam().catch(() => {});
       if (T.showcase === 'a') {
@@ -3233,7 +3399,7 @@ async function runTest(T) {
         startMovie(new File(parts, 'Мой фильм.webm', { type: 'video/webm' }));
         await sleep(2500); const v = $('#wt video'); if (v) { v.loop = true; v.play().catch(() => {}); }
       }
-      if (T.showcase === 'a') { await sleep(1500); await zv.test.gesture('#wt-full'); await sleep(1500); await zv.test.shot(T.shot.replace(/\.png$/, '-fs.png')); await document.exitFullscreen().catch(() => {}); await sleep(800); await zv.test.shot(T.shot.replace(/\.png$/, '-mid.png')); }
+      if (T.showcase === 'a') { await sleep(1500); await zv.test.gesture('#wt-full'); await sleep(1500); await zv.test.shot(T.shot.replace(/\.png$/, '-fs.png')); await document.exitFullscreen().catch(() => {}); await sleep(800); await zv.test.shot(T.shot.replace(/\.png$/, '-mid.png')); $('[data-clip]')?.click(); await sleep(1500); await zv.test.shot(T.shot.replace(/\.png$/, '-rec.png')); await sleep(1500); $('[data-clip]')?.click(); await sleep(1500); await zv.test.shot(T.shot.replace(/\.png$/, '-clip.png')); }
       if (T.showcase === 'b') { await sleep(9000); const q = $('#scr-q'); if (q) { q.value = 'low'; q.dispatchEvent(new Event('change')); } await sleep(2000); await zv.test.shot(T.shot.replace(/\.png$/, '-mid.png')); }
       if (T.showcase === 'a') { await sleep(4000); for (const p of voice.peers.values()) { const e = p.tx.vid.sender.getParameters().encodings[0]; console.warn('[voice] Q', p.shareQ, e.maxBitrate, e.scaleResolutionDownBy); } }
     }
@@ -3300,7 +3466,13 @@ async function runTest(T) {
   if (T.settings && T.features === 'roles') {
     net.send({ t: 'title_set', name: 'Стример', color: '#f2c14e', lvl: 0 }); await sleep(300);
     net.send({ t: 'title_set', name: 'Ветеран', color: '#c89bff', lvl: 1 }); await sleep(1200);
-    await sleep(1500); const g = [...document.querySelectorAll('.group > .lbl')].find((x) => /Должности/.test(x.textContent)); console.log('roles group', !!g); g?.closest('.group').scrollIntoView({ block: 'start' });
+    await sleep(1500);
+    // «Отмена» закрывает окно, потом открываем «Модераторы» с галочками
+    $('[data-rstyle="mod"]')?.click(); await sleep(500); $('#modal [data-close]')?.click(); await sleep(400);
+    const cancelOk = !document.querySelector('#modal .dlg-role');
+    const tid = Object.entries(S.info?.roles?.titles || {}).find(([, t]) => t.name === 'Ветеран')?.[0];
+    if (tid) { titleDialog(tid); await sleep(600); await zv.test.shot(T.shot.replace(/\.png$/, '-role.png')); $('#modal [data-close]')?.click(); await sleep(300); toast(cancelOk && !document.querySelector('#modal .dlg-role') ? 'ОТМЕНА РАБОТАЕТ' : 'ОТМЕНА НЕ ЗАКРЫЛА'); }
+    const g = [...document.querySelectorAll('.group > .lbl')].find((x) => /Должности/.test(x.textContent)); console.log('roles group', !!g); g?.closest('.group').scrollIntoView({ block: 'start' });
   }
   if (T.srvMenu) { serverMenu(); await sleep(600); }
   if (T.dialog === 'invite') { inviteDialog(); await sleep(400); $('#inv-go').click(); await sleep(1200); }
@@ -3368,7 +3540,7 @@ function serverMenu() {
   }).join('');
   const html = rows + '<div class="sep"></div>'
     + (canInvite() && net.state === 'online' ? `<button type="button" data-act="invite">${icon('users', 16)}Пригласить людей</button>` : '')
-    + (myLvl() >= 1 ? `<button type="button" data-act="admin">${icon('gear', 16)}Управление сервером</button>` : '')
+    + (hasAnyPerm() ? `<button type="button" data-act="admin">${icon('gear', 16)}Управление сервером</button>` : '')
     + `<button type="button" data-act="add" class="acc">${icon('plus', 16)}Добавить сервер</button>`;
   const m = openMenu(anchor, html, { cls: 'srv-menu' });
   m.onclick = (ev) => {
@@ -3824,9 +3996,9 @@ const EV_NAME = {
 function renderAdmin() {
   const body = S.adminBody;
   if (!body || !body.isConnected || !S.admin) return;
-  const a = S.admin, st = a.settings, me = myLvl(), adm = me >= 2;
+  const a = S.admin, st = a.settings, me = myLvl(), adm = myCan('settings');
   const when = (ts) => (ts ? `${U.fmtDay(ts)}, ${U.fmtTime(ts)}` : '');
-  const canTouch = (u) => u.id !== S.me.id && me > roleLvl(u.role);
+  const canTouch = (u) => u.id !== S.me.id && me > roleLvl(u.role) && ['roles', 'kick', 'ban'].some(myCan);
   body.innerHTML = `<h2>Управление сервером</h2>
     ${adm ? `<div class="group"><span class="lbl">Сервер</span>
       <label class="field"><span class="lbl">Название — его видят все участники</span><input class="txt" id="ad-name" maxlength="40" value="${esc(st.name)}"></label>
@@ -3901,16 +4073,16 @@ function renderAdmin() {
     if (!u) return;
     const items = [];
     if (me >= 3 && u.role !== 'admin') items.push({ label: 'Сделать админом', icon: 'users', fn: () => net.send({ t: 'role_set', id: u.id, role: 'admin' }) });
-    if (me >= 2 && u.role !== 'mod') items.push({ label: 'Сделать модератором', icon: 'users', fn: () => net.send({ t: 'role_set', id: u.id, role: 'mod' }) });
-    for (const [tid, t] of Object.entries(S.info?.roles?.titles || {})) if (t.lvl < me && u.role !== 't:' + tid) items.push({ label: `Должность: ${t.name}`, icon: 'star', fn: () => net.send({ t: 'role_set', id: u.id, role: 't:' + tid }) });
-    if (u.role) items.push({ label: 'Снять должность', icon: 'x', fn: () => net.send({ t: 'role_set', id: u.id, role: null }) });
+    if (myCan('roles') && me > 1 && u.role !== 'mod') items.push({ label: 'Сделать модератором', icon: 'users', fn: () => net.send({ t: 'role_set', id: u.id, role: 'mod' }) });
+    for (const [tid, t] of Object.entries(S.info?.roles?.titles || {})) if (myCan('roles') && (t.lvl || 0.5) < me && u.role !== 't:' + tid) items.push({ label: `Должность: ${t.name}`, icon: 'star', fn: () => net.send({ t: 'role_set', id: u.id, role: 't:' + tid }) });
+    if (u.role && myCan('roles')) items.push({ label: 'Снять должность', icon: 'x', fn: () => net.send({ t: 'role_set', id: u.id, role: null }) });
     if (me >= 3) items.push({ label: 'Сделать владельцем', icon: 'users', fn: () => dialog({
       title: `Сделать ${u.name} владельцем?`, ok: 'Сделать', text: 'У владельцев одинаковые права: они могут назначать админов и снимать друг друга.',
       onOk: () => { net.send({ t: 'role_set', id: u.id, role: 'owner' }); },
     }) });
     if (items.length) items.push('-');
-    if (u.online) items.push({ label: 'Выгнать на 5 минут', icon: 'hang', fn: () => net.send({ t: 'kick', id: u.id }) });
-    if (me >= 2) items.push({ label: 'Заблокировать', icon: 'lock', danger: true, fn: () => dialog({
+    if (u.online && myCan('kick')) items.push({ label: 'Выгнать на 5 минут', icon: 'hang', fn: () => net.send({ t: 'kick', id: u.id }) });
+    if (myCan('ban')) items.push({ label: 'Заблокировать', icon: 'lock', danger: true, fn: () => dialog({
       title: `Заблокировать ${u.name}?`, ico: 'lock', danger: true, ok: 'Заблокировать',
       text: 'Человек не сможет войти ни с этого профиля, ни с этого IP. Если у него осталась ссылка-приглашение, надёжнее ещё и сделать новую.',
       onOk: () => { net.send({ t: 'ban', id: u.id }); },

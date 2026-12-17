@@ -12,7 +12,7 @@ const { WebSocketServer } = require('ws');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const VERSION = '0.10.1';
+const VERSION = '0.10.2';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -69,15 +69,33 @@ const LV = { owner: 3, admin: 2, mod: 1 };
 if (!SET.titles || typeof SET.titles !== 'object') SET.titles = {};
 if (!SET.roleStyle || typeof SET.roleStyle !== 'object') SET.roleStyle = {};
 if (!SET.roomBans || typeof SET.roomBans !== 'object') SET.roomBans = {};
-const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') ? SET.titles[r.slice(2)]?.lvl || 0 : 0) : 0);
+const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') && SET.titles[r.slice(2)] ? SET.titles[r.slice(2)].lvl || 0.5 : 0) : 0);
 const lvl = (u) => roleLvl(SET.roles[u.id]);
 const lvlOf = (id) => roleLvl(SET.roles[id]);
-const rolesInfo = () => ({ style: SET.roleStyle, titles: SET.titles });
+// права должностей: у каждой — свой набор; старшинство (lvl) решает, кто кого может модерировать
+const PERMS = ['voice_kick', 'voice_mute', 'room_ban', 'kick', 'ban', 'msg_del', 'rooms', 'events', 'assets', 'invite', 'settings', 'roles', 'stats'];
+const PERMS_DEF = {
+  admin: PERMS.slice(),
+  mod: ['voice_kick', 'voice_mute', 'room_ban', 'kick', 'msg_del', 'rooms', 'events', 'assets', 'invite'],
+  0: [],
+};
+if (!SET.perms || typeof SET.perms !== 'object') SET.perms = {};
+const cleanPerms = (list) => (Array.isArray(list) ? PERMS.filter((p) => list.includes(p)) : null);
+function permsOf(role) {
+  if (!role) return [];
+  if (role === 'owner') return PERMS;
+  if (role === 'admin' || role === 'mod') return SET.perms[role] || PERMS_DEF[role];
+  const t = String(role).startsWith('t:') && SET.titles[role.slice(2)];
+  if (!t) return [];
+  return t.perms || (t.lvl >= 2 ? PERMS_DEF.admin : t.lvl >= 1 ? PERMS_DEF.mod : []);
+}
+const can = (u, p) => !!u && (SET.roles[u.id] === 'owner' || permsOf(SET.roles[u.id]).includes(p));
+const rolesInfo = () => ({ style: SET.roleStyle, titles: Object.fromEntries(Object.entries(SET.titles).map(([id, t]) => [id, { ...t, perms: permsOf('t:' + id) }])), perms: { admin: permsOf('admin'), mod: permsOf('mod') }, all: PERMS });
 const hasOwner = () => Object.values(SET.roles).includes('owner');
 // пока у сервера нет владельца, комнатами управляют все (как раньше)
-const canManageRoom = (u, r) => !hasOwner() || lvl(u) >= 1 || (r && r.by === u.id);
+const canManageRoom = (u, r) => !hasOwner() || can(u, 'rooms') || (r && r.by === u.id);
 // кто может приглашать: все / модераторы и выше / админы и выше
-const canInvite = (u) => !hasOwner() || lvl(u) >= ({ all: 0, mod: 1, admin: 2 }[SET.invitePerm] || 0);
+const canInvite = (u) => !hasOwner() || SET.invitePerm === 'all' || can(u, 'invite') || lvl(u) >= ({ all: 0, mod: 1, admin: 2 }[SET.invitePerm] || 0);
 const inviteOk = (code) => { const v = typeof code === 'string' && SET.invites[code]; return v && (!v.exp || v.exp > Date.now()) && (!v.max || v.uses < v.max) ? v : null; };
 function cleanInvites() { const now = Date.now(); for (const [c, v] of Object.entries(SET.invites)) if ((v.exp && v.exp < now) || (v.max && v.uses >= v.max)) delete SET.invites[c]; }
 // журнал подключений для админки
@@ -306,6 +324,7 @@ function download(req, res, u) {
     'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
     'x-content-type-options': 'nosniff',
     'content-security-policy': "default-src 'none'; sandbox",
+    'access-control-allow-origin': '*', // доступ всё равно только по ключу в ссылке
     'cache-control': 'private, max-age=31536000, immutable',
     'accept-ranges': 'bytes',
   };
@@ -443,7 +462,7 @@ const roomsPayload = (u) => rooms.map((r) => {
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
   const bans = SET.roomBans[r.id] || [];
   return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0,
-    banned: bans.includes(u.id), bans: lvl(u) >= 1 ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
+    banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
 function broadcastRoom(roomId, obj, except) {
@@ -639,7 +658,7 @@ function handle(user, m, conn) {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
       const i = h ? h.findIndex((x) => x.id === m.id) : -1;
       // своё — всегда; в личном чате можно удалить у обоих и чужое
-      if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm && lvl(user) < 1)) return;
+      if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm && !can(user, 'msg_del'))) return;
       const [msg] = h.splice(i, 1); markDirty(m.room);
       for (const f of msg.files || []) releaseFile(f.id);
       return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
@@ -720,7 +739,7 @@ function handle(user, m, conn) {
     }
     case 'event_del': {
       const e = SET.events.find((x) => x.id === m.id);
-      if (!e || (e.by.id !== user.id && lvl(user) < 1 && hasOwner())) return;
+      if (!e || (e.by.id !== user.id && !can(user, 'events') && hasOwner())) return;
       SET.events = SET.events.filter((x) => x !== e); saveSet();
       return broadcast({ t: 'events', events: eventsPayload() });
     }
@@ -738,10 +757,10 @@ function handle(user, m, conn) {
       const f = files.get(m.file);
       if (!NAME_RE.test(name)) return send(user.ws, { t: 'notice', text: 'Название — 2–24 латинские буквы, цифры или _' });
       if (!f || !(kind === 'emoji' ? /^image\//.test(f.mime) && f.size <= 1048576 : /^audio\//.test(f.mime) && f.size <= 1048576)) return send(user.ws, { t: 'notice', text: kind === 'emoji' ? 'Нужна картинка до 1 МБ' : 'Нужен звук до 1 МБ' });
-      if (hasOwner() && !SET.membersRooms && lvl(user) < 1) return send(user.ws, { t: 'notice', text: 'Добавлять могут только модераторы' });
+      if (hasOwner() && !SET.membersRooms && !can(user, 'assets')) return send(user.ws, { t: 'notice', text: 'Добавлять могут только модераторы' });
       if (Object.keys(SET[kind]).length >= 200) return send(user.ws, { t: 'notice', text: 'Достигнут предел — 200 штук' });
       const old = SET[kind][name];
-      if (old && old.byId !== user.id && lvl(user) < 1 && hasOwner()) return send(user.ws, { t: 'notice', text: 'Такое название уже занято' });
+      if (old && old.byId !== user.id && !can(user, 'assets') && hasOwner()) return send(user.ws, { t: 'notice', text: 'Такое название уже занято' });
       f.keep = true; fsp.writeFile(path.join(DIR_FILES, f.id + '.json'), JSON.stringify(f)).catch(() => {});
       SET[kind][name] = { file: f.id, by: user.name, byId: user.id }; saveSet();
       return broadcast({ t: 'assets', emoji: assets('emoji'), sounds: assets('sounds') });
@@ -749,7 +768,7 @@ function handle(user, m, conn) {
     case 'asset_del': {
       const kind = m.kind === 'sound' ? 'sounds' : 'emoji';
       const a = SET[kind][m.name];
-      if (!a || (a.byId !== user.id && lvl(user) < 1 && hasOwner())) return;
+      if (!a || (a.byId !== user.id && !can(user, 'assets') && hasOwner())) return;
       const f = files.get(a.file); if (f) { f.keep = false; f.ts = Date.now(); fsp.writeFile(path.join(DIR_FILES, f.id + '.json'), JSON.stringify(f)).catch(() => {}); }
       delete SET[kind][m.name]; saveSet();
       return broadcast({ t: 'assets', emoji: assets('emoji'), sounds: assets('sounds') });
@@ -846,7 +865,7 @@ function handle(user, m, conn) {
       return;
     }
     case 'room_create': {
-      if (!SET.membersRooms && hasOwner() && lvl(user) < 1) return send(user.ws, { t: 'notice', text: 'Создавать комнаты могут только модераторы' });
+      if (!SET.membersRooms && hasOwner() && !can(user, 'rooms')) return send(user.ws, { t: 'notice', text: 'Создавать комнаты могут только модераторы' });
       if (rooms.length >= CFG.maxRooms) return send(user.ws, { t: 'notice', text: 'Слишком много комнат' });
       const name = cleanText(m.name, 40).trim();
       if (!name) return;
@@ -896,11 +915,11 @@ function handle(user, m, conn) {
     }
     // ---------- админка ----------
     case 'admin_get': {
-      if (lvl(user) < 1) return;
+      if (lvl(user) < 1 && !permsOf(SET.roles[user.id]).length) return;
       return adminSend(user);
     }
     case 'admin_set': {
-      if (lvl(user) < 2) return;
+      if (!can(user, 'settings')) return;
       const nm = cleanText(m.name, 40).trim(); if (nm) SET.name = nm;
       if (/^#[0-9a-fA-F]{6}$/.test(m.color || '')) SET.color = m.color;
       if (m.maxFileMB !== undefined) { SET.maxFileMB = Math.max(1, Math.min(4000, Math.round(+m.maxFileMB) || 500)); CFG.maxFile = SET.maxFileMB * 1048576; }
@@ -916,7 +935,7 @@ function handle(user, m, conn) {
       const cur = lvlOf(m.id), me = lvl(user);
       if (!ID_RE.test(m.id || '') || !SET.names[m.id]) return;
       // владелец меняет всех; админ — только тех, кто ниже, и не выше модератора
-      if (me < 3 && (me < 2 || cur >= 2 || roleLvl(role) >= 2)) return;
+      if (me < 3 && (!can(user, 'roles') || cur >= me || roleLvl(role) >= me)) return;
       if (m.id === user.id && me === 3 && Object.values(SET.roles).filter((x) => x === 'owner').length < 2) return send(user.ws, { t: 'notice', text: 'Сначала назначьте другого владельца' });
       if (role) SET.roles[m.id] = role; else delete SET.roles[m.id];
       saveSet(); ev('role', `${SET.names[m.id]?.name || '?'} → ${role ? (role.startsWith('t:') ? SET.titles[role.slice(2)].name : role) : 'участник'}`);
@@ -926,8 +945,7 @@ function handle(user, m, conn) {
     }
     case 'kick':
     case 'ban': {
-      const need = m.t === 'ban' ? 2 : 1;
-      if (lvl(user) < need || !ID_RE.test(m.id || '') || m.id === user.id) return;
+      if (!can(user, m.t) || !ID_RE.test(m.id || '') || m.id === user.id) return;
       if (lvlOf(m.id) >= lvl(user)) return send(user.ws, { t: 'notice', text: 'Нельзя: у человека такая же или старшая должность' });
       const target = users.get(m.id);
       const nm = target?.name || SET.names[m.id]?.name || '?';
@@ -939,20 +957,24 @@ function handle(user, m, conn) {
     }
     case 'title_set': {
       // своя должность: название, цвет и уровень прав (не выше, чем у того, кто создаёт)
-      if (lvl(user) < 2) return;
+      if (!can(user, 'roles')) return;
       const name = cleanText(m.name, 24).replace(/\s+/g, ' ').trim();
       if (!name) return send(user.ws, { t: 'notice', text: 'Назовите должность' });
-      const l = Math.max(0, Math.min(lvl(user) - 1, Math.round(Number(m.lvl) || 0)));
+      let l = Math.max(0, Math.min(2, Math.round(Number(m.lvl) || 0)));
+      while (l > 0 && (l || 0.5) >= lvl(user)) l--;
+      if ((l || 0.5) >= lvl(user)) return;
+      // нельзя дать больше прав, чем есть у самого
+      const perms = (cleanPerms(m.perms) || (l >= 2 ? PERMS_DEF.admin : l >= 1 ? PERMS_DEF.mod : [])).filter((p) => can(user, p));
       const id = typeof m.id === 'string' && SET.titles[m.id] ? m.id : newId().slice(0, 8).replace(/[^A-Za-z0-9]/g, 'x');
-      if (SET.titles[id] && SET.titles[id].lvl >= lvl(user)) return;
+      if (SET.titles[id] && (SET.titles[id].lvl || 0.5) >= lvl(user)) return;
       if (!SET.titles[id] && Object.keys(SET.titles).length >= 30) return send(user.ws, { t: 'notice', text: 'Не больше 30 должностей' });
-      SET.titles[id] = { name, color: cleanColor(m.color), lvl: l };
+      SET.titles[id] = { name, color: cleanColor(m.color), lvl: l, perms };
       saveSet(); broadcast(serverInfo()); broadcastPresence(); broadcastMembers();
       return adminSend(user);
     }
     case 'title_del': {
       const t = SET.titles[m.id];
-      if (!t || lvl(user) < 2 || t.lvl >= lvl(user)) return;
+      if (!t || !can(user, 'roles') || (t.lvl || 0.5) >= lvl(user)) return;
       delete SET.titles[m.id];
       for (const [id, r] of Object.entries(SET.roles)) if (r === 't:' + m.id) delete SET.roles[id];
       saveSet(); broadcast(serverInfo()); broadcastPresence(); broadcastMembers();
@@ -960,7 +982,9 @@ function handle(user, m, conn) {
     }
     case 'role_style': {
       // переименовать или перекрасить «Админ» и «Модератор»
-      if (!['admin', 'mod'].includes(m.role) || lvl(user) < (m.role === 'admin' ? 3 : 2)) return;
+      if (!['admin', 'mod'].includes(m.role) || (m.role === 'admin' ? lvl(user) < 3 : !can(user, 'roles') || lvl(user) <= 1)) return;
+      const np = cleanPerms(m.perms);
+      if (np) SET.perms[m.role] = np.filter((p) => can(user, p));
       const name = cleanText(m.name, 24).replace(/\s+/g, ' ').trim();
       SET.roleStyle[m.role] = { ...(name ? { name } : {}), ...(/^#[0-9a-fA-F]{6}$/.test(m.color || '') ? { color: m.color } : {}) };
       saveSet(); broadcast(serverInfo());
@@ -969,7 +993,7 @@ function handle(user, m, conn) {
     case 'mod_voice': {
       // модерация в голосовой комнате: выгнать, заглушить для всех
       const target = users.get(m.id);
-      if (!target || target === user || lvl(user) < 1) return;
+      if (!target || target === user || !can(user, m.act === 'kick' ? 'voice_kick' : 'voice_mute')) return;
       if (lvlOf(target.id) >= lvl(user)) return send(user.ws, { t: 'notice', text: 'Нельзя: у человека такая же или старшая должность' });
       if (m.act === 'kick') {
         if (!target.voice) return;
@@ -987,7 +1011,7 @@ function handle(user, m, conn) {
     case 'room_ban': {
       // закрыть человеку доступ в комнату (и выгнать из её голоса)
       const r = rooms.find((x) => x.id === m.room);
-      if (!r || lvl(user) < 1 || !ID_RE.test(m.id || '') || m.id === user.id) return;
+      if (!r || !can(user, 'room_ban') || !ID_RE.test(m.id || '') || m.id === user.id) return;
       if (lvlOf(m.id) >= lvl(user)) return send(user.ws, { t: 'notice', text: 'Нельзя: у человека такая же или старшая должность' });
       const list = new Set(SET.roomBans[r.id] || []);
       if (m.on) list.add(m.id); else list.delete(m.id);
@@ -1005,13 +1029,13 @@ function handle(user, m, conn) {
       return;
     }
     case 'unban': {
-      if (lvl(user) < 2 || !SET.bans[m.id]) return;
+      if (!can(user, 'ban') || !SET.bans[m.id]) return;
       ev('unban', SET.bans[m.id].name); delete SET.bans[m.id]; saveSet();
       return adminSend(user);
     }
     case 'invite_reset': {
       // новая ссылка-приглашение: кто сейчас в сети, получит её сам; старая перестаёт работать
-      if (lvl(user) < 2) return;
+      if (!can(user, 'settings')) return;
       SET.groupPass = crypto.randomBytes(15).toString('base64url');
       CFG.groupPass = SET.groupPass; FILES_KEY = filesKeyFor(CFG.groupPass);
       saveSet(); ev('invite', user.name);
@@ -1031,7 +1055,7 @@ function handle(user, m, conn) {
       return send(conn.ws, { t: 'invite_created', code, room: room ? room.id : null, nonce: m.nonce });
     }
     case 'invite_revoke': {
-      if (lvl(user) < 2) return;
+      if (!can(user, 'settings')) return;
       for (const c of Object.keys(SET.invites)) if (sha(c).slice(0, 10) === m.id) delete SET.invites[c];
       saveSet();
       return adminSend(user);
@@ -1065,7 +1089,7 @@ function handle(user, m, conn) {
       return;
     }
     case 'sys_get': {
-      if (lvl(user) < 2) return;
+      if (!can(user, 'stats')) return;
       return sysSend(user);
     }
     case 'sys_act': {
@@ -1083,7 +1107,7 @@ function handle(user, m, conn) {
     }
     case 'sys_clean': {
       // удалить файлы старше N дней прямо сейчас
-      if (lvl(user) < 2) return;
+      if (!can(user, 'stats')) return;
       const days = Math.max(0, Math.min(3650, Math.round(Number(m.days))));
       if (!Number.isFinite(days)) return;
       const cut = Date.now() - days * 864e5;
@@ -1201,7 +1225,7 @@ setInterval(() => {
   const d = diskInfo();
   if (d && d.total && d.free / d.total < 0.1 && Date.now() - diskWarnAt > 12 * 3600e3) {
     diskWarnAt = Date.now(); ev('disk', `свободно ${fmtSize(d.free)}`);
-    for (const u of users.values()) if (lvl(u) >= 2) for (const c of u.conns) send(c.ws, { t: 'notice', text: `На сервере кончается место: свободно ${fmtSize(d.free)}. Управление сервером → Сервер.`, warn: true });
+    for (const u of users.values()) if (can(u, 'stats')) for (const c of u.conns) send(c.ws, { t: 'notice', text: `На сервере кончается место: свободно ${fmtSize(d.free)}. Управление сервером → Сервер.`, warn: true });
   }
 }, 5 * 60e3).unref();
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(path.join(CFG.data, f), 'utf8')); } catch { return null; } };
@@ -1227,7 +1251,7 @@ async function filesTop() {
   return list.sort((a, b) => b.size - a.size).slice(0, 6);
 }
 async function sysSend(user) {
-  if (lvl(user) < 2) return;
+  if (!can(user, 'stats')) return;
   sampleSys();
   const mem = memInfo(), disk = diskInfo();
   const all = [...files.values()];
@@ -1265,19 +1289,19 @@ async function makeBackup(withFiles) {
 }
 
 async function adminSend(user) {
-  const me = lvl(user);
+  const me = lvl(user), seeIp = can(user, 'settings') || can(user, 'ban');
   const ids = new Set([...Object.keys(SET.names), ...users.keys()]);
   const members = [...ids].map((id) => {
     const u = users.get(id); const n = SET.names[id] || {};
-    return { id, name: u?.name || n.name || 'Без имени', color: u?.color || n.color || '#888888', role: SET.roles[id] || null, online: !!u, lastSeen: u ? 0 : (seen[id] || n.ts || 0), ip: me >= 2 ? (u?.ip || n.ip || '') : '' };
+    return { id, name: u?.name || n.name || 'Без имени', color: u?.color || n.color || '#888888', role: SET.roles[id] || null, online: !!u, lastSeen: u ? 0 : (seen[id] || n.ts || 0), ip: seeIp ? (u?.ip || n.ip || '') : '' };
   }).filter((x) => !SET.bans[x.id]).sort((a, b) => roleLvl(b.role) - roleLvl(a.role) || b.online - a.online || (b.lastSeen - a.lastSeen));
   send(user.ws, {
-    t: 'admin', you: SET.roles[user.id] || null, version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
+    t: 'admin', you: SET.roles[user.id] || null, perms: SET.roles[user.id] === 'owner' ? PERMS : permsOf(SET.roles[user.id]), version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
     ownerPass: !!SET.ownerPass,
     settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm },
-    invites: me >= 2 ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
-    members, bans: me >= 2 ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
-    log: events.slice(-200).reverse().map((e) => (me >= 2 ? e : { ...e, ip: '' })),
+    invites: can(user, 'settings') ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
+    members, bans: can(user, 'ban') ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
+    log: events.slice(-200).reverse().map((e) => (seeIp ? e : { ...e, ip: '' })),
   });
 }
 
