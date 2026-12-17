@@ -618,3 +618,17 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 #inv-link { white-space: normal; overflow-wrap: anywhere; display: block; max-height: 60px; overflow: hidden; }
 .qr-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .qr-row .qr { width: 132px; }
+
+/* помощь */
+.faq { display: flex; flex-direction: column; gap: 6px; }
+.faq details { background: var(--bg1); border: 1px solid var(--line); border-radius: 12px; }
+.faq summary { padding: 12px 14px; cursor: pointer; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 10px; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--tx3); border-bottom: 2px solid var(--tx3); transform: rotate(-45deg); transition: transform .15s; flex: none; }
+.faq details[open] summary::before { transform: rotate(45deg); }
+.faq summary:hover { color: var(--acc-hi); }
+.faq-a { padding: 0 16px 12px 31px; color: var(--tx2); font-size: 13.5px; line-height: 1.55; user-select: text; }
+.faq-a p { margin: 0 0 8px; }
+.faq-a code { font: 12px var(--mono); background: var(--bg0); border: 1px solid var(--line2); border-radius: 6px; padding: 2px 6px; word-break: break-all; display: inline-block; margin-top: 4px; }
+.faq-a b { color: var(--tx); }
+.s-body a { color: var(--acc-hi); }
