@@ -159,18 +159,26 @@ function createWindow() {
 let boundsTimer = null;
 function saveBoundsSoon() { clearTimeout(boundsTimer); boundsTimer = setTimeout(saveBounds, 800); }
 
+// язык меню в трее и системных окон — тот же, что в интерфейсе (renderer/i18n)
+function T(s) {
+  const pref = cfg.lang && cfg.lang !== 'auto' ? cfg.lang : null;
+  const loc = String(app.getLocale() || 'en').slice(0, 2);
+  const lang = pref || (['ru', 'uk', 'be', 'kk'].includes(loc) ? 'ru' : loc === 'de' ? 'de' : 'en');
+  if (lang === 'ru') return s;
+  try { if (!globalThis.ZV_I18N?.[lang]) require(path.join(ROOT, 'i18n', `${lang}.js`)); } catch { return s; }
+  return globalThis.ZV_I18N?.[lang]?.t?.[s] || s;
+}
 function createTray() {
-  tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'img', 'tray.png')));
-  tray.setToolTip('Созвон');
+  if (!tray) { tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'img', 'tray.png'))); tray.on('click', showWin); }
+  tray.setToolTip(T('Созвон'));
   const menu = Menu.buildFromTemplate([
-    { label: 'Открыть Созвон', click: showWin },
-    { label: 'Микрофон вкл/выкл', click: () => send('hk', { action: 'mute', down: true, toggle: true }) },
-    { label: 'Звук вкл/выкл', click: () => send('hk', { action: 'deaf', down: true, toggle: true }) },
+    { label: T('Открыть Созвон'), click: showWin },
+    { label: T('Микрофон вкл/выкл'), click: () => send('hk', { action: 'mute', down: true, toggle: true }) },
+    { label: T('Звук вкл/выкл'), click: () => send('hk', { action: 'deaf', down: true, toggle: true }) },
     { type: 'separator' },
-    { label: 'Выйти', click: () => { quitting = true; app.quit(); } },
+    { label: T('Выйти'), click: () => { quitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
-  tray.on('click', showWin);
 }
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
@@ -309,13 +317,13 @@ let dlSeq = 0;
 function wireIpc() {
   ipcMain.handle('cfg:get', () => cfg);
   ipcMain.handle('srv:install', (e, o) => installServer(o, (line) => { if (!e.sender.isDestroyed()) e.sender.send('srv:log', line); }));
-  ipcMain.handle('cfg:set', (_e, patch) => { mergeCfg(patch); return true; });
+  ipcMain.handle('cfg:set', (_e, patch) => { mergeCfg(patch); if (patch && 'lang' in patch && tray) createTray(); return true; });
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.on('open:external', (_e, url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url); });
   ipcMain.on('win:show', showWin);
   ipcMain.on('win:attention', () => { if (win && !win.isFocused()) win.flashFrame(true); });
   ipcMain.on('win:unread', (_e, n) => {
-    if (tray) tray.setToolTip(n ? `Созвон — непрочитанных: ${n}` : 'Созвон');
+    if (tray) tray.setToolTip(n ? `${T('Созвон')} — ${n}` : T('Созвон'));
   });
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
   // из буфера отдаём только код приглашения, остальное окну не нужно
@@ -428,7 +436,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     ses.on('will-download', (_e, item) => {
       const meta = pendingDl.get(item.getURL()) || { id: ++dlSeq, name: item.getFilename() };
       pendingDl.delete(item.getURL());
-      item.setSaveDialogOptions({ title: 'Сохранить файл', defaultPath: path.join(app.getPath('downloads'), meta.name) });
+      item.setSaveDialogOptions({ title: T('Сохранить файл'), defaultPath: path.join(app.getPath('downloads'), meta.name) });
       item.on('updated', () => send('dl', { id: meta.id, name: meta.name, state: 'progress', got: item.getReceivedBytes(), total: item.getTotalBytes() }));
       item.once('done', (_ev, state) => send('dl', { id: meta.id, name: meta.name, state, path: item.getSavePath() }));
     });

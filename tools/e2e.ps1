@@ -1,7 +1,7 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group)
+param([string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group, [string]$Lang = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP 'zv-e2e'
@@ -22,17 +22,19 @@ if (-not $Invite) {
 }
 $electron = if ($Exe) { $Exe } else { Join-Path $root 'node_modules\electron\dist\electron.exe' }
 $appArg = if ($Exe) { '--zv-test' } else { "`"$root`"" }
+if ($Lang) { $appArg = "--lang=$Lang $appArg" }
 $procs = @()
-foreach ($u in @(@{ n = 'Вова'; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Привет из автотеста' }, @{ n = 'Петя'; id = 'testBBBBBB01'; c = '#6fb6ff'; msg = '' })) {
+$nA = if ($Lang) { 'Alex' } else { 'Вова' }; $nB = if ($Lang) { 'Max' } else { 'Петя' }
+foreach ($u in @(@{ n = $nA; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Привет из автотеста' }, @{ n = $nB; id = 'testBBBBBB01'; c = '#6fb6ff'; msg = '' })) {
   $t = @{ invite = $Invite; name = $u.n; id = $u.id; color = $u.c; room = 'Общая'; join = $true; duration = $Seconds * 1000 + $(if ($u.id -eq 'testAAAAAA01') { 3000 } else { 0 }); reset = $true
     out = "$out\$($u.id).json"; shot = "$out\$($u.id).png"; relay = [bool]$Relay }
   if ($u.msg) { $t.msg = $u.msg }
   if ($Share -and $u.id -eq 'testAAAAAA01') { $t.share = $Share }
-  if ($Dm -and $u.id -eq 'testAAAAAA01') { $t.dm = 'Петя'; $t.voiceMsg = $true }
+  if ($Dm -and $u.id -eq 'testAAAAAA01') { $t.dm = $nB; $t.voiceMsg = $true }
   if ($Dm -and $u.id -eq 'testAAAAAA01') { $t.rich = $true }
-  if ($Call -and $u.id -eq 'testAAAAAA01') { $t.dm = 'Петя'; $t.call = $true; $t.join = $false }
+  if ($Call -and $u.id -eq 'testAAAAAA01') { $t.dm = $nB; $t.call = $true; $t.join = $false }
   if ($Call -and $u.id -eq 'testBBBBBB01') { $t.answer = $true; $t.join = $false }
-  if ($Group -and $u.id -eq 'testAAAAAA01') { $t.groupCall = 'Петя'; $t.join = $false }
+  if ($Group -and $u.id -eq 'testAAAAAA01') { $t.groupCall = $nB; $t.join = $false }
   if ($Group -and $u.id -eq 'testBBBBBB01') { $t.answer = $true; $t.join = $false }
   if ($Video) { $t.video = $true }
   if ($CallTo -and $u.id -eq 'testAAAAAA01') { $t.dm = $CallTo; $t.call = $true; $t.join = $false }

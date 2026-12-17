@@ -19,12 +19,15 @@ public class ZvService extends Service {
     static final String CH = "zv_online";
     static final int ID = 1;
     private PowerManager.WakeLock wake;
+    // тексты уведомлений приходят из интерфейса на выбранном языке; по умолчанию — русские
+    static final java.util.Map<String, String> TXT = new java.util.HashMap<>();
+    static String t(String k, String def) { String v = TXT.get(k); return v == null || v.isEmpty() ? def : v; }
 
     static void ensureChannel(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel(CH, "Созвон в сети", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Значок, пока Созвон работает в фоне");
+        NotificationChannel ch = new NotificationChannel(CH, t("chOnline", "Созвон в сети"), NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription(t("chOnlineDesc", "Значок, пока Созвон работает в фоне"));
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -37,8 +40,8 @@ public class ZvService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_stat_zv)
-            .setContentTitle(call ? "Идёт разговор" : "Созвон в сети")
-            .setContentText(call ? "Нажмите, чтобы вернуться в Созвон" : "Звонки и сообщения будут приходить")
+            .setContentTitle(call ? t("callTitle", "Идёт разговор") : t("onTitle", "Созвон в сети"))
+            .setContentText(call ? t("callText", "Нажмите, чтобы вернуться в Созвон") : t("onText", "Звонки и сообщения будут приходить"))
             .setContentIntent(pi)
             .setOngoing(true)
             .setSilent(true)

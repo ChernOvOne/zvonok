@@ -652,6 +652,7 @@ function renderCall(st, r, list) {
   st.innerHTML = `<div class="call-main">
       ${mainCam ? `<div class="call-video" data-cam="${mainU.id}"></div>` : `<div class="call-who${S.speaking.has(partner.id) ? ' speaking' : ''}">${avatar(partner, 112)}<b>${esc(partner.name)}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>`}
       ${mainCam ? `<div class="call-top"><b>${esc(mainU.name)}${mainMe ? ' (вы)' : ''}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>` : ''}
+      ${other?.screen && other.id !== S.me.id ? `<button type="button" class="call-share${S.watch === other.id ? ' on' : ''}" data-watch="${other.id}">${icon('screen', 16)}${S.watch === other.id ? 'Скрыть экран собеседника' : `${esc(other.name)} показывает экран — смотреть`}</button>` : ''}
       ${pipId ? `<div class="call-pip ${S.pipCorner || 'br'}" data-cam="${pipId}" data-pip title="Поменять местами"></div>` : ''}
       <div class="call-ctl">
         <button type="button" data-cc="mic" class="${S.muted || S.deaf ? 'off' : ''}" title="${S.muted ? 'Включить микрофон' : 'Выключить микрофон'}">${icon(S.muted || S.deaf ? 'micOff' : 'mic', 20)}</button>
@@ -865,8 +866,19 @@ function renderPeople() {
     const me = u.id === S.me.id;
     return `<div class="person${me ? '' : ' can-dm'}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</span><small class="${c}">${esc(line)}</small></div>
       ${me ? '' : `<span class="dm-go">${icon('chat', 15)}</span>`}</div>`;
-  }).join('');
+  }).join('') + offlineHtml();
 }
+// участники сервера не в сети — им тоже можно написать, прочитают, когда зайдут
+function offlineHtml() {
+  const on = new Set(S.users.map((u) => u.id));
+  const off = (S.members || []).filter((m) => !on.has(m.id) && m.id !== S.me?.id);
+  if (!off.length) return '';
+  const showAll = S.offAll || off.length <= 30;
+  return `<span class="eyebrow off-h">Не в сети — ${off.length}</span>` + (showAll ? off : off.slice(0, 30)).map((u) =>
+    `<div class="person off can-dm" data-dm="${u.id}" title="Написать ${esc(u.name)} лично — прочитает, когда зайдёт">${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${u.role ? ` <span class="role r-${u.role}">${ROLE_NAME[u.role]}</span>` : ''}</span><small>${esc(U.fmtSeen(u.lastSeen))}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`).join('')
+    + (showAll ? '' : `<button type="button" class="btn small off-more" id="off-more">Показать всех (${off.length})</button>`);
+}
+document.addEventListener('click', (e) => { if (e.target.closest?.('#off-more')) { S.offAll = true; renderPeople(); } });
 
 function renderSpeaking() {
   for (const el of document.querySelectorAll('[data-uid]')) {
@@ -916,7 +928,7 @@ function msgHtml(m, prev) {
   return `<div class="msg${cont2 ? ' cont' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
     ${cont2 ? `<span class="msg-time">${U.fmtTime(m.ts)}</span>` : avatar(m.author, 36)}
     <div class="msg-body">
-      ${cont2 ? '' : `<div class="mh"><b>${esc(m.author.name)}</b><time title="${new Date(m.ts).toLocaleString('ru-RU')}">${U.fmtTime(m.ts)}</time></div>`}
+      ${cont2 ? '' : `<div class="mh"><b>${esc(m.author.name)}</b><time title="${new Date(m.ts).toLocaleString(globalThis.ZV_LANG?.locale || 'ru-RU')}">${U.fmtTime(m.ts)}</time></div>`}
       ${fw}${rp}
       ${m.text ? `<div class="mt">${U.fmt(m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${files ? `<div class="atts">${files}</div>` : ''}
@@ -1423,7 +1435,7 @@ async function stopRec(sendIt) {
   const w31 = wave.map((v) => Math.round(Math.sqrt(v / peak) * 31));
   const blob = new Blob(r.chunks, { type: 'audio/webm' });
   const d = new Date();
-  const it = { key: U.uid(), file: blob, name: `Голосовое ${d.toLocaleDateString('ru-RU')} ${U.fmtTime(d)}.webm`.replace(/[/:]/g, '-'), size: blob.size, mime: 'audio/webm', progress: 0 };
+  const it = { key: U.uid(), file: blob, name: `Голосовое ${d.toLocaleDateString(globalThis.ZV_LANG?.locale || 'ru-RU')} ${U.fmtTime(d)}.webm`.replace(/[/:]/g, '-'), size: blob.size, mime: 'audio/webm', progress: 0 };
   S.sending = true; renderTray();
   try {
     const meta = await upload(it);
@@ -1727,7 +1739,11 @@ function serverTab(body) {
 async function appTab(body) {
   const ap = S.cfg.app || {};
   const ver = await zv.version();
+  const L = globalThis.ZV_LANG || { pref: 'auto' };
   body.innerHTML = `<h2>Приложение</h2>
+    <div class="group"><span class="lbl">Язык</span>
+      <div class="seg2" id="ap-lang">${[['auto', 'Как в системе'], ['ru', 'Русский'], ['en', 'English'], ['de', 'Deutsch']].map(([v, t]) => `<button type="button" data-v="${v}" class="${L.pref === v || (v === 'auto' && !['ru', 'en', 'de'].includes(L.pref)) ? 'sel' : ''}" ${v === 'auto' ? '' : 'data-nt'}>${t}</button>`).join('')}</div>
+    </div>
     <div class="switches">
       ${MOBILE ? `<div class="sw"><div>Оставаться в сети в фоне<small>Звонки и сообщения приходят, даже когда Созвон свёрнут. В шторке будет значок Созвона</small></div>${tg('ap-bg', ap.background !== false)}</div>`
         : `<div class="sw"><div>Запускать вместе с Windows<small>Созвон стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
@@ -1742,6 +1758,12 @@ async function appTab(body) {
     ${MOBILE ? '' : `<div class="group"><span class="lbl">Созвон на телефон</span><div class="qr-row"><div class="qr">${qrSvg('https://chernovone.github.io/zvonok/')}</div>
       <span class="hint" style="flex:1;min-width:200px">Наведите камеру телефона — откроется страница, где можно скачать Созвон для Android. Чтобы войти на телефоне в этот же аккаунт, после установки откройте здесь «Профиль → Подключить телефон».</span></div></div>`}
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
+  $('#ap-lang').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
+    const go = () => { L.set?.(b.dataset.v); saveCfg({ lang: b.dataset.v }); location.reload(); };
+    if (S.voiceRoom) dialog({ title: 'Сменить язык?', text: 'Приложение перезапустится, текущий разговор прервётся.', ok: 'Сменить', onOk: go });
+    else go();
+  };
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
   $('#upd-now').onclick = installNow;
   const setApp = (p) => saveCfg({ app: { ...(S.cfg.app || {}), ...p } });
@@ -1869,7 +1891,7 @@ net.on('welcome', (m) => {
   if (m.openRoom) S.cfg.lastRoom = m.openRoom; // пришли по приглашению в комнату — сразу в неё
   const ce = curEntry();
   if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
-  S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || [];
+  S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
   voice.myId = m.you; voice.ice = m.ice;
   S.lastState = '';
@@ -2075,6 +2097,7 @@ net.on('ring_end', (m) => {
   }
 });
 
+net.on('members', (m) => { S.members = m.members || []; renderPeople(); });
 net.on('call_decline', (m) => { if (S.voiceRoom === m.room) toast(`${m.from.name} ${m.busy ? 'сейчас занят(а)' : 'отклонил(а) звонок'}`); });
 
 // ---------- события интерфейса ----------
@@ -2385,7 +2408,7 @@ async function runTest(T) {
   if (T.join && r) await joinVoice(r.id);
   if (T.showcase && r) {
     if (T.showcase === 'a') {
-      for (const t of ['Вечером созвон в 21:00, кто с нами?', 'Я буду, только поем 🍜', 'Скинул запись прошлой катки, гляньте 🔥']) { net.send({ t: 'msg', room: S.sel, text: t }); await sleep(250); }
+      for (const t of ({ en: ['Call tonight at 9 pm, who’s in?', 'I’m in, just grabbing food 🍜', 'Posted the replay from last match, check it out 🔥'], de: ['Heute um 21 Uhr Call, wer ist dabei?', 'Bin dabei, esse nur noch kurz 🍜', 'Hab die Aufnahme vom letzten Match hochgeladen 🔥'] }[globalThis.ZV_LANG?.lang] || ['Вечером созвон в 21:00, кто с нами?', 'Я буду, только поем 🍜', 'Скинул запись прошлой катки, гляньте 🔥'])) { net.send({ t: 'msg', room: S.sel, text: t }); await sleep(250); }
     }
     if (T.showcaseCam) { await sleep(1500); await startCam().catch(() => {}); }
   }

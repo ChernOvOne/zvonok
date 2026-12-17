@@ -325,7 +325,19 @@ function client(id, name, p = pass, extra = {}) {
   check(!(await guest.wait((m) => m.t === 'history' && m.room === gid)).denied, 'убрать другого может только создатель');
   back.send({ t: 'group_update', room: gid, remove: 'memberMMMM' });
   check(!!(await back.wait((m) => m.t === 'dms' && !m.dms.some((d) => d.id === gid))), 'выйти из группы');
-  for (const c of [own, mem, fresh, back, guest]) c.ws.close();
+  // участники не в сети видны, им можно написать
+  guest.ws.close();
+  const mm = await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'guestGGGGG'));
+  check(!!mm, 'список участников включает тех, кто не в сети');
+  own.send({ t: 'dm_open', with: 'guestGGGGG' });
+  const od = await own.wait((m) => m.t === 'dms' && m.open);
+  check(od.dms.some((d) => d.id === od.open && d.with.name === 'Гость'), 'можно написать тому, кто не в сети');
+  own.send({ t: 'msg', room: od.open, text: 'прочитаешь потом' });
+  const g2 = await client('guestGGGGG', 'Гость', 'x', { secret: 'secret-guest-123456789' });
+  const wg2 = await g2.wait((m) => m.t === 'welcome');
+  check(wg2.dms.some((d) => d.id === od.open), 'зашёл — личный чат с сообщением уже есть');
+  g2.ws.close();
+  for (const c of [own, mem, fresh, back]) c.ws.close();
   console.log(`\nИтог: ${ok} прошло, ${bad} не прошло`);
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error('ОШИБКА', e); process.exit(1); });

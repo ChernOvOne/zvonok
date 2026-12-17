@@ -7,6 +7,7 @@
 <title>Созвон</title>
 <meta name="description" content="Голос, чат и файлы для своих. Приглашение в Созвон.">
 <link rel="icon" href="icon.png">
+<script src="i18n.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
 <style>
@@ -158,7 +159,7 @@
       </div>
       <p class="meta" id="ver">Бесплатно, с открытым кодом. Обновляется само.</p>
     </div>
-    <img class="shot" src="shot.png" alt="Окно Созвона: комнаты, видеозвонок и чат" width="1240" height="800">
+    <img class="shot" id="shot" src="shot.png" alt="Окно Созвона: комнаты, видеозвонок и чат" width="1240" height="800">
   </section>
 
   <section id="features">
@@ -216,7 +217,7 @@
 (function () {
   var android = /Android/i.test(navigator.userAgent);
   var ext = android ? /\.apk$/i : /\.exe$/i;
-  var dlLabel = android ? 'Скачать для Android' : 'Скачать для Windows';
+  var dlLabel = T(android ? 'Скачать для Android' : 'Скачать для Windows');
   function fixDl(el) {
     if (!el) return;
     el.lastChild.textContent = dlLabel;
@@ -230,18 +231,19 @@
   var m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
   if (!m) {
     document.getElementById('plain').hidden = false;
+    if (window.ZV_SITE_LANG && window.ZV_SITE_LANG !== 'ru') document.getElementById('shot').src = 'shot-' + window.ZV_SITE_LANG + '.png';
     var win = document.getElementById('dl-win'), apk = document.getElementById('dl-apk');
     (android ? apk : win).classList.add('primary');
     fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest').then(function (r) { return r.json(); }).then(function (j) {
       (j.assets || []).forEach(function (x) {
-        var mb = Math.round(x.size / 1048576) + ' МБ';
-        if (/\.exe$/i.test(x.name)) { win.href = x.browser_download_url; document.getElementById('v-win').textContent = 'установщик .exe · ' + mb; }
-        if (/\.apk$/i.test(x.name)) { apk.href = x.browser_download_url; document.getElementById('v-apk').textContent = 'файл .apk · ' + mb; }
+        var mb = Math.round(x.size / 1048576) + T(' МБ');
+        if (/\.exe$/i.test(x.name)) { win.href = x.browser_download_url; document.getElementById('v-win').textContent = T('установщик .exe') + ' · ' + mb; }
+        if (/\.apk$/i.test(x.name)) { apk.href = x.browser_download_url; document.getElementById('v-apk').textContent = T('файл .apk') + ' · ' + mb; }
       });
-      if (j.tag_name) document.getElementById('ver').textContent = 'Версия ' + j.tag_name.replace(/^v/, '') + '. Бесплатно, с открытым кодом. Обновляется само.';
+      if (j.tag_name) document.getElementById('ver').textContent = T('Версия ') + j.tag_name.replace(/^v/, '') + T('. Бесплатно, с открытым кодом. Обновляется само.');
     }).catch(function () {});
     document.getElementById('cmd-copy').onclick = function () {
-      navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function () { document.getElementById('cmd-copy').textContent = 'Скопировано'; });
+      navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function () { document.getElementById('cmd-copy').textContent = T('Скопировано'); });
     };
     return;
   }
@@ -252,8 +254,8 @@
   document.getElementById('invited').hidden = false;
   if (/^ZVP1/.test(code)) {
     // ссылка «подключить телефон» из приложения на компьютере: вход в тот же аккаунт
-    document.querySelector('#invited h1').textContent = 'Вход в ваш аккаунт Созвона';
-    document.querySelector('#invited h1 + p').textContent = 'Откройте Созвон — он войдёт под тем же ником, с вашими серверами. Никому не пересылайте эту ссылку.';
+    document.querySelector('#invited h1').textContent = T('Вход в ваш аккаунт Созвона');
+    document.querySelector('#invited h1 + p').textContent = T('Откройте Созвон — он войдёт под тем же ником, с вашими серверами. Никому не пересылайте эту ссылку.');
   }
   var open = document.getElementById('open');
   var dl = document.getElementById('dl');
@@ -262,15 +264,15 @@
 
   // прямая ссылка на установщик последней версии (на телефоне — APK)
   fixDl(dl);
-  if (android) document.querySelector('#invited ol li').innerHTML = 'Нет Созвона? <b>Скачайте</b> APK и откройте его — телефон попросит разрешить установку из браузера.';
+  if (android) document.querySelector('#invited ol li').innerHTML = T('Нет Созвона? <b>Скачайте</b> APK и откройте его — телефон попросит разрешить установку из браузера.');
 
   // при скачивании кладём приглашение в буфер: Созвон подхватит его при первом запуске
   dl.addEventListener('click', function () {
     if (navigator.clipboard) navigator.clipboard.writeText(link).catch(function () {});
-    msg.textContent = 'Приглашение скопировано — Созвон подхватит его сам после установки';
+    msg.textContent = T('Приглашение скопировано — Созвон подхватит его сам после установки');
   });
   open.addEventListener('click', function () {
-    msg.textContent = 'Если ничего не открылось — сначала скачайте и установите Созвон';
+    msg.textContent = T('Если ничего не открылось — сначала скачайте и установите Созвон');
   });
   // пробуем открыть приложение сразу
   setTimeout(function () { location.href = appUrl; }, 400);

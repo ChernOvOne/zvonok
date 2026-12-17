@@ -38,6 +38,13 @@ public class ZvNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setTexts(PluginCall pc) {
+        JSObject o = pc.getData();
+        for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); ZvService.TXT.put(k, o.optString(k)); }
+        pc.resolve();
+    }
+
+    @PluginMethod
     public void setState(PluginCall pc) {
         online = pc.getBoolean("online", online);
         call = pc.getBoolean("call", call);
@@ -50,7 +57,7 @@ public class ZvNativePlugin extends Plugin {
         Context c = getContext();
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CH_CALL, "Входящие звонки", NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel ch = new NotificationChannel(CH_CALL, ZvService.t("chCalls", "Входящие звонки"), NotificationManager.IMPORTANCE_HIGH);
             ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
                 new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
             ch.enableVibration(true);
@@ -64,7 +71,7 @@ public class ZvNativePlugin extends Plugin {
         Notification n = new NotificationCompat.Builder(c, CH_CALL)
             .setSmallIcon(R.drawable.ic_stat_zv)
             .setContentTitle(name)
-            .setContentText(video ? "Видеозвонок в Созвоне" : "Звонит вам в Созвоне")
+            .setContentText(ZvService.t(video ? "ringVideo" : "ringVoice", video ? "Видеозвонок в Созвоне" : "Звонит вам в Созвоне"))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(pi)

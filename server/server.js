@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -391,6 +391,16 @@ const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '�
 const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
 const presence = () => [...users.values()].map(pub);
 const broadcastPresence = () => broadcast({ t: 'presence', users: presence() });
+// все участники сервера, в том числе не в сети: чтобы им можно было написать (как в Discord)
+const MEMBER_DAYS = 90;
+function members() {
+  const since = Date.now() - MEMBER_DAYS * 864e5;
+  return Object.entries(SET.names)
+    .filter(([id, n]) => !SET.bans[id] && Math.max(seen[id] || 0, n.ts || 0) > since)
+    .map(([id, n]) => ({ id, name: n.name, color: n.color, role: SET.roles[id] || null, lastSeen: seen[id] || n.ts || 0 }))
+    .sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 500);
+}
+const broadcastMembers = () => broadcast({ t: 'members', members: members() });
 const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
@@ -614,8 +624,9 @@ function handle(user, m, conn) {
       const other = users.get(m.with);
       const id = dmIdFor(user.id, m.with);
       if (!dms[id]) {
-        if (!other) return send(user.ws, { t: 'notice', text: 'Собеседник не в сети' });
-        dms[id] = { who: [user.id, m.with].sort(), names: {}, ts: Date.now() };
+        // написать можно и тому, кто сейчас не в сети — прочитает, когда зайдёт
+        if (!other && !knownName(m.with)) return send(user.ws, { t: 'notice', text: 'Такого участника нет на сервере' });
+        dms[id] = { who: [user.id, m.with].sort(), names: other ? {} : { [m.with]: knownName(m.with) }, ts: Date.now() };
       }
       dmTouch(id, user, other);
       return send(user.ws, { t: 'dms', dms: dmsPayload(user), open: id });
@@ -895,8 +906,10 @@ wss.on('connection', (ws, req) => {
         viaInvite.uses += 1;
         if (viaInvite.room) SET.access[m.id] = [...new Set([...(SET.access[m.id] || []), viaInvite.room])];
       }
+      const newMember = !SET.names[m.id];
       SET.names[m.id] = { name: cleanName(m.name), color: cleanColor(m.color), ip, ts: Date.now() };
       saveSet();
+      if (newMember) setTimeout(broadcastMembers, 50);
       conn = { ws, ip };
       user = users.get(m.id);
       const fresh = !user;
@@ -910,7 +923,7 @@ wss.on('connection', (ws, req) => {
       for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(),
-        ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
+        members: members(), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
         server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user),
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
@@ -938,7 +951,9 @@ wss.on('connection', (ws, req) => {
       users.delete(user.id);
       if (user.voice) leaveVoice(user);
       seen[user.id] = Date.now(); saveSeen();
+      if (SET.names[user.id]) SET.names[user.id] = { ...SET.names[user.id], name: user.name, color: user.color };
       broadcastPresence();
+      broadcastMembers();
       pushDmsToPartners(user.id);
       log('вышел', user.name); ev('leave', user.name, user.ip);
     }

@@ -115,6 +115,16 @@
     audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
     onBack: (fn) => { backFn = fn; },
   };
+  // тексты системных уведомлений — на языке интерфейса
+  // словари подключаются ниже по странице — тексты отдаём, когда она загрузилась
+  document.addEventListener('DOMContentLoaded', () => {
+  const tr = globalThis.ZV_LANG?.tr || ((x) => x);
+  Nat.setTexts?.({
+    chOnline: tr('Созвон в сети'), chOnlineDesc: tr('Значок, пока Созвон работает в фоне'), onTitle: tr('Созвон в сети'),
+    onText: tr('Звонки и сообщения будут приходить'), callTitle: tr('Идёт разговор'), callText: tr('Нажмите, чтобы вернуться в Созвон'),
+    chCalls: tr('Входящие звонки'), ringVideo: tr('Видеозвонок в Созвоне'), ringVoice: tr('Звонит вам в Созвоне'),
+  }).catch(noop);
+  });
   const bg = load().app?.background !== false;
   Nat.setState({ online: bg }).catch(noop);
   if (ZvNotification._perm !== 'granted') setTimeout(() => LN.requestPermissions().catch(noop), 1500);

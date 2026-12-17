@@ -656,3 +656,9 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .grp-x:hover { background: var(--off-soft); color: var(--off); }
 .menu-head { padding: 8px 10px 4px; font-weight: 600; font-size: 14px; }
 .seg.three { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.call-share { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; background: var(--acc); color: var(--acc-ink); font-weight: 600; font-size: 13.5px; box-shadow: 0 6px 20px rgba(0,0,0,.4); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+.call-share.on { background: var(--bg3); color: var(--tx); }
+.off-h { margin-top: 14px; }
+.person.off { opacity: .55; }
+.person.off:hover { opacity: 1; }
+.off-more { margin: 6px 8px; }

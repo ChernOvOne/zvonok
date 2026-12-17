@@ -82,10 +82,10 @@ export function fmtSeen(ts) {
   const d = Date.now() - ts;
   if (d < 60e3) return 'был(а) в сети только что';
   if (d < 3600e3) return `был(а) в сети ${Math.round(d / 60e3)} мин назад`;
-  const t = new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const t = new Date(ts).toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' });
   if (dayKey(ts) === dayKey(Date.now())) return `был(а) в сети сегодня в ${t}`;
   if (dayKey(ts) === dayKey(Date.now() - 864e5)) return `был(а) в сети вчера в ${t}`;
-  return `был(а) в сети ${new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`;
+  return `был(а) в сети ${new Date(ts).toLocaleDateString(LOC(), { day: 'numeric', month: 'long' })}`;
 }
 
 export const initials = (name) => {
@@ -101,17 +101,20 @@ export function fmtSize(n) {
 }
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-export const fmtTime = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+export const fmtTime = (ts) => new Date(ts).toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' });
 export function dayKey(ts) { const d = new Date(ts); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
 export function fmtDay(ts) {
   const d = new Date(ts); const now = new Date();
   const y = new Date(now); y.setDate(now.getDate() - 1);
   if (dayKey(ts) === dayKey(now)) return 'Сегодня';
   if (dayKey(ts) === dayKey(y)) return 'Вчера';
+  if (LOC() !== 'ru-RU') return d.toLocaleDateString(LOC(), { day: 'numeric', month: 'long', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
 }
 
+const LOC = () => globalThis.ZV_LANG?.locale || 'ru-RU';
 export function plural(n, one, few, many) {
+  if (globalThis.ZV_LANG) return globalThis.ZV_LANG.plural(n, one, few, many);
   const a = Math.abs(n) % 100, b = a % 10;
   if (a > 10 && a < 20) return many;
   if (b > 1 && b < 5) return few;
