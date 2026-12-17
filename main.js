@@ -52,6 +52,42 @@ function placeOverlay() {
   const y = ovlCorner.includes('b') ? wa.y + wa.height - h - 8 : wa.y + 8;
   ovl.setBounds({ x, y, width: w, height: h });
 }
+// вход в YouTube для «Смотреть вместе»: с адресов VPN встроенный плеер просит подтвердить, что вы не бот.
+// Окно входа Google в той же сессии — дальше плеер в приложении открывается от аккаунта. Пароль видит только Google.
+const CHROME_UA = () => session.defaultSession.getUserAgent().replace(/\s*(Electron|zvonok|Созвон)\/\S+/gi, '');
+async function ytSigned() {
+  const c = await session.defaultSession.cookies.get({ domain: '.youtube.com' }).catch(() => []);
+  return c.some((x) => x.name === 'LOGIN_INFO' || x.name === 'SAPISID');
+}
+function wireYouTube() {
+  let lw = null;
+  ipcMain.handle('yt:status', () => ytSigned());
+  ipcMain.handle('yt:login', () => new Promise((resolve) => {
+    if (lw && !lw.isDestroyed()) { lw.focus(); return resolve(false); }
+    lw = new BrowserWindow({ parent: win, width: 480, height: 720, title: 'YouTube', autoHideMenuBar: true, backgroundColor: '#ffffff',
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    lw.webContents.setUserAgent(CHROME_UA());
+    lw.webContents.setWindowOpenHandler(({ url }) => { lw.loadURL(url); return { action: 'deny' }; });
+    let done = false;
+    const check = async (url) => {
+      if (done || !/^https:\/\/(www|m)\.youtube\.com\//.test(url)) return;
+      if (await ytSigned()) { done = true; resolve(true); setTimeout(() => lw && !lw.isDestroyed() && lw.close(), 300); }
+    };
+    lw.webContents.on('did-navigate', (_e, url) => check(url));
+    lw.webContents.on('did-navigate-in-page', (_e, url) => check(url));
+    lw.on('closed', async () => { lw = null; if (!done) resolve(await ytSigned()); });
+    lw.loadURL('https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=' + encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=%2F'));
+  }));
+  ipcMain.handle('yt:logout', async () => {
+    const ses = session.defaultSession;
+    for (const d of ['.youtube.com', '.google.com', 'accounts.google.com', '.youtube-nocookie.com']) {
+      for (const c of await ses.cookies.get({ domain: d }).catch(() => [])) {
+        await ses.cookies.remove(`https://${c.domain.replace(/^\./, '')}${c.path}`, c.name).catch(() => {});
+      }
+    }
+    return ytSigned();
+  });
+}
 function wireOverlay() {
   ipcMain.on('ovl:set', (_e, { on, corner }) => {
     if (corner) ovlCorner = String(corner);
@@ -409,6 +445,8 @@ function wireIpc() {
   ipcMain.on('upd:install', installUpdate);
 
   ipcMain.handle('test:cfg', () => TEST);
+  // нажатие «как пользователь»: полноэкранный режим разрешён только по настоящему жесту
+  ipcMain.handle('test:gesture', (_e, sel) => TEST && win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(String(sel))})?.click()`, true));
   ipcMain.on('test:report', async (_e, data) => {
     if (TEST && TEST.out) await fsp.writeFile(TEST.out, JSON.stringify(data, null, 1));
     if (!TEST || !TEST.stay) { quitting = true; app.quit(); }
@@ -481,7 +519,8 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
     // YouTube в «Смотреть вместе»: встроенный плеер требует адрес страницы, у приложения его нет
     ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube-nocookie.com/*', 'https://*.youtube.com/*', 'https://*.googlevideo.com/*'] }, (d, cb) => {
-      d.requestHeaders.Referer = 'https://chernovone.github.io/'; cb({ requestHeaders: d.requestHeaders });
+      if (win && !win.isDestroyed() && d.webContentsId === win.webContents.id) d.requestHeaders.Referer = 'https://chernovone.github.io/';
+      cb({ requestHeaders: d.requestHeaders });
     });
     ses.on('will-download', (_e, item) => {
       const meta = pendingDl.get(item.getURL()) || { id: ++dlSeq, name: item.getFilename() };
@@ -506,6 +545,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     Menu.setApplicationMenu(null);
     wireIpc();
     wireOverlay();
+    wireYouTube();
     createWindow();
     if (!TEST) createTray();
   });

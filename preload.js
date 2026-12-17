@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('zv', {
   onDownload: (cb) => on('dl', cb),
   attention: () => ipcRenderer.send('win:attention'),
   idle: () => ipcRenderer.invoke('idle:get'),
+  yt: { status: () => ipcRenderer.invoke('yt:status'), login: () => ipcRenderer.invoke('yt:login'), logout: () => ipcRenderer.invoke('yt:logout') },
   overlay: {
     set: (on, corner) => ipcRenderer.send('ovl:set', { on, corner }),
     data: (list) => ipcRenderer.send('ovl:data', list),
@@ -54,5 +55,6 @@ contextBridge.exposeInMainWorld('zv', {
     cfg: () => ipcRenderer.invoke('test:cfg'),
     report: (d) => ipcRenderer.send('test:report', d),
     shot: (file) => ipcRenderer.invoke('test:shot', file),
+    gesture: (sel) => ipcRenderer.invoke('test:gesture', sel),
   },
 });

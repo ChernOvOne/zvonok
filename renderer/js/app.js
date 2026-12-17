@@ -361,6 +361,7 @@ async function joinVoice(id, { video = false } = {}) {
   if (video) startCam();
 }
 function leaveVoice(silent) {
+  stopMovie(true);
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
   stopShare(true); closeWatch(); stopCam(true); recordStop();
@@ -429,7 +430,7 @@ zv.onHotkey(({ action, down }) => {
 });
 
 // ---------- отрисовка ----------
-function renderAll() { renderEvents(); renderWatch(); updateOverlay(); renderTitle(); renderRooms(); renderHeader(); renderStage(); renderVpanel(); renderPeople(); renderComposer(); }
+function renderAll() { renderEvents(); renderWatch(); updateOverlay(); renderTitle(); renderRooms(); renderHeader(); renderStage(); renderVpanel(); renderPeople(); renderComposer(); refreshCf(); }
 
 function renderTitle() {
   const n = S.users.length;
@@ -849,7 +850,7 @@ function renderVpanel() {
       ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
       <button type="button" class="hang" id="v-hang" title="${room(S.voiceRoom)?.dm ? 'Завершить звонок' : 'Выйти из комнаты'}">${icon('hang', 22)}</button></div>
       ${vtoolsHtml()}
-      ${S.share ? `<div class="live-line"><i></i>Вы показываете экран · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
+      ${S.share ? `<div class="live-line"><i></i>${S.share.movie ? 'Вы показываете фильм' : 'Вы показываете экран'} · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
   const k = (S.cfg.keys || {}).ptt;
   let line = S.mode === 'dnd' ? 'Не беспокоить' : S.mode === 'away' ? 'Отошёл(ла)' : S.cfg.stext || 'Микрофон вкл.', lc = '';
@@ -1831,7 +1832,7 @@ async function appTab(body) {
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
 const tabs = () => [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab],
-  ...(myLvl() >= 1 ? [['admin', 'Управление сервером', adminTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
+  ...(myLvl() >= 1 ? [['admin', 'Управление сервером', adminTab]] : []), ...(myLvl() >= 2 ? [['sys', 'Состояние сервера', sysTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
   openModal(`<div class="settings" role="dialog" aria-label="Настройки">
@@ -2071,6 +2072,7 @@ net.on('speaking', (m) => {
   if (m.on) { S.speaking.add(m.id); const u = user(m.id); if (u) S.speakingSeen.add(u.name); } else S.speaking.delete(m.id);
   renderSpeaking();
   updateOverlay();
+  for (const el of document.querySelectorAll(`.cf[data-cf="${m.id}"]`)) el.classList.toggle('speaking', !!m.on);
 });
 net.on('signal', (m) => voice.signal(m.from, m.data));
 net.on('history', (m) => {
@@ -2518,12 +2520,63 @@ function watchDialog() {
   openModal(`<div class="dlg"><h2>${icon('tv', 18)}Смотреть вместе</h2>
     <span class="hint">Видео идёт у всех в комнате одновременно: пауза и перемотка — тоже у всех.</span>
     <label class="lbl" for="wy">Ссылка на YouTube</label><input id="wy" placeholder="https://youtu.be/…">
+    ${!MOBILE ? `<span class="lbl">Или фильм с компьютера</span><button type="button" class="res wt-local" id="wloc">${icon('screen', 18)}<div><b>Выбрать файл…</b><span>Идёт трансляцией от вас — на сервер ничего не загружается, размер не важен</span></div></button>` : ''}
     ${vids.length ? `<span class="lbl">Или видео из чата</span><div class="res-list">${vids.slice(-12).reverse().map((f) => `<button type="button" class="res" data-wfile="${f.id}" data-wname="${esc(f.name)}">${icon('video', 18)}<div><b>${esc(f.name)}</b><span>${U.fmtSize(f.size)}</span></div></button>`).join('')}</div>` : '<span class="hint">Видео, отправленные в чат, тоже можно смотреть вместе — они появятся здесь.</span>'}
     <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="wok">Смотреть</button></div></div>`);
   $('#wy').focus();
   $('#wok').onclick = () => { const id = ytId($('#wy').value); if (!id) return toast('Не похоже на ссылку YouTube', 'warn'); net.send({ t: 'wt', act: 'set', kind: 'yt', vid: id, name: 'YouTube' }); closeModal(); };
   for (const b of document.querySelectorAll('[data-wfile]')) b.onclick = () => { net.send({ t: 'wt', act: 'set', kind: 'file', vid: b.dataset.wfile, name: b.dataset.wname }); closeModal(); };
+  const lb = $('#wloc');
+  if (lb) lb.onclick = () => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'video/*,.mkv,.avi,.mov,.m4v,.ts';
+    inp.onchange = () => { const f = inp.files[0]; if (f) { closeModal(); startMovie(f); } };
+    inp.click();
+  };
 }
+// фильм с компьютера: играет у вас, остальным идёт трансляцией (как экран, но со звуком фильма)
+function startMovie(file) {
+  if (!S.voiceRoom) return;
+  if (S.share && !S.share.movie) stopShare(true);
+  stopMovie(true);
+  S.movie = { url: URL.createObjectURL(file), name: file.name };
+  net.send({ t: 'wt', act: 'set', kind: 'local', name: file.name.replace(/\.[^.]+$/, '') });
+}
+function stopMovie(silent) {
+  if (!S.movie) return;
+  if (S.share?.movie) { S.share.stream.getTracks().forEach((t) => t.stop()); voice.setShare(null); S.share = null; sendState(); }
+  URL.revokeObjectURL(S.movie.url); S.movie = null;
+  if (!silent) renderAll();
+}
+function movieShare(v) {
+  // захват с самого плеера: кадры и звук фильма без рабочего стола
+  if (S.share?.movie || !S.voiceRoom) return;
+  let stream;
+  try { stream = v.captureStream(); } catch { toast('Не получилось показать этот файл', 'warn'); return; }
+  const video = stream.getVideoTracks()[0];
+  if (!video) { toast('В этом файле видео в формате, который не открывается. Подойдут MP4, MKV или WebM с H.264, VP9 или AV1', 'warn', null, 9000); return; }
+  video.contentHint = 'detail';
+  S.share = { stream, q: 'motion', movie: true };
+  // фильм — почти без потерь: до 1080p, битрейт по размеру кадра; 4K ужимаем до 1080p
+  const h = v.videoHeight || 1080, scale = h > 1080 ? h / 1080 : 1, eh = h / scale;
+  const kbps = eh >= 1000 ? 14000 : eh >= 700 ? 8000 : 5000;
+  voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: 30, kbps, motion: true, movie: true, scale });
+  sendState(); renderVpanel();
+  setTimeout(() => { if (S.movie && !v.paused && v.webkitAudioDecodedByteCount === 0 && v.mozHasAudio !== false) toast('Звук этого файла не поддерживается (часто так с AC3 и DTS в MKV). Видео идёт без звука', 'warn', null, 9000); }, 4000);
+}
+// громкость совместного просмотра — у каждого своя
+const wtVol = () => (S.cfg.wtVol ?? 80);
+function wtSetVol(x) {
+  const v = WT.el?.querySelector('.wt-body video'); if (v) v.volume = x / 100;
+  ytCmd('setVolume', [x]); ytCmd(x ? 'unMute' : 'mute');
+}
+// вход в YouTube: с адресов VPN плеер просит подтвердить, что вы не бот
+async function ytLogin() {
+  if (!zv.yt) return;
+  const ok = await zv.yt.login();
+  S.ytSigned = ok;
+  if (ok) { toast('Вы вошли в YouTube — плеер перезагружается', 'ok'); WT.key = ''; renderWatch(); }
+}
+if (zv.yt) zv.yt.status().then((x) => { S.ytSigned = x; });
 const WT = { el: null, key: '', applying: 0, yt: { t: 0 } };
 function wtSend(act, pos) { net.send({ t: 'wt', act, pos }); }
 function ytCmd(func, args = []) { WT.el?.querySelector('iframe')?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); }
@@ -2535,14 +2588,40 @@ function renderWatch() {
   if (WT.key !== key) {
     WT.key = key; box.hidden = false;
     const org = location.origin.startsWith('http') ? location.origin : 'https://chernovone.github.io';
-    box.innerHTML = `<div class="wt-head">${icon('tv', 15)}<b>Смотрим вместе</b><span>${esc(w.name || '')} · включил(а) ${esc(w.by || '')}</span><button type="button" class="btn small" id="wt-stop">Закончить у всех</button></div>
+    const local = w.kind === 'local', host = local && w.host === S.me.id;
+    if (local && !host) {
+      // зрителю фильм приходит трансляцией — открываем её сами
+      box.hidden = true; box.innerHTML = ''; WT.el = null;
+      setTimeout(() => { if (S.wt?.kind === 'local' && S.watch !== w.host && user(w.host)?.screen) openWatch(w.host); }, 1500);
+      return;
+    }
+    if (local && !S.movie) { wtSend('stop'); return; } // перезапустили приложение — файла уже нет
+    const vol = wtVol();
+    box.innerHTML = `<div class="wt-head">${icon('tv', 15)}<b>${local ? 'Показываете фильм' : 'Смотрим вместе'}</b><span>${esc(w.name || '')}${local ? '' : ` · включил(а) ${esc(w.by || '')}`}</span>
+      ${w.kind === 'yt' && zv.yt && !S.ytSigned ? `<button type="button" class="btn small" id="wt-yt" title="Если YouTube просит войти или подтвердить, что вы не бот">Войти в YouTube</button>` : ''}
+      ${local ? '' : `<span class="scr-vol wt-vol" title="Громкость — только у вас">${icon('volume', 15)}<input type="range" id="wt-vol" min="0" max="100" step="5" value="${vol}" style="--p:${vol}%" aria-label="Громкость"></span>`}
+      ${cfBtn() || '<span data-cftog hidden></span>'}<button type="button" class="icon-btn" id="wt-full" title="Во весь экран — камеры останутся поверх">${icon('expand', 16)}</button>
+      <button type="button" class="btn small" id="wt-stop">Закончить у всех</button></div>
       <div class="wt-body">${w.kind === 'yt'
-        ? `<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen src="https://www.youtube-nocookie.com/embed/${w.vid}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=${encodeURIComponent(org)}"></iframe>`
-        : `<video src="${fileUrl(w.vid)}" controls playsinline></video>`}</div>`;
+        ? `<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen src="https://www.${S.ytSigned ? 'youtube.com' : 'youtube-nocookie.com'}/embed/${w.vid}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&origin=${encodeURIComponent(org)}"></iframe>`
+        : `<video src="${local ? S.movie.url : fileUrl(w.vid)}" controls controlslist="nofullscreen noremoteplayback" disablepictureinpicture playsinline${local ? ' autoplay' : ''}></video>`}</div>
+      ${local ? '<span class="hint wt-note">Остальные видят фильм трансляцией со звуком, громкость у каждого своя. Пауза и перемотка — у вас.</span>' : ''}`;
     WT.el = box;
-    $('#wt-stop').onclick = () => wtSend('stop');
+    $('#wt-stop').onclick = () => { wtSend('stop'); stopMovie(); };
+    const yb = $('#wt-yt'); if (yb) yb.onclick = ytLogin;
+    $('#wt-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen().catch(() => {}));
+    const bv = box.querySelector('.wt-body video'); if (bv) bv.ondblclick = () => $('#wt-full').click();
+    const vr = $('#wt-vol'); if (vr) vr.oninput = (e) => { const x = +e.target.value; e.target.style.setProperty('--p', `${x}%`); saveCfg({ wtVol: x }); wtSetVol(x); };
+    if (local) {
+      const v = box.querySelector('video');
+      v.volume = 0.8;
+      v.addEventListener('playing', () => movieShare(v), { once: true });
+      v.onerror = () => { toast('Этот файл не открывается. Подойдут MP4, MKV или WebM с H.264, VP9 или AV1', 'warn', null, 9000); wtSend('stop'); stopMovie(); };
+      return;
+    }
     const v = box.querySelector('video');
     if (v) {
+      v.volume = vol / 100;
       v.onloadedmetadata = () => wtApply();
       for (const ev of ['play', 'pause', 'seeked']) v.addEventListener(ev, () => {
         if (Date.now() < WT.applying) return;
@@ -2550,14 +2629,14 @@ function renderWatch() {
       });
     } else {
       const f = box.querySelector('iframe');
-      f.onload = () => { const ping = () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'zv' }), '*'); ping(); setTimeout(ping, 800); setTimeout(wtApply, 1200); };
+      f.onload = () => { const ping = () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'zv' }), '*'); ping(); setTimeout(ping, 800); setTimeout(() => { wtApply(); wtSetVol(vol); }, 1200); };
     }
   }
   wtApply();
 }
 // подогнать своё видео под общее состояние
 function wtApply() {
-  const w = S.wt; if (!w || !WT.el) return;
+  const w = S.wt; if (!w || !WT.el || w.kind === 'local') return;
   const target = w.playing ? w.t + (Date.now() - w.recvAt) / 1000 : w.t;
   WT.applying = Date.now() + 800;
   const v = WT.el.querySelector('video');
@@ -2587,7 +2666,78 @@ net.on('wt', (m) => {
   S.wt = m.w ? { ...m.w, recvAt: Date.now() } : null;
   if (m.act === 'set' && m.by && m.by !== S.me.name) toast(`${m.by} включил(а) совместный просмотр`);
   if (!S.wt && had && m.by) toast(`${m.by} закончил(а) совместный просмотр`);
+  if (S.movie && (!S.wt || S.wt.kind !== 'local' || S.wt.host !== S.me.id)) stopMovie(true);
+  if (!S.wt && had && S.watch && !user(S.watch)?.screen) closeWatch();
   renderWatch(); renderVpanel();
+});
+
+// ---------- камеры поверх фильма и трансляции: таскать, тянуть за угол, скрывать ----------
+S.cfHidden = new Set();
+function cfBtn() {
+  const n = S.users.filter((u) => u.voice === S.voiceRoom && u.cam && u.id !== S.me.id).length;
+  if (!n) return '';
+  const off = S.cfOff || S.cfHidden.size;
+  return `<button type="button" class="btn small cf-tog${off ? '' : ' on'}" data-cftog title="${off ? 'Показать камеры поверх видео' : 'Скрыть камеры'}">${icon(off ? 'video' : 'videoOff', 14)}Камеры · ${n}</button>`;
+}
+function camFloats(box) {
+  if (!box || box.hidden || !box.isConnected) return;
+  let layer = box.querySelector(':scope > .cf-layer');
+  if (!layer) { layer = document.createElement('div'); layer.className = 'cf-layer'; box.appendChild(layer); }
+  const ids = S.cfOff ? [] : S.users.filter((u) => u.voice === S.voiceRoom && u.cam && u.id !== S.me.id && !S.cfHidden.has(u.id)).map((u) => u.id);
+  for (const el of [...layer.children]) if (!ids.includes(el.dataset.cf)) el.remove();
+  ids.forEach((id, i) => {
+    const stream = voice.camStream(id); if (!stream) return;
+    let el = layer.querySelector(`[data-cf="${id}"]`);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'cf'; el.dataset.cf = id;
+      el.innerHTML = `<video autoplay playsinline muted></video><span class="cf-name">${esc(user(id)?.name || '')}</span>
+        <button type="button" class="cf-x" title="Скрыть камеру">${icon('x', 12)}</button><i class="cf-rs" title="Потяните, чтобы изменить размер"></i>`;
+      layer.appendChild(el);
+      cfWire(el, layer);
+    }
+    const v = el.querySelector('video');
+    if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); }
+    v.onloadedmetadata = v.onresize = () => { if (v.videoWidth) el.style.aspectRatio = `${v.videoWidth} / ${v.videoHeight}`; };
+    const p = S.cfPos?.[id] || { w: 0.2, x: 0.785, y: 0.03 + i * 0.25 };
+    cfPlace(el, p);
+    el.classList.toggle('speaking', S.speaking.has(id));
+  });
+}
+function cfPlace(el, p) {
+  el.style.width = `${p.w * 100}%`; el.style.left = `${p.x * 100}%`; el.style.top = `${p.y * 100}%`;
+}
+function cfWire(el, layer) {
+  const id = el.dataset.cf;
+  el.querySelector('.cf-x').onclick = (e) => { e.stopPropagation(); S.cfHidden.add(id); refreshCf(); };
+  el.onpointerdown = (e) => {
+    if (e.button !== 0 || e.target.closest('.cf-x')) return;
+    e.preventDefault();
+    const box = layer.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const resize = !!e.target.closest('.cf-rs');
+    const p0 = { x: (r.left - box.left) / box.width, y: (r.top - box.top) / box.height, w: r.width / box.width };
+    const sx = e.clientX, sy = e.clientY;
+    el.setPointerCapture(e.pointerId); el.classList.add('drag');
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    let p = p0;
+    el.onpointermove = (ev) => {
+      const dx = (ev.clientX - sx) / box.width, dy = (ev.clientY - sy) / box.height;
+      const hFrac = r.height / box.height;
+      p = resize ? { ...p0, w: clamp(p0.w + dx, 0.08, Math.min(0.6, 1 - p0.x)) }
+        : { ...p0, x: clamp(p0.x + dx, 0, 1 - p0.w), y: clamp(p0.y + dy, 0, 1 - hFrac) };
+      cfPlace(el, p);
+    };
+    el.onpointerup = () => { el.onpointermove = el.onpointerup = null; el.classList.remove('drag'); S.cfPos = { ...(S.cfPos || {}), [id]: p }; };
+  };
+}
+function refreshCf() {
+  for (const b of document.querySelectorAll('[data-cftog]')) b.outerHTML = cfBtn() || '<span data-cftog hidden></span>';
+  if (S.watch) camFloats($('#screen'));
+  if (S.wt && $('#wt') && !$('#wt').hidden) camFloats($('#wt'));
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('[data-cftog]')) return;
+  if (S.cfOff || S.cfHidden.size) { S.cfOff = false; S.cfHidden.clear(); } else S.cfOff = true;
+  refreshCf();
 });
 
 // ---------- оверлей поверх игры (Windows) ----------
@@ -2910,6 +3060,7 @@ async function openSharePicker() {
 }
 async function startShare(sourceId, withAudio, qk) {
   const q = SHARE_Q[qk] || SHARE_Q.detail;
+  if (S.share?.movie) { wtSend('stop'); stopMovie(true); }
   let stream;
   try {
     await zv.screen.pick(sourceId, withAudio);
@@ -2934,6 +3085,7 @@ async function startShare(sourceId, withAudio, qk) {
 }
 function stopShare(silent) {
   if (!S.share) return;
+  if (S.share.movie) { wtSend('stop'); stopMovie(silent); return; }
   S.share.stream.getTracks().forEach((t) => t.stop());
   S.share = null;
   voice.setShare(null);
@@ -2942,6 +3094,7 @@ function stopShare(silent) {
 }
 function openWatch(uid) {
   if (S.watch === uid) return;
+  voice.watchQ = S.cfg.watchQ || 'auto';
   const stream = voice.watch(uid);
   if (!stream) { toast('Не удалось открыть трансляцию: связь с участником ещё не установлена', 'warn'); return; }
   S.watch = uid;
@@ -2955,6 +3108,8 @@ function openWatch(uid) {
       <span class="scr-title">${icon('screen', 15)}<b>${esc(u?.name || '')}</b> показывает экран</span>
       <span class="scr-info" id="scr-info"></span>
       <span class="scr-vol" title="Громкость звука трансляции">${icon('volume', 15)}<input type="range" id="scr-vol" min="0" max="100" step="5" value="${sv}" style="--p:${sv}%" aria-label="Громкость трансляции"></span>
+      <select class="scr-q" id="scr-q" title="Качество трансляции для вас — у остальных своё" aria-label="Качество">${[['auto', 'Авто'], ['high', 'Максимум'], ['mid', 'Среднее'], ['low', 'Экономно']].map(([v, t]) => `<option value="${v}"${(S.cfg.watchQ || 'auto') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      ${cfBtn() || '<span data-cftog hidden></span>'}
       <button type="button" class="icon-btn" id="scr-full" title="Во весь экран (двойной щелчок)">${icon('expand', 17)}</button>
       <button type="button" class="icon-btn" id="scr-close" title="Перестать смотреть">${icon('x', 18)}</button>
     </div>`;
@@ -2967,6 +3122,8 @@ function openWatch(uid) {
   $('#scr-full').onclick = full;
   v.ondblclick = full;
   $('#scr-close').onclick = () => { closeWatch(); renderStage(); };
+  $('#scr-q').onchange = (e) => { saveCfg({ watchQ: e.target.value }); voice.setWatchQ(e.target.value); };
+  camFloats(el);
   $('#scr-vol').oninput = (e) => { const x = +e.target.value; e.target.style.setProperty('--p', `${x}%`); voice.setScreenVol(x / 100); };
   renderStage();
 }
@@ -3061,6 +3218,24 @@ async function runTest(T) {
       if (T.features === 'board') boardMenu($('#vt-sb'));
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
+    }
+    if (T.features === 'movie') {
+      await sleep(1000); await startCam().catch(() => {});
+      if (T.showcase === 'a') {
+        // тестовый «фильм»: 4 секунды анимации со звуком, записанные прямо здесь
+        await sleep(2500);
+        const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const g = c.getContext('2d');
+        const ac = new AudioContext(); const osc = ac.createOscillator(); const dst = ac.createMediaStreamDestination(); osc.connect(dst); osc.start();
+        const st = new MediaStream([...c.captureStream(30).getVideoTracks(), ...dst.stream.getAudioTracks()]);
+        const rec = new MediaRecorder(st, { mimeType: 'video/webm;codecs=vp8,opus' }); const parts = []; rec.ondataavailable = (e) => parts.push(e.data);
+        let f = 0; const tick = setInterval(() => { const gr = g.createLinearGradient(0, 0, 1280, 720); gr.addColorStop(0, `hsl(${f * 3},70%,35%)`); gr.addColorStop(1, `hsl(${f * 3 + 120},70%,20%)`); g.fillStyle = gr; g.fillRect(0, 0, 1280, 720); g.fillStyle = '#fff'; g.font = 'bold 96px sans-serif'; g.fillText('Фильм ' + f, 80 + f * 4, 380); f++; }, 33);
+        rec.start(); await sleep(4000); rec.stop(); await new Promise((r) => { rec.onstop = r; }); clearInterval(tick); osc.stop();
+        startMovie(new File(parts, 'Мой фильм.webm', { type: 'video/webm' }));
+        await sleep(2500); const v = $('#wt video'); if (v) { v.loop = true; v.play().catch(() => {}); }
+      }
+      if (T.showcase === 'a') { await sleep(1500); await zv.test.gesture('#wt-full'); await sleep(1500); await zv.test.shot(T.shot.replace(/\.png$/, '-fs.png')); await document.exitFullscreen().catch(() => {}); await sleep(800); await zv.test.shot(T.shot.replace(/\.png$/, '-mid.png')); }
+      if (T.showcase === 'b') { await sleep(9000); const q = $('#scr-q'); if (q) { q.value = 'low'; q.dispatchEvent(new Event('change')); } await sleep(2000); await zv.test.shot(T.shot.replace(/\.png$/, '-mid.png')); }
+      if (T.showcase === 'a') { await sleep(4000); for (const p of voice.peers.values()) { const e = p.tx.vid.sender.getParameters().encodings[0]; console.warn('[voice] Q', p.shareQ, e.maxBitrate, e.scaleResolutionDownBy); } }
     }
     if (T.features === 'mod' && T.showcase === 'a') {
       await sleep(2500);
@@ -3384,6 +3559,87 @@ function adminTab(body) {
   body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Загружаю…</span>';
   if (!net.send({ t: 'admin_get' })) body.innerHTML = '<h2>Управление сервером</h2><span class="hint">Нет связи с сервером</span>';
 }
+// ---------- состояние сервера: нагрузка, место, защита, копии ----------
+function sysTab(body) {
+  S.sysBody = body;
+  body.innerHTML = '<h2>Состояние сервера</h2><span class="hint">Загружаю…</span>';
+  if (!net.send({ t: 'sys_get' })) { body.innerHTML = '<h2>Состояние сервера</h2><span class="hint">Нет связи с сервером</span>'; return; }
+  clearInterval(S.sysTimer);
+  S.sysTimer = setInterval(() => { if (!S.sysBody?.isConnected) return clearInterval(S.sysTimer); net.send({ t: 'sys_get' }); }, 15000);
+}
+const fmtUp = (sec) => { const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d} д ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`; };
+const fmtBps = (b) => (b * 8 >= 1e6 ? `${(b * 8 / 1e6).toFixed(1)} Мбит/с` : `${Math.round(b * 8 / 1e3)} кбит/с`);
+// маленький график за сутки (линия + заливка)
+function spark(vals, max, cls) {
+  if (vals.length < 2) return '<div class="spark empty"><span>график появится через 10 минут</span></div>';
+  const W = 240, H = 44, mx = Math.max(max || 0, ...vals, 1);
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1) * W).toFixed(1)},${(H - 2 - v / mx * (H - 6)).toFixed(1)}`);
+  return `<svg class="spark ${cls}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="M0,${H} L${pts.join(' L')} L${W},${H}Z"/><path class="l" d="M${pts.join(' L')}"/></svg>`;
+}
+function meter(label, pct, main, sub, chart) {
+  const lv = pct >= 90 ? 'bad' : pct >= 70 ? 'mid' : 'ok';
+  return `<div class="sys-card"><div class="sys-top"><span class="lbl">${label}</span><b class="${lv}">${main}</b></div>
+    <div class="sys-bar"><i class="${lv}" style="width:${Math.min(100, Math.max(2, pct))}%"></i></div><small>${sub}</small>${chart || ''}</div>`;
+}
+function renderSys(m) {
+  const body = S.sysBody;
+  if (!body || !body.isConnected) return;
+  const owner = myLvl() >= 3, st = m.status;
+  const memPct = m.mem.total ? Math.round(100 * m.mem.used / m.mem.total) : 0;
+  const diskUsed = m.disk ? m.disk.total - m.disk.free : 0, diskPct = m.disk?.total ? Math.round(100 * diskUsed / m.disk.total) : 0;
+  const h = m.hist || [];
+  const row = (key, title, desc, on, btn) => `<div class="sec-row"><span class="sec-dot ${on ? 'on' : 'off'}"></span><div class="sec-t"><b>${title}</b><small>${desc}</small></div>${btn}</div>`;
+  const tb = (act, label, primary) => `<button type="button" class="btn small${primary ? ' primary' : ''}" data-sys="${act}">${label}</button>`;
+  body.innerHTML = `<h2>Состояние сервера</h2>
+    <span class="hint" data-nt>${esc(m.os)} · ${m.cores} ${U.plural(m.cores, 'ядро', 'ядра', 'ядер')} · работает ${fmtUp(m.uptime)} · Созвон без перезапуска ${fmtUp(m.procUptime)}</span>
+    <div class="sys-grid">
+      ${meter('Процессор', m.cpu, m.cpu + '%', `нагрузка ${m.load.join(' · ')}`, spark(h.map((x) => x.cpu), 100, 'c1'))}
+      ${meter('Память', memPct, memPct + '%', `${U.fmtSize(m.mem.used)} из ${U.fmtSize(m.mem.total)}`, spark(h.map((x) => x.mem), 100, 'c2'))}
+      ${m.disk ? meter('Диск', diskPct, diskPct + '%', `свободно ${U.fmtSize(m.disk.free)} из ${U.fmtSize(m.disk.total)}`) : ''}
+      <div class="sys-card"><div class="sys-top"><span class="lbl">Сеть сейчас</span><b class="ok">${m.voice ? `${m.voice} в голосе` : `${m.online} в сети`}</b></div>
+        <small>↓ ${fmtBps(m.net.rx)} · ↑ ${fmtBps(m.net.tx)}</small>${spark(h.map((x) => x.rx + x.tx), 0, 'c3')}</div>
+    </div>
+    <div class="group"><span class="lbl">Файлы чата</span>
+      <span class="hint">${m.files.n} ${U.plural(m.files.n, 'файл', 'файла', 'файлов')} · ${U.fmtSize(m.files.size)}. Старые удаляются сами через ${m.files.days} дн. (настраивается в «Управлении сервером»).</span>
+      ${m.files.top.length ? `<div class="sys-top-list">${m.files.top.map((x) => `<div><span data-nt>${esc(x.name)}</span><small>${x.n} · ${U.fmtSize(x.size)}</small></div>`).join('')}</div>` : ''}
+      <div class="sys-btns">${m.files.old7 ? `<button type="button" class="btn small" data-clean="7">Удалить старше 7 дней — ${U.fmtSize(m.files.old7)}</button>` : ''}${m.files.old30 ? `<button type="button" class="btn small" data-clean="30">Удалить старше 30 дней — ${U.fmtSize(m.files.old30)}</button>` : ''}</div></div>
+    ${owner ? `<div class="group"><span class="lbl">Защита</span>
+      ${!m.linux ? '<span class="hint">Доступно на сервере с Linux.</span>' : !st ? '<span class="hint">Появится после обновления сервера до последней версии.</span>' : `
+      ${row('f2b', 'fail2ban', st.f2b ? `Блокирует адреса, которые подбирают пароль к SSH. Сейчас заблокировано: ${st.banned}, всего: ${st.bannedTotal}` : 'Блокирует адреса, которые подбирают пароль к SSH. Боты делают это постоянно.', st.f2b, st.f2b ? tb('f2b_off', 'Выключить') : tb('f2b_on', 'Установить', true))}
+      ${row('fw', 'Файрвол', st.ufw ? 'Открыты только SSH, сайт сервера и порты голоса' : 'Выключен — открыты все порты', st.ufw, st.ufw ? '' : tb('fw_on', 'Включить', true))}
+      ${row('upd', 'Обновления безопасности', st.updates ? 'Linux сам ставит исправления уязвимостей' : 'Linux не обновляется сам', st.updates, st.updates ? tb('upd_off', 'Выключить') : tb('upd_on', 'Включить', true))}
+      ${row('ssh', 'Вход на сервер только по ключу', st.sshPassword ? (st.sshKeys ? `Сейчас можно войти и по паролю. SSH-ключей: ${st.sshKeys}` : 'Сейчас вход по паролю. Чтобы выключить его, сначала добавьте на сервер SSH-ключ') : 'Пароль для входа не принимается — подобрать нечего', !st.sshPassword, st.sshPassword ? (st.sshKeys ? tb('sshkey_on', 'Включить') : '') : tb('sshkey_off', 'Разрешить пароль'))}
+      ${st.reboot ? '<span class="hint warn-t">Linux просит перезагрузку после обновлений — сделайте её в панели хостера, когда никто не разговаривает.</span>' : ''}`}</div>
+    <div class="group"><span class="lbl">Резервная копия</span>
+      <span class="hint">Настройки, участники, должности и история чатов — всё, чтобы перенести сервер или восстановить его. Копия хранится сутки, скачайте её себе.</span>
+      <div class="sys-btns"><button type="button" class="btn small" data-backup="0">${icon('download', 14)}Сделать копию</button><button type="button" class="btn small" data-backup="1">С файлами чата — ${U.fmtSize(m.files.size)}</button></div>
+      ${m.backups.map((b) => `<div class="sys-bk">${icon('file', 16)}<span data-nt>${esc(b.name)}</span><small>${U.fmtSize(b.size)} · ${U.fmtTime(b.ts)}</small><button type="button" class="btn small primary" data-dl="${b.id}" data-name="${esc(b.name)}">Скачать</button></div>`).join('')}</div>
+    <div class="group"><span class="lbl">Перезапуск</span><span class="hint">Если что-то зависло. Перерыв — несколько секунд, все переподключатся сами.</span>
+      <div><button type="button" class="btn small" data-sys="restart">${icon('refresh', 14)}Перезапустить Созвон на сервере</button></div></div>` : ''}`;
+  body.onclick = (e) => {
+    const a = e.target.closest('[data-sys]');
+    if (a) {
+      const act = a.dataset.sys;
+      if (act === 'sshkey_on') return dialog({ title: 'Выключить вход по паролю?', ico: 'lock', ok: 'Выключить',
+        text: 'Зайти на сервер по SSH можно будет только с SSH-ключом. Пароль root перестанет работать — и для ботов, и для вас. Консоль в панели хостера продолжит работать.',
+        onOk: () => { net.send({ t: 'sys_act', act }); a.disabled = true; } });
+      if (act === 'restart') return dialog({ title: 'Перезапустить сервер?', ico: 'refresh', ok: 'Перезапустить',
+        text: 'Разговоры прервутся на несколько секунд, все переподключатся сами.', onOk: () => net.send({ t: 'sys_act', act, force: true }) });
+      net.send({ t: 'sys_act', act }); a.disabled = true; a.textContent = 'Выполняю…';
+      return;
+    }
+    const c = e.target.closest('[data-clean]');
+    if (c) return dialog({ title: `Удалить файлы старше ${c.dataset.clean} дней?`, danger: true, ok: 'Удалить', text: 'В чатах вместо них будет «файл удалён». Свои эмодзи и звуки сервера не тронутся.', onOk: () => net.send({ t: 'sys_clean', days: +c.dataset.clean }) });
+    const b = e.target.closest('[data-backup]');
+    if (b) { net.send({ t: 'backup_make', files: b.dataset.backup === '1' }); b.disabled = true; b.textContent = 'Готовлю копию…'; return; }
+    const dl = e.target.closest('[data-dl]');
+    if (dl) { zv.download(fileUrl(dl.dataset.dl, true), dl.dataset.name); toast(`Скачиваю «${dl.dataset.name}»…`); }
+  };
+}
+net.on('sys', (m) => { S.sys = m; renderSys(m); });
+net.on('backup_ready', () => { toast('Копия готова — нажмите «Скачать»', 'ok'); net.send({ t: 'sys_get' }); });
+net.on('sys_busy', (m) => { if (m.act !== 'backup') toast('Команда отправлена серверу…'); });
+
 // ---------- группы ----------
 // кого можно позвать: кто в сети, и с кем уже была переписка
 function groupCandidates(exclude = []) {

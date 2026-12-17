@@ -71,6 +71,7 @@ apt-get -y -qq install nodejs coturn ufw openssl curl certbot unattended-upgrade
 id zvonok >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin zvonok
 mkdir -p "$APP" "$DATA/tls"
 cp "$SRC/server.js" "$SRC/package.json" "$APP/"
+install -m 755 -o root -g root "$SRC/sysadmin.sh" "$APP/sysadmin.sh"
 (cd "$APP" && npm install --omit=dev --no-audit --no-fund --silent)
 
 if [ ! -f "$ENVF" ]; then
@@ -214,8 +215,27 @@ Type=oneshot
 ExecStart=/bin/bash -c 'R=\$\$(cat $DATA/update-request 2>/dev/null); rm -f $DATA/update-request; [[ "\$\$R" =~ ^v[0-9.]+\$\$ ]] || R=main; curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/\$\$R/server/get.sh | ZV_REF=\$\$R bash'
 EOF
 
+# защита и обслуживание из админки (fail2ban, вход по ключу и т. п.): белый список действий в sysadmin.sh
+cat > /etc/systemd/system/zvonok-sys.path <<EOF
+[Path]
+PathExists=$DATA/sys-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/zvonok-sys.service <<EOF
+[Unit]
+Description=Zvonok server maintenance
+
+[Service]
+Type=oneshot
+ExecStart=$APP/sysadmin.sh
+EOF
+
 systemctl daemon-reload
 systemctl enable --now zvonok-update.path >/dev/null 2>&1 || true
+systemctl enable --now zvonok-sys.path >/dev/null 2>&1 || true
+"$APP/sysadmin.sh" >/dev/null 2>&1 || true
 systemctl enable coturn zvonok >/dev/null 2>&1
 systemctl restart coturn zvonok
 sleep 2

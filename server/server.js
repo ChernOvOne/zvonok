@@ -9,8 +9,10 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const os = require('os');
+const { execFile } = require('child_process');
 
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -235,6 +237,7 @@ async function cleanupFiles() {
   let total = all.reduce((s, m) => s + m.size, 0);
   const gone = [];
   for (const m of all) {
+    if (m.backup && now - m.ts > 864e5) { gone.push(m.id); await removeFile(m.id); continue; } // копия живёт сутки
     if (m.keep) continue; // свои эмодзи и звуки сервера не удаляются
     if (now - m.ts > CFG.fileDays * 864e5 || total > CFG.maxStorage) {
       total -= m.size; gone.push(m.id); await removeFile(m.id);
@@ -452,6 +455,9 @@ function leaveVoice(user) {
   const was = user.voice;
   user.voice = null; user.voiceConn = null; user.screen = false; user.cam = false; user.rec = false; user.smuted = false;
   if (was && !inCallOf(was).length) watches.delete(was);
+  else if (was && watches.get(was)?.kind === 'local' && watches.get(was).host === user.id) {
+    watches.delete(was); toVoice(was, { t: 'wt', room: was, w: null, by: user.name, act: 'stop' });
+  }
   // звонивший положил трубку до ответа — убираем звонок у собеседника
   if (was && dms[was]?.group) {
     // последний вышел из группового звонка — у остальных перестаёт звонить
@@ -767,10 +773,13 @@ function handle(user, m, conn) {
       let w = watches.get(room);
       const t = Math.max(0, Math.min(86400, Number(m.pos) || 0));
       if (m.act === 'set') {
-        if (m.kind === 'yt' ? !/^[A-Za-z0-9_-]{11}$/.test(m.vid || '') : !(FILE_RE.test(m.vid || '') && files.has(m.vid))) return;
-        w = { kind: m.kind === 'yt' ? 'yt' : 'file', vid: m.vid, name: cleanText(m.name, 120), t: 0, playing: true, at: Date.now(), by: user.name };
+        // local — фильм с компьютера: идёт трансляцией от того, кто включил; управляет только он
+        const kind = m.kind === 'yt' ? 'yt' : m.kind === 'local' ? 'local' : 'file';
+        if (kind === 'yt' ? !/^[A-Za-z0-9_-]{11}$/.test(m.vid || '') : kind === 'file' ? !(FILE_RE.test(m.vid || '') && files.has(m.vid)) : false) return;
+        w = { kind, vid: kind === 'local' ? user.id : m.vid, name: cleanText(m.name, 120), t: 0, playing: true, at: Date.now(), by: user.name, host: user.id };
         watches.set(room, w);
       } else if (!w) return;
+      else if (w.kind === 'local' && w.host !== user.id && m.act !== 'stop') return;
       else if (m.act === 'stop') { watches.delete(room); w = null; }
       else if (m.act === 'play' || m.act === 'pause' || m.act === 'seek') { w.t = t; w.at = Date.now(); if (m.act !== 'seek') w.playing = m.act === 'play'; }
       else return;
@@ -1055,6 +1064,46 @@ function handle(user, m, conn) {
       });
       return;
     }
+    case 'sys_get': {
+      if (lvl(user) < 2) return;
+      return sysSend(user);
+    }
+    case 'sys_act': {
+      // действия на самом сервере (от root через sysadmin.sh) — только владелец
+      if (lvl(user) < 3 || !SYS_ACTS.has(m.act)) return;
+      if (Date.now() - sysActAt < 5000) return send(user.ws, { t: 'notice', text: 'Подождите пару секунд' });
+      if (m.act === 'restart' && [...users.values()].some((u) => u.voice && u !== user)) {
+        if (!m.force) return send(user.ws, { t: 'sys_confirm', act: 'restart', voice: [...users.values()].filter((u) => u.voice).length });
+      }
+      sysActAt = Date.now();
+      try { fs.writeFileSync(path.join(CFG.data, 'sys-request'), m.act); } catch { return send(user.ws, { t: 'notice', text: 'Не удалось передать команду' }); }
+      ev('sys', `${user.name}: ${m.act}`);
+      sysWaiters.add(user);
+      return send(user.ws, { t: 'sys_busy', act: m.act });
+    }
+    case 'sys_clean': {
+      // удалить файлы старше N дней прямо сейчас
+      if (lvl(user) < 2) return;
+      const days = Math.max(0, Math.min(3650, Math.round(Number(m.days))));
+      if (!Number.isFinite(days)) return;
+      const cut = Date.now() - days * 864e5;
+      const gone = [...files.values()].filter((f) => !f.keep && f.ts < cut).map((f) => f.id);
+      let freed = 0;
+      for (const id of gone) { freed += files.get(id)?.size || 0; removeFile(id); }
+      if (gone.length) markExpired(gone);
+      ev('clean', `${user.name}: ${gone.length} файлов, ${Math.round(freed / 1048576)} МБ`);
+      send(user.ws, { t: 'notice', text: gone.length ? `Удалено файлов: ${gone.length}, освобождено ${fmtSize(freed)}` : 'Таких старых файлов нет' });
+      return sysSend(user);
+    }
+    case 'backup_make': {
+      if (lvl(user) < 3) return;
+      if (backupBusy) return send(user.ws, { t: 'notice', text: 'Копия уже готовится' });
+      makeBackup(!!m.files).then((meta) => {
+        send(user.ws, { t: 'backup_ready', id: meta.id, name: meta.name, size: meta.size });
+        ev('backup', `${user.name}: ${fmtSize(meta.size)}`);
+      }, (e) => send(user.ws, { t: 'notice', text: 'Не удалось сделать копию: ' + (e.message || e) }));
+      return send(user.ws, { t: 'sys_busy', act: 'backup' });
+    }
     case 'auto_update': {
       if (lvl(user) < 3) return;
       SET.autoUpdate = !!m.on; saveSet();
@@ -1106,6 +1155,115 @@ setInterval(async () => {
   log('автообновление', VERSION, '→', v);
   requestUpdate(latest.tag, 'автоматически');
 }, 10 * 60e3).unref();
+// ---------- статистика и обслуживание сервера ----------
+const SYS_ACTS = new Set(['status', 'f2b_on', 'f2b_off', 'upd_on', 'upd_off', 'fw_on', 'sshkey_on', 'sshkey_off', 'restart']);
+let sysActAt = 0, backupBusy = false;
+const sysWaiters = new Set();
+const fmtSize = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' ГБ' : b >= 1048576 ? Math.round(b / 1048576) + ' МБ' : Math.round(b / 1024) + ' КБ');
+function cpuTimes() { let idle = 0, total = 0; for (const c of os.cpus()) { for (const v of Object.values(c.times)) total += v; idle += c.times.idle; } return { idle, total }; }
+function netBytes() {
+  try {
+    let rx = 0, tx = 0;
+    for (const line of fs.readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2)) {
+      const [name, rest] = line.split(':'); if (!rest || name.trim() === 'lo') continue;
+      const v = rest.trim().split(/\s+/).map(Number); rx += v[0]; tx += v[8];
+    }
+    return { rx, tx };
+  } catch { return null; }
+}
+function memInfo() {
+  try {
+    const t = fs.readFileSync('/proc/meminfo', 'utf8');
+    const g = (k) => +(new RegExp('^' + k + ':\\s+(\\d+)', 'm').exec(t)?.[1] || 0) * 1024;
+    return { total: g('MemTotal'), used: g('MemTotal') - g('MemAvailable') };
+  } catch { return { total: os.totalmem(), used: os.totalmem() - os.freemem() }; }
+}
+function diskInfo() {
+  try { const st = fs.statfsSync(CFG.data); return { total: st.blocks * st.bsize, free: st.bavail * st.bsize }; } catch { return null; }
+}
+let lastCpu = cpuTimes(), lastNet = netBytes(), lastNetAt = Date.now(), cpuNow = 0, rateNow = { rx: 0, tx: 0 };
+const sysHist = []; // точка раз в 5 минут, сутки
+function sampleSys() {
+  const c = cpuTimes(); const dt = c.total - lastCpu.total;
+  cpuNow = dt > 0 ? Math.round(100 * (1 - (c.idle - lastCpu.idle) / dt)) : 0; lastCpu = c;
+  const n = netBytes(), now = Date.now();
+  if (n && lastNet) { const s2 = (now - lastNetAt) / 1000; rateNow = { rx: Math.max(0, (n.rx - lastNet.rx) / s2), tx: Math.max(0, (n.tx - lastNet.tx) / s2) }; }
+  lastNet = n; lastNetAt = now;
+}
+setInterval(sampleSys, 15e3).unref();
+let diskWarnAt = 0;
+setInterval(() => {
+  sampleSys();
+  const mem = memInfo();
+  sysHist.push({ ts: Date.now(), cpu: cpuNow, mem: mem.total ? Math.round(100 * mem.used / mem.total) : 0, rx: Math.round(rateNow.rx), tx: Math.round(rateNow.tx), voice: [...users.values()].filter((u) => u.voice).length, online: users.size });
+  while (sysHist.length > 288) sysHist.shift();
+  // место кончается — скажем владельцам (не чаще раза в 12 часов)
+  const d = diskInfo();
+  if (d && d.total && d.free / d.total < 0.1 && Date.now() - diskWarnAt > 12 * 3600e3) {
+    diskWarnAt = Date.now(); ev('disk', `свободно ${fmtSize(d.free)}`);
+    for (const u of users.values()) if (lvl(u) >= 2) for (const c of u.conns) send(c.ws, { t: 'notice', text: `На сервере кончается место: свободно ${fmtSize(d.free)}. Управление сервером → Сервер.`, warn: true });
+  }
+}, 5 * 60e3).unref();
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(path.join(CFG.data, f), 'utf8')); } catch { return null; } };
+// ответ sysadmin.sh: следим за файлом и рассылаем ждущим
+let lastSysTs = readJson('sys-last.json')?.ts || 0;
+setInterval(() => {
+  const l = readJson('sys-last.json');
+  if (!l || l.ts === lastSysTs) return;
+  lastSysTs = l.ts;
+  for (const u of sysWaiters) if (u.conns.size) { if (l.msg) send(u.ws, { t: 'notice', text: l.msg.replace(/^!/, ''), warn: l.msg.startsWith('!') }); sysSend(u); }
+  sysWaiters.clear();
+}, 1500).unref();
+async function filesTop() {
+  const byRoom = new Map();
+  for (const r of [...rooms, ...Object.keys(dms).map((id) => ({ id, dm: true }))]) {
+    let size = 0, n = 0;
+    for (const m of hist(r.id)) for (const f of m.files || []) { const meta = !f.expired && files.get(f.id); if (meta) { size += meta.size; n++; } }
+    if (n) byRoom.set(r.id, { name: r.dm ? 'Личные сообщения' : r.name, size, n });
+  }
+  const dmsAll = [...byRoom.entries()].filter(([id]) => dms[id]).reduce((a, [, v]) => ({ name: v.name, size: a.size + v.size, n: a.n + v.n }), { name: 'Личные сообщения', size: 0, n: 0 });
+  const list = [...byRoom.entries()].filter(([id]) => !dms[id]).map(([, v]) => v);
+  if (dmsAll.n) list.push(dmsAll);
+  return list.sort((a, b) => b.size - a.size).slice(0, 6);
+}
+async function sysSend(user) {
+  if (lvl(user) < 2) return;
+  sampleSys();
+  const mem = memInfo(), disk = diskInfo();
+  const all = [...files.values()];
+  const now = Date.now();
+  const old = (d) => all.filter((f) => !f.keep && now - f.ts > d * 864e5).reduce((a, f) => a + f.size, 0);
+  send(user.ws, {
+    t: 'sys', os: readJson('sys-status.json')?.os || `${os.type()} ${os.release()}`,
+    cpu: cpuNow, cores: os.cpus().length, load: os.loadavg().map((x) => Math.round(x * 100) / 100),
+    mem, disk, net: rateNow, uptime: Math.round(os.uptime()), procUptime: Math.round(process.uptime()),
+    files: { n: all.length, size: all.reduce((a, f) => a + f.size, 0), old30: old(30), old7: old(7), top: await filesTop(), days: CFG.fileDays },
+    voice: [...users.values()].filter((u) => u.voice).length, online: users.size,
+    hist: sysHist, status: lvl(user) >= 3 ? readJson('sys-status.json') : null, linux: process.platform === 'linux',
+    backups: lvl(user) >= 3 ? [...files.values()].filter((f) => f.backup).map((f) => ({ id: f.id, name: f.name, size: f.size, ts: f.ts })) : [],
+  });
+}
+// резервная копия: настройки и история (без файлов чата, если не попросили; без сертификата — он привязан к адресу сервера)
+async function makeBackup(withFiles) {
+  backupBusy = true;
+  try {
+    for (const f of [...files.values()].filter((x) => x.backup)) await removeFile(f.id); // храним только последнюю
+    await flushHistory();
+    const id = newId();
+    const d = new Date();
+    const name = `zvonok-backup-${d.toISOString().slice(0, 10)}${withFiles ? '-full' : ''}.tar.gz`;
+    const out = path.join(DIR_FILES, id);
+    const items = fs.readdirSync(CFG.data).filter((x) => !['files', 'update', 'tls', 'sys-request', 'update-request', 'sys-status.json', 'sys-last.json'].includes(x));
+    if (withFiles) items.push('files');
+    await new Promise((res, rej) => execFile('tar', ['-czf', 'files/' + id, '--exclude', 'files/' + id, ...items], { cwd: CFG.data, timeout: 30 * 60e3 }, (e) => (e ? rej(e) : res())));
+    const size = fs.statSync(out).size;
+    const meta = { id, name, size, mime: 'application/gzip', ts: Date.now(), keep: true, backup: true };
+    await fsp.writeFile(path.join(DIR_FILES, id + '.json'), JSON.stringify(meta));
+    files.set(id, meta);
+    return meta;
+  } finally { backupBusy = false; }
+}
+
 async function adminSend(user) {
   const me = lvl(user);
   const ids = new Set([...Object.keys(SET.names), ...users.keys()]);

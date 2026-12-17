@@ -406,6 +406,17 @@ function client(id, name, p = pass, extra = {}) {
     await z.wait((m) => m.t === 'welcome');
     z.send({ t: 'join_voice', room: 'games' });
     check(!!(await z.wait((m) => m.t === 'wt' && m.w.vid === 'aqz-KE-bpKQ')), 'вошедший сразу видит, что смотрят');
+    // фильм с компьютера: управляет только показывающий, ушёл — просмотр закончился
+    x.send({ t: 'wt', act: 'set', kind: 'local', name: 'Фильм' });
+    const lw = await z.wait((m) => m.t === 'wt' && m.w?.kind === 'local');
+    check(lw.w.host === 'featXXXXXX' && lw.w.vid === 'featXXXXXX', 'фильм с компьютера: показывающий указан');
+    z.send({ t: 'wt', act: 'pause', pos: 5 });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!x.inbox.some((m) => m.t === 'wt' && m.act === 'pause' && m.w?.kind === 'local'), 'зритель не управляет чужим фильмом');
+    x.send({ t: 'leave_voice' });
+    check(!!(await z.wait((m) => m.t === 'wt' && !m.w && m.act === 'stop')), 'показывающий ушёл — просмотр закончился');
+    x.send({ t: 'join_voice', room: 'games' });
+    await z.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'featXXXXXX' && u.voice === 'games'));
     x.send({ t: 'state', muted: false, deaf: false, rec: true });
     check(!!(await y.wait((m) => m.t === 'rec' && m.on)), 'все узнают о записи');
     for (const c of [x, y, z]) c.ws.close();
@@ -462,6 +473,32 @@ function client(id, name, p = pass, extra = {}) {
     own.send({ t: 'title_del', id: tid });
     check(!!(await md.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'modQQQQQQQ' && !u.role))), 'удалённая должность снимается со всех');
     q.ws.close(); md.ws.close();
+  }
+  // ---------- состояние сервера ----------
+  {
+    own.send({ t: 'sys_get' });
+    const sy = await own.wait((m) => m.t === 'sys');
+    check(sy.mem.total > 0 && sy.cores > 0 && typeof sy.cpu === 'number' && sy.files.n >= 1, 'статистика: процессор, память, файлы');
+    check(Array.isArray(sy.backups) && Array.isArray(sy.files.top), 'статистика: копии и крупные комнаты');
+    const md = await client('sysMMMMMMM', 'Сисмод', iu.k, { secret: 'secret-sysm-1234567890' });
+    const FK = (await md.wait((m) => m.t === 'welcome')).filesKey;
+    md.send({ t: 'sys_get' }); md.send({ t: 'sys_act', act: 'f2b_on' }); md.send({ t: 'backup_make' });
+    await new Promise((r) => setTimeout(r, 300));
+    check(!md.inbox.some((m) => m.t === 'sys' || m.t === 'sys_busy'), 'участник не видит состояние и не управляет');
+    md.ws.close();
+    own.send({ t: 'sys_act', act: 'rm -rf' });
+    await new Promise((r) => setTimeout(r, 200));
+    check(!own.inbox.some((m) => m.t === 'sys_busy'), 'неизвестная команда не принимается');
+    own.send({ t: 'sys_act', act: 'status' });
+    await own.wait((m) => m.t === 'sys_busy');
+    if (process.env.ZV_TEST_DATA) check(require('fs').existsSync(require('path').join(process.env.ZV_TEST_DATA, 'sys-request')), 'команда передана системной службе');
+    own.send({ t: 'backup_make' });
+    const bk = await own.wait((m) => m.t === 'backup_ready' || (m.t === 'notice' && /копию/.test(m.text)), 20000); if (bk.t === 'notice') console.log('DBG', bk.text);
+    check(bk.size > 100 && /\.tar\.gz$/.test(bk.name), 'резервная копия готова');
+    const r = await fetch(`${base}/f/${bk.id}?k=${encodeURIComponent(FK)}&dl=1`);
+    check(r.status === 200, 'копию можно скачать');
+    own.send({ t: 'sys_clean', days: 0 });
+    check(!!(await own.wait((m) => m.t === 'notice' && /Удалено файлов|старых файлов нет/.test(m.text))), 'очистка старых файлов');
   }
   // участники не в сети видны, им можно написать
   guest.ws.close();

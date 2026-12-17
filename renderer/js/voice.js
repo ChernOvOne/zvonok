@@ -14,7 +14,24 @@ function tuneOpus(sdp, kbps) {
     maxaveragebitrate: String(kbps * 1000), maxplaybackrate: '48000', cbr: '0',
   });
   const line = `a=fmtp:${pt} ` + Object.entries(params).map(([k, v]) => `${k}=${v}`).join(';');
-  return f ? sdp.replace(re, line) : sdp.replace(new RegExp(`(a=rtpmap:${pt} opus/48000[^\\r\\n]*)`, 'i'), `$1\r\n${line}`);
+  const out = f ? sdp.replace(re, line) : sdp.replace(new RegExp(`(a=rtpmap:${pt} opus/48000[^\\r\\n]*)`, 'i'), `$1\r\n${line}`);
+  return stereoShareAudio(out);
+}
+// второй звуковой канал — звук трансляции (фильм, игра): стерео и высокий битрейт, без подавления тишины
+function stereoShareAudio(sdp) {
+  const parts = sdp.split(/(?=\r\nm=)/);
+  let audio = 0;
+  return parts.map((sec) => {
+    if (!/^(\r\n)?m=audio/.test(sec) || ++audio !== 2) return sec;
+    const m = sec.match(/a=rtpmap:(\d+) opus\/48000/i); if (!m) return sec;
+    const re = new RegExp(`a=fmtp:${m[1]} ([^\\r\\n]*)`);
+    const f = sec.match(re);
+    const params = {};
+    if (f) for (const kv of f[1].split(';')) { const [k, v] = kv.trim().split('='); if (k) params[k] = v; }
+    Object.assign(params, { minptime: '10', useinbandfec: '1', usedtx: '0', stereo: '1', 'sprop-stereo': '1', maxaveragebitrate: '256000', maxplaybackrate: '48000' });
+    const line = `a=fmtp:${m[1]} ` + Object.entries(params).map(([k, v]) => `${k}=${v}`).join(';');
+    return f ? sec.replace(re, line) : sec.replace(new RegExp(`(a=rtpmap:${m[1]} opus/48000[^\\r\\n]*)`, 'i'), `$1\r\n${line}`);
+  }).join('');
 }
 
 export class Voice {
@@ -183,6 +200,10 @@ export class Voice {
         await pc.setLocalDescription(ans);
         this._signal(p.id, { description: pc.localDescription.toJSON() });
       }
+    } else if (data.shareQ !== undefined) {
+      // зритель выбрал качество трансляции для себя: auto | high | mid | low
+      p.shareQ = ['high', 'mid', 'low'].includes(data.shareQ) ? data.shareQ : 'auto';
+      this._applyScreen(p);
     } else if (data.watch !== undefined) {
       p.watching = !!data.watch;
       this._applyScreen(p);
@@ -330,11 +351,23 @@ export class Voice {
       if (!on) return;
       const params = p.tx.vid.sender.getParameters();
       if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = this.share.kbps * 1000;
+      // качество, которое попросил этот зритель (у каждого свой поток)
+      const cap = { high: 1, mid: 0.45, low: 0.18 }[p.shareQ] || 1;
+      const qScale = { mid: 1.5, low: 2.25 }[p.shareQ] || 1;
+      params.encodings[0].maxBitrate = Math.round(this.share.kbps * cap) * 1000;
       params.encodings[0].maxFramerate = this.share.fps;
-      params.encodings[0].priority = 'medium';
-      params.degradationPreference = this.share.motion ? 'maintain-framerate' : 'maintain-resolution';
+      params.encodings[0].scaleResolutionDownBy = (this.share.scale || 1) * qScale;
+      params.encodings[0].priority = this.share.movie ? 'high' : 'medium';
+      params.encodings[0].networkPriority = this.share.movie ? 'high' : 'low';
+      params.degradationPreference = this.share.movie ? 'balanced' : this.share.motion ? 'maintain-framerate' : 'maintain-resolution';
       await p.tx.vid.sender.setParameters(params);
+      if (p.tx.sa && this.share.audio) {
+        const ap = p.tx.sa.sender.getParameters();
+        if (!ap.encodings || !ap.encodings.length) ap.encodings = [{}];
+        ap.encodings[0].maxBitrate = (this.share.movie ? 192 : 128) * 1000;
+        ap.encodings[0].priority = 'high';
+        await p.tx.sa.sender.setParameters(ap).catch(() => {});
+      }
     } catch (e) { console.warn('screen', e); }
   }
   /** Смотреть трансляцию участника. Возвращает поток с видео (и звуком) или null. */
@@ -344,6 +377,7 @@ export class Voice {
     if (!p?.tx?.vid) return null;
     this.watching = id;
     this._signal(id, { watch: true });
+    if (this.watchQ && this.watchQ !== 'auto') this._signal(id, { shareQ: this.watchQ });
     const tracks = [p.tx.vid.receiver.track];
     const stream = new MediaStream(tracks);
     if (p.tx.sa) {
@@ -358,6 +392,7 @@ export class Voice {
     p.framesIn = 0; p.screenInfo = '';
     return stream;
   }
+  setWatchQ(q) { this.watchQ = q; if (this.watching && this.peers.has(this.watching)) this._signal(this.watching, { shareQ: q }); }
   unwatch() {
     const id = this.watching;
     if (!id) return;
