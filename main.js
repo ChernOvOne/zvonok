@@ -36,13 +36,17 @@ const OVL_HTML = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;background:transparent;overflow:hidden;font:600 13px "Segoe UI",system-ui,sans-serif;color:#fff}
 #l{display:flex;flex-direction:column;gap:4px;padding:6px;align-items:flex-start}
 body.r #l{align-items:flex-end}
-.u{display:flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border-radius:99px;background:rgba(15,17,21,.62);opacity:.75;transition:opacity .12s}
-.u.s{opacity:1;box-shadow:0 0 0 2px #46d17e}
-.a{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;color:#111}
-.m{opacity:.7;font-size:11px}
+.u{display:flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border-radius:99px;background:rgba(15,17,21,.5);opacity:.45;transition:opacity .12s,background .12s}
+.a{position:relative;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;color:#111;filter:saturate(.5);transition:box-shadow .12s,filter .12s}
+.u.s{opacity:1;background:rgba(15,17,21,.72)}
+.u.s .a{filter:none;box-shadow:0 0 0 2px #46d17e,0 0 8px #46d17e}
+.u.s .n{color:#8ff0b3}
+.x{display:none;width:12px;height:12px;color:#ff6b61}
+.u.m .x{display:block}
 </style><body><div id="l"></div><script>
-function render(list, right){document.body.className=right?'r':'';document.getElementById('l').innerHTML=list.map(u=>'<div class="u'+(u.s?' s':'')+'"><span class="a" style="background:'+u.c+'">'+u.i+'</span><span></span>'+(u.m?'<span class="m">🔇</span>':'')+'</div>').join('');
-[...document.querySelectorAll('.u')].forEach((el,i)=>el.children[1].textContent=list[i].n);}
+const MIC='<svg class="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M2 2l20 20M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.8M19 10v2a7 7 0 0 1-.9 3.4M5 10v2a7 7 0 0 0 12 4.9M12 19v3"/></svg>';
+function render(list, right){document.body.className=right?'r':'';const l=document.getElementById('l');l.innerHTML=list.map(u=>'<div class="u'+(u.s?' s':'')+(u.m?' m':'')+'"><span class="a"></span><span class="n"></span>'+MIC+'</div>').join('');
+[...l.children].forEach((el,i)=>{const a=el.children[0];a.style.background=list[i].c;a.textContent=list[i].i;el.children[1].textContent=list[i].n;});}
 </script>`;
 function placeOverlay() {
   if (!ovl) return;
@@ -184,6 +188,48 @@ function wireYouTube() {
     return ytSigned();
   });
 }
+// оверлей виден, только когда Созвон не на переднем плане: свёрнут, спрятан в трей или вы в игре
+function ovlSync() {
+  if (!ovl || ovl.webContents.isLoading()) return;
+  const front = win && win.isVisible() && !win.isMinimized() && win.isFocused();
+  if (front) { if (ovl.isVisible()) ovl.hide(); } else if (!ovl.isVisible()) ovl.showInactive();
+}
+// ---------- «Играет в …»: смотрим, не запущена ли известная игра ----------
+// Только названия процессов из списка ниже — что ещё открыто на компьютере, никуда не уходит.
+const GAMES = {
+  'cs2.exe': 'Counter-Strike 2', 'csgo.exe': 'CS:GO', 'dota2.exe': 'Dota 2', 'valorant-win64-shipping.exe': 'Valorant',
+  'league of legends.exe': 'League of Legends', 'fortniteclient-win64-shipping.exe': 'Fortnite', 'r5apex.exe': 'Apex Legends', 'r5apex_dx12.exe': 'Apex Legends',
+  'gta5.exe': 'GTA V', 'gta5_enhanced.exe': 'GTA V', 'rdr2.exe': 'Red Dead Redemption 2', 'tslgame.exe': 'PUBG', 'rustclient.exe': 'Rust',
+  'eldenring.exe': 'Elden Ring', 'cyberpunk2077.exe': 'Cyberpunk 2077', 'witcher3.exe': 'Ведьмак 3', 'overwatch.exe': 'Overwatch 2',
+  'destiny2.exe': 'Destiny 2', 'escapefromtarkov.exe': 'Escape from Tarkov', 'deadbydaylight-win64-shipping.exe': 'Dead by Daylight',
+  'rocketleague.exe': 'Rocket League', 'aces.exe': 'War Thunder', 'worldoftanks.exe': 'Мир танков', 'worldofwarships64.exe': 'Мир кораблей',
+  'dayz_x64.exe': 'DayZ', 'bf2042.exe': 'Battlefield 2042', 'cod.exe': 'Call of Duty', 'helldivers2.exe': 'Helldivers 2',
+  'palworld-win64-shipping.exe': 'Palworld', 'bg3.exe': "Baldur's Gate 3", 'bg3_dx11.exe': "Baldur's Gate 3", 'terraria.exe': 'Terraria',
+  'stardew valley.exe': 'Stardew Valley', 'among us.exe': 'Among Us', 'phasmophobia.exe': 'Phasmophobia', 'lethal company.exe': 'Lethal Company',
+  'marvel-win64-shipping.exe': 'Marvel Rivals', 'pathofexile_x64.exe': 'Path of Exile', 'pathofexile.exe': 'Path of Exile', 'diablo iv.exe': 'Diablo IV',
+  'wow.exe': 'World of Warcraft', 'hearthstone.exe': 'Hearthstone', 'rainbowsix.exe': 'Rainbow Six Siege', 'warframe.x64.exe': 'Warframe',
+  'minecraft.windows.exe': 'Minecraft', 'stalker2-win64-shipping.exe': 'S.T.A.L.K.E.R. 2', 'monsterhunterwilds.exe': 'Monster Hunter Wilds',
+  'factorio.exe': 'Factorio', 'valheim.exe': 'Valheim', 'deadlock.exe': 'Deadlock', 'thefinals.exe': 'The Finals', 'cs16.exe': 'Counter-Strike 1.6',
+};
+let gameNow = '';
+function wireGames() {
+  if (process.platform !== 'win32') return;
+  const check = () => {
+    if (process.env.ZV_FAKE_GAME != null) { const g = process.env.ZV_FAKE_GAME; if (g !== gameNow) { gameNow = g; send('game', g); } return; }
+    require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 << 20 }, (err, out) => {
+      if (err) return;
+      let g = '';
+      for (const line of String(out).split(/\r?\n/)) {
+        const exe = line.slice(1, line.indexOf('"', 1)).toLowerCase();
+        if (GAMES[exe]) { g = GAMES[exe]; break; }
+      }
+      if (g !== gameNow) { gameNow = g; send('game', g); }
+    });
+  };
+  setInterval(check, 15000);
+  setTimeout(check, 3000);
+  ipcMain.handle('game:now', () => gameNow);
+}
 function wireOverlay() {
   ipcMain.on('ovl:set', (_e, { on, corner }) => {
     if (corner) ovlCorner = String(corner);
@@ -195,9 +241,10 @@ function wireOverlay() {
       ovl.setIgnoreMouseEvents(true);
       ovl.setVisibleOnAllWorkspaces(true);
       ovl.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(OVL_HTML));
-      ovl.once('ready-to-show', () => ovl && ovl.showInactive());
+      ovl.once('ready-to-show', () => ovlSync());
     }
     placeOverlay();
+    ovlSync();
   });
   ipcMain.on('ovl:data', (_e, list) => {
     if (!ovl || ovl.webContents.isLoading()) return;
@@ -319,7 +366,8 @@ function createWindow() {
   });
   win.on('resize', () => saveBoundsSoon());
   win.on('move', () => saveBoundsSoon());
-  win.on('focus', () => win.flashFrame(false));
+  win.on('focus', () => { win.flashFrame(false); ovlSync(); });
+  for (const ev of ['blur', 'minimize', 'restore', 'hide', 'show']) win.on(ev, () => setTimeout(ovlSync, 50));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -647,6 +695,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     Menu.setApplicationMenu(null);
     wireIpc();
     wireOverlay();
+    wireGames();
     wireYouTube();
     wireRemote();
     createWindow();

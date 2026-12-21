@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('zv', {
     onAbort: (cb) => on('rc:abort', cb),
   },
   yt: { status: () => ipcRenderer.invoke('yt:status'), login: () => ipcRenderer.invoke('yt:login'), logout: () => ipcRenderer.invoke('yt:logout') },
+  game: { now: () => ipcRenderer.invoke('game:now'), onChange: (cb) => on('game', cb) },
   overlay: {
     set: (on, corner) => ipcRenderer.send('ovl:set', { on, corner }),
     data: (list) => ipcRenderer.send('ovl:data', list),

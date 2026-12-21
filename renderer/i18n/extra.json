@@ -458,7 +458,14 @@
   "Спрятать кнопки": "Hide buttons",
   "Тачпад": "Touchpad",
   "Водите пальцем как по тачпаду, щипок — зум. Кнопка в углу прячет панели": "Slide your finger like on a touchpad, pinch to zoom. The corner button hides the panels",
-  "Щёлкните по экрану, чтобы начать. Кнопки — у верхнего края картинки": "Click the screen to start. Buttons are at the top edge of the picture"
+  "Щёлкните по экрану, чтобы начать. Кнопки — у верхнего края картинки": "Click the screen to start. Buttons are at the top edge of the picture",
+  "Играет в {0}": "Playing {0}",
+  "Когда Созвон свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме": "When Zvonok is minimized or you are in a game — the room list in a screen corner, whoever talks lights up green. Works in windowed and borderless fullscreen games",
+  "Пока запущена известная игра, статус сам станет «Играет в …» — если вы не написали свой": "While a known game is running, your status becomes «Playing …» — unless you wrote your own",
+  "Показывать, во что я играю": "Show what I play",
+  "Ведьмак 3": "The Witcher 3",
+  "Мир танков": "World of Tanks",
+  "Мир кораблей": "World of Warships"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -919,6 +926,13 @@
   "Спрятать кнопки": "Tasten ausblenden",
   "Тачпад": "Touchpad",
   "Водите пальцем как по тачпаду, щипок — зум. Кнопка в углу прячет панели": "Wie ein Touchpad wischen, mit zwei Fingern zoomen. Die Taste in der Ecke blendet die Leisten aus",
-  "Щёлкните по экрану, чтобы начать. Кнопки — у верхнего края картинки": "Klicken Sie auf das Bild, um zu beginnen. Die Tasten sind am oberen Bildrand"
+  "Щёлкните по экрану, чтобы начать. Кнопки — у верхнего края картинки": "Klicken Sie auf das Bild, um zu beginnen. Die Tasten sind am oberen Bildrand",
+  "Играет в {0}": "Spielt {0}",
+  "Когда Созвон свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме": "Wenn Zvonok minimiert ist oder Sie spielen — die Raumliste in einer Bildschirmecke, wer spricht, leuchtet grün. Funktioniert im Fenster- und randlosen Vollbildmodus",
+  "Пока запущена известная игра, статус сам станет «Играет в …» — если вы не написали свой": "Solange ein bekanntes Spiel läuft, wird Ihr Status zu «Spielt …» — außer Sie haben einen eigenen geschrieben",
+  "Показывать, во что я играю": "Zeigen, was ich spiele",
+  "Ведьмак 3": "The Witcher 3",
+  "Мир танков": "World of Tanks",
+  "Мир кораблей": "World of Warships"
  }
 }

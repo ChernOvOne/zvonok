@@ -168,7 +168,7 @@ function openMenu(anchor, items, { pop, head, cls } = {}) {
 function closeMenu() { const m = $('#menu'); m.hidden = true; m.innerHTML = ''; m.onclick = null; }
 document.addEventListener('mousedown', (e) => { if (!$('#menu').hidden && !e.target.closest('#menu')) closeMenu(); });
 
-function dialog({ title, text, ico, field, field2, check, ok = 'Готово', danger, onOk }) {
+function dialog({ title, text, ico, field, field2, check, ok = 'Готово', danger, onOk, onClose }) {
   const html = `<form class="dlg" id="dlg" autocomplete="off">
     ${ico ? `<span class="dlg-ico ${danger ? 'danger' : ''}">${icon(ico, 22)}</span>` : ''}
     <h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
@@ -179,7 +179,7 @@ function dialog({ title, text, ico, field, field2, check, ok = 'Готово', d
     <div class="dlg-err" id="dlg-err"></div>
     <div class="dlg-btns"><button type="button" class="btn" id="dlg-cancel">Отмена</button><button type="submit" class="btn ${danger ? 'danger' : 'primary'}" id="dlg-ok">${esc(ok)}</button></div>
   </form>`;
-  const close = openModal(html);
+  const close = openModal(html, { onClose });
   const form = $('#dlg');
   if (!field) setTimeout(() => $('#dlg-ok')?.focus(), 30);
   $('#dlg-cancel').onclick = close;
@@ -229,9 +229,9 @@ function askUnlock(r) {
         if (v.ck) saveCfg({ roomPass: { ...(S.cfg.roomPass || {}), [r.id]: v.f1 } });
         done = true; resolve(true);
       },
+      // закрыли окно без пароля (Отмена, Esc, щелчок мимо) — дальше не идём
+      onClose: () => { if (!done) resolve(false); },
     });
-    const prev = modalClose;
-    modalClose = () => { prev(); if (!done) resolve(false); };
   });
 }
 function newRoomDialog() {
@@ -890,7 +890,7 @@ function renderVpanel() {
       ${S.share ? `<div class="live-line"><i></i>${S.share.movie ? 'Вы показываете фильм' : 'Вы показываете экран'} · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
   }
   const k = (S.cfg.keys || {}).ptt;
-  let line = S.mode === 'dnd' ? 'Не беспокоить' : S.mode === 'away' ? 'Отошёл(ла)' : S.cfg.stext || 'Микрофон вкл.', lc = '';
+  let line = S.mode === 'dnd' ? 'Не беспокоить' : S.mode === 'away' ? 'Отошёл(ла)' : S.cfg.stext || gameAuto() || 'Микрофон вкл.', lc = '';
   if (S.deaf) { line = 'Звук выкл.'; lc = 'r'; }
   else if (S.muted) { line = 'Микрофон выкл.'; lc = 'r'; }
   else if (S.voiceRoom && mic.problem) { line = PROBLEM_TEXT[mic.problem]; lc = 'w'; }
@@ -922,6 +922,7 @@ function renderPeople() {
     if (u.problem && u.voice) { line = PROBLEM_TEXT[u.problem].toLowerCase(); c = 'w'; }
     else if (u.voice && u.voice.startsWith('dm_')) line = 'в личном звонке';
     else if (u.voice) { const r = room(u.voice); line = r?.dm ? 'разговаривает' : `в комнате «${r ? r.name : ''}»`; }
+    if (u.stext && u.voice && !(u.problem && u.voice)) line = `${u.stext} · ${line}`; // во что играет — видно и в голосе
     const me = u.id === S.me.id;
     return `<div class="person${me ? '' : ' can-dm'}${u.mode ? ' m-' + u.mode : ''}" data-uid="${u.id}" ${me ? '' : `data-dm="${u.id}" title="Написать ${esc(u.name)} лично"`}>${avatar(u, 32)}<div><span class="pn">${esc(u.name)}${me ? ' (вы)' : ''}${roleTag(u.role)}</span><small class="${c}">${esc(line)}</small></div>
       ${me ? '' : `<span class="dm-go">${icon('chat', 15)}</span>`}</div>`;
@@ -1837,7 +1838,8 @@ async function appTab(body) {
       <div class="sw"><div>Уведомления о сообщениях<small>${MOBILE ? 'Когда Созвон свёрнут' : 'Когда окно неактивно'}</small></div>${tg('ap-notify', ap.notify !== false)}</div>
     </div>
     ${zv.overlay ? `<div class="group"><span class="lbl">Оверлей поверх игр</span>
-      <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Список комнаты в углу экрана, пока вы в голосе. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div></div>
+      <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Когда Созвон свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div>
+        <div class="sw"><div>Показывать, во что я играю<small>Пока запущена известная игра, статус сам станет «Играет в …» — если вы не написали свой</small></div>${tg('ap-game', ap.game !== false)}</div></div>
       <div class="seg2" id="ap-ovc">${[['tl', 'Слева сверху'], ['tr', 'Справа сверху'], ['bl', 'Слева снизу'], ['br', 'Справа снизу']].map(([v, t]) => `<button type="button" data-v="${v}" class="${(S.cfg.overlay?.corner || 'tl') === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>` : ''}
     ${zv.rc ? `<div class="group"><span class="lbl">Удалённое управление</span>
       <span class="hint">Друг в той же комнате или звонке может попросить управление вашим компьютером — на его трансляции кнопка «Управлять». Вы каждый раз решаете сами; прекратить — кнопкой «Прекратить» или трижды Esc.</span>
@@ -1865,6 +1867,7 @@ async function appTab(body) {
   else {
     bindTg('ap-auto', async (v) => { setApp({ autostart: v }); await zv.setAutostart(v); });
     bindTg('ap-tray', (v) => setApp({ tray: v }));
+    bindTg('ap-game', (v) => { setApp({ game: v }); applyGame(); });
   }
   if (zv.overlay) {
     bindTg('ap-ovl', (v) => { saveCfg({ overlay: { ...(S.cfg.overlay || {}), on: v } }); S.ovlOn = null; updateOverlay(); });
@@ -1993,7 +1996,7 @@ net.on('welcome', (m) => {
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
   S.events = m.events || []; S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null;
   S.mode = S.cfg.mode || null;
-  { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; if (S.cfg.stext != null && meU && meU.stext !== S.cfg.stext) st.text = S.cfg.stext; if (S.mode || st.text != null) net.send(st); }
+  { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) net.send(st); S.gameSent = gameAuto(); }
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
   voice.myId = m.you; voice.ice = m.ice;
   S.lastState = '';
@@ -2228,7 +2231,7 @@ function statusMenu(anchor) {
 function statusDialog() {
   dialog({ title: 'Ваш статус', text: 'Его видят все на ваших серверах — например, «Играю в CS до 23:00».', ico: 'edit',
     field: { value: S.cfg.stext || '', placeholder: 'Чем заняты', max: 60 }, ok: 'Сохранить',
-    onOk: (v) => { const text = String(v?.f1 ?? v ?? '').trim().slice(0, 60); saveCfg({ stext: text }); net.send({ t: 'status', text }); for (const b of S.bg.values()) b.net.send({ t: 'status', text }); } });
+    onOk: (v) => { const text = String(v?.f1 ?? v ?? '').trim().slice(0, 60); saveCfg({ stext: text }); S.gameSent = text; setTimeout(applyGame, 0); net.send({ t: 'status', text }); for (const b of S.bg.values()) b.net.send({ t: 'status', text }); } });
 }
 // сам «отошёл», если 10 минут не трогали компьютер
 setInterval(async () => {
@@ -3260,6 +3263,26 @@ document.addEventListener('click', (e) => {
   refreshCf();
 });
 
+// ---------- «Играет в …»: статус сам, пока запущена игра ----------
+// Только если человек не написал свой статус и не выключил это в настройках.
+const gameAuto = () => (S.cfg.app?.game !== false && S.game ? `Играет в ${S.game}` : '');
+// какой текст статуса должен быть на сервере (null — не трогать)
+function statusWant(meU) {
+  if (S.cfg.stext) return S.cfg.stext;
+  const g = gameAuto(); if (g) return g;
+  if (S.cfg.stext != null) return '';
+  return /^(Играет в|Playing|Spielt) /.test(meU?.stext || '') ? '' : null; // старый «Играет в …» после перезапуска
+}
+function applyGame() {
+  if (S.cfg.stext) return;
+  const want = gameAuto();
+  if (want === (S.gameSent || '')) return;
+  S.gameSent = want;
+  net.send({ t: 'status', text: want });
+  for (const b of S.bg.values()) b.net.send({ t: 'status', text: want });
+}
+zv.game?.onChange((g) => { S.game = g || ''; applyGame(); renderAll(); });
+
 // ---------- оверлей поверх игры (Windows) ----------
 let ovlT = 0;
 function updateOverlay() {
@@ -3822,6 +3845,26 @@ async function runTest(T) {
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
     }
+    if (T.features === 'lock') {
+      // комната с паролем: «Отмена» закрывает окно, неверный пароль — ошибка, верный — входим
+      if (T.showcase === 'a') net.send({ t: 'room_create', name: 'Секрет', pass: 'pass1234' });
+      else {
+        await sleep(2500);
+        const r = S.rooms.find((x) => x.name === 'Секрет');
+        const log = (...a) => console.warn('[lock-test]', ...a);
+        if (!r) log('нет комнаты');
+        else {
+          selectRoom(r.id); await sleep(500);
+          log('окно открыто', !$('#modal').hidden); $('#dlg-cancel').click(); await sleep(300);
+          log('после Отмены закрыто', $('#modal').hidden);
+          selectRoom(r.id); await sleep(500);
+          $('#dlg-f1').value = 'wrong'; $('#dlg-ok').click(); await sleep(1500);
+          log('неверный: ошибка', $('#dlg-err').innerText.trim(), 'окно открыто', !$('#modal').hidden);
+          $('#dlg-f1').value = 'pass1234'; $('#dlg-ok').click(); await sleep(1500);
+          log('верный: закрыто', $('#modal').hidden, 'открыта комната', S.sel === r.id);
+        }
+      }
+    }
     if (T.features === 'rc') {
       if (T.showcase === 'b') { for (let i = 0; i < 40 && !$('#rc-yes'); i++) await sleep(250); $('#rc-yes')?.click(); for (let i = 0; i < 80 && !$('.rc-scr'); i++) await sleep(150); $('.rc-scr')?.click(); await sleep(7000); await zv.test.shot(T.shot.replace(/\.png$/, '-rc.png')); }
       else {
@@ -4065,7 +4108,7 @@ function startBg(e) {
   n.on('status', () => renderServers());
   n.on('welcome', (m) => {
     b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || [];
-    { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; if (S.cfg.stext != null && meU && meU.stext !== S.cfg.stext) st.text = S.cfg.stext; if (S.mode || st.text != null) n.send(st); }
+    { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) n.send(st); }
     if (m.server) { e.info = { name: m.server.name, color: m.server.color }; saveServers(); }
     b.unread.clear();
     for (const r of [...b.rooms, ...b.dms]) if (r.access !== false && r.lastTs > (lastRead()[r.id] || 0)) b.unread.set(r.id, 1);
