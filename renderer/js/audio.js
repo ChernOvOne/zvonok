@@ -10,6 +10,7 @@ export const AUDIO_DEFAULTS = {
   bitrate: 96, sounds: true, pttRelease: 200,
 };
 
+const ANDROID = /Android/i.test(navigator.userAgent);
 const NS_BASE = new URL('../vendor/ns/', import.meta.url).href;
 
 // линейно до 0.89 (−1 дБ), выше — плавное скругление: обычную речь не трогает, срезает только клиппинг
@@ -84,7 +85,8 @@ export class Mic {
 
   async _openDevice() {
     const o = this.opts;
-    const c = { echoCancellation: o.echo, autoGainControl: o.agc, noiseSuppression: false, channelCount: 1, sampleRate: 48000 };
+    // на телефоне эхоподавление всегда: на громкой связи без него собеседник слышит себя
+    const c = { echoCancellation: o.echo || ANDROID, autoGainControl: o.agc, noiseSuppression: false, channelCount: 1, sampleRate: 48000 };
     if (o.inputId && o.inputId !== 'default') c.deviceId = { exact: o.inputId };
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: c }); }

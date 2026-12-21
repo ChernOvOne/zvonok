@@ -34,6 +34,10 @@ function stereoShareAudio(sdp) {
   }).join('');
 }
 
+// на телефоне усилитель громче 100% не используем: звук через него идёт мимо эхоподавления
+// Android, и на громкой связи собеседник слышит самого себя
+const ANDROID = /Android/i.test(navigator.userAgent);
+
 export class Voice {
   constructor(net, mic) {
     this.net = net;
@@ -272,7 +276,8 @@ export class Voice {
     const vol = u.vol ?? 1;
     // выше 100% шкала в децибелах: 200% = +9 дБ, 300% = +18 дБ (на слух заметно громче, а не «чуть-чуть»)
     const userGain = vol <= 1 ? vol : Math.pow(10, ((vol - 1) * 9) / 20);
-    const v = this.deaf || u.mute ? 0 : userGain * this.master;
+    let v = this.deaf || u.mute ? 0 : userGain * this.master;
+    if (ANDROID) v = Math.min(1, v);
     if (v <= 1) {
       p.audio.muted = false;
       p.audio.volume = Math.max(0, v);
