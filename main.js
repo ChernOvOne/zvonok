@@ -206,6 +206,7 @@ function wireOverlay() {
   ipcMain.handle('idle:get', () => powerMonitor.getSystemIdleTime());
 }
 let tray = null;
+let inCall = false; // идёт голос — окно не прячем в трей
 let quitting = false;
 
 // ---------- настройки ----------
@@ -313,7 +314,8 @@ function createWindow() {
   });
   win.on('close', (e) => {
     saveBounds();
-    if (!quitting && !TEST && (cfg.app || {}).tray !== false) { e.preventDefault(); win.hide(); }
+    // во время звонка крестик сворачивает окно в панель задач, а не прячет в трей — звонок всегда на виду
+    if (!quitting && !TEST && (cfg.app || {}).tray !== false) { e.preventDefault(); if (inCall) win.minimize(); else win.hide(); }
   });
   win.on('resize', () => saveBoundsSoon());
   win.on('move', () => saveBoundsSoon());
@@ -499,6 +501,7 @@ function wireIpc() {
   ipcMain.on('open:external', (_e, url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url); });
   ipcMain.on('win:show', showWin);
   ipcMain.on('win:attention', () => { if (win && !win.isFocused()) win.flashFrame(true); });
+  ipcMain.on('win:incall', (_e, on) => { inCall = !!on; });
   ipcMain.on('win:unread', (_e, n) => {
     if (tray) tray.setToolTip(n ? `${T('Созвон')} — ${n}` : T('Созвон'));
   });

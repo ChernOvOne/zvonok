@@ -449,7 +449,7 @@ zv.onHotkey(({ action, down }) => {
 });
 
 // ---------- отрисовка ----------
-function renderAll() { renderEvents(); renderWatch(); updateOverlay(); renderTitle(); renderRooms(); renderHeader(); renderStage(); renderVpanel(); renderPeople(); renderComposer(); refreshCf(); }
+function renderAll() { if (!!S.voiceRoom !== S.inCallSent) { S.inCallSent = !!S.voiceRoom; zv.setInCall?.(S.inCallSent); } renderEvents(); renderWatch(); updateOverlay(); renderTitle(); renderRooms(); renderHeader(); renderStage(); renderVpanel(); renderPeople(); renderComposer(); refreshCf(); }
 
 function renderTitle() {
   const n = S.users.length;
