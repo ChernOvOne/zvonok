@@ -445,7 +445,18 @@
   "Наведите на сообщение → «⋯»": "Hover a message → «⋯»",
   "Нажмите на сообщение и подержите": "Press and hold a message",
   "Пока ничего не закреплено. {0} → «Закрепить».": "Nothing pinned yet. {0} → «Pin».",
-  "Сюда": "Here"
+  "Сюда": "Here",
+  "Вернуть обычный размер": "Back to normal size",
+  "Касание": "Touch",
+  "Клавиатура": "Keyboard",
+  "Показать кнопки": "Show buttons",
+  "Режим «Касание»: курсор там, где палец. Повёл пальцем — тянешь с зажатой кнопкой": "«Touch» mode: the cursor goes where your finger is. Slide your finger to drag with the button held",
+  "Режим «Тачпад»: водите пальцем, касание — щелчок": "«Touchpad» mode: slide your finger to move, tap to click",
+  "Свернуть": "Minimize",
+  "Сейчас: водите пальцем как по тачпаду. Нажмите — курсор там, где палец": "Now: slide like on a touchpad. Tap to put the cursor under your finger",
+  "Сейчас: курсор там, где палец. Нажмите — водить как по тачпаду": "Now: the cursor goes under your finger. Tap to use it like a touchpad",
+  "Спрятать кнопки": "Hide buttons",
+  "Тачпад": "Touchpad"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -893,6 +904,17 @@
   "Наведите на сообщение → «⋯»": "Mit der Maus auf eine Nachricht → «⋯»",
   "Нажмите на сообщение и подержите": "Nachricht gedrückt halten",
   "Пока ничего не закреплено. {0} → «Закрепить».": "Noch nichts angeheftet. {0} → «Anheften».",
-  "Сюда": "Hierher"
+  "Сюда": "Hierher",
+  "Вернуть обычный размер": "Normale Größe",
+  "Касание": "Tippen",
+  "Клавиатура": "Tastatur",
+  "Показать кнопки": "Tasten zeigen",
+  "Режим «Касание»: курсор там, где палец. Повёл пальцем — тянешь с зажатой кнопкой": "Modus «Tippen»: Der Zeiger springt zum Finger. Finger ziehen = mit gedrückter Taste ziehen",
+  "Режим «Тачпад»: водите пальцем, касание — щелчок": "Modus «Touchpad»: Finger bewegen, Tippen = Klick",
+  "Свернуть": "Verkleinern",
+  "Сейчас: водите пальцем как по тачпаду. Нажмите — курсор там, где палец": "Jetzt: wie ein Touchpad. Antippen — Zeiger unter dem Finger",
+  "Сейчас: курсор там, где палец. Нажмите — водить как по тачпаду": "Jetzt: Zeiger unter dem Finger. Antippen — wie ein Touchpad",
+  "Спрятать кнопки": "Tasten ausblenden",
+  "Тачпад": "Touchpad"
  }
 }

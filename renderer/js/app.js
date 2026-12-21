@@ -825,7 +825,13 @@ document.addEventListener('pointerdown', (e) => {
 });
 function placeCams(st) {
   const seen = new Set();
+  // камера открыта на весь экран: её видео живёт в #camfull, плитку не трогаем
+  if (S.camFull) {
+    if (st.querySelector(`[data-cam="${S.camFull}"]`) && camEl(S.camFull)) seen.add(S.camFull);
+    else camFullClose(true);
+  }
   for (const box of st.querySelectorAll('[data-cam]')) {
+    if (box.dataset.cam === S.camFull) continue;
     const v = camEl(box.dataset.cam);
     if (v) { box.append(v); seen.add(box.dataset.cam); fitCam(v); if (v.paused) v.play().catch(() => {}); }
   }
@@ -2828,6 +2834,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'end' || a === 'hstop') rcEnd(false);
   else if (a === 'game') rcGame(!S.rc?.game);
   else if (a === 'kb') rcKeyboard();
+  else if (a === 'tog') { $('#screen')?.classList.toggle('rc-min'); rcTouchUi(); }
+  else if (a === 'mode' && S.rcView) { S.rcView.touch = !S.rcView.touch; saveCfg({ rcTouchMode: S.rcView.touch ? 'touch' : 'pad' }); rcTouchUi(); toast(S.rcView.touch ? 'Режим «Касание»: курсор там, где палец. Повёл пальцем — тянешь с зажатой кнопкой' : 'Режим «Тачпад»: водите пальцем, касание — щелчок'); }
+  else if (a === 'zoom1') S.rcZoomReset?.();
   else if (a.startsWith('key:')) rcTapKeys(a.slice(4).split('+'));
 });
 function refreshRcBtns() { const bar = document.querySelector('#screen .scr-bar [data-rcslot]'); if (bar && S.watch) bar.innerHTML = rcBtn(S.watch); }
@@ -2902,17 +2911,30 @@ function rcDetach() {
   if (document.pointerLockElement) document.exitPointerLock();
   document.querySelector('#screen .rc-layer')?.remove();
   document.querySelector('#screen .rc-keys')?.remove();
+  document.querySelector('#screen .rc-tog')?.remove();
+  $('#screen')?.classList.remove('rc-min');
+  document.body.classList.remove('rc-full');
+  const sv = $('#scr-video'); if (sv) sv.style.transform = '';
+  S.rcView = null; S.rcZoomReset = null;
   refreshRcBtns();
 }
 
 // ---- телефон: экран как тачпад + клавиатура и особые клавиши ----
 function rcTouch(layer, box) {
+  const v = $('#scr-video');
   const keys = document.createElement('div');
   keys.className = 'rc-keys';
-  keys.innerHTML = `<button type="button" class="btn small" data-rc="kb">${icon('keyboard', 15)}</button>
+  keys.innerHTML = `<button type="button" class="btn small" data-rc="kb" title="Клавиатура">${icon('keyboard', 15)}</button>
+    <button type="button" class="btn small rc-mode" data-rc="mode"></button>
+    <button type="button" class="btn small rc-zoom" data-rc="zoom1" hidden></button>
     ${[['Escape', 'Esc'], ['Tab', 'Tab'], ['MetaLeft', 'Win'], ['Enter', '⏎'], ['Backspace', '⌫'], ['ArrowLeft', '←'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowRight', '→'], ['AltLeft+Tab', 'Alt+Tab'], ['ControlLeft+KeyC', 'Ctrl+C'], ['ControlLeft+KeyV', 'Ctrl+V'], ['ControlLeft+KeyZ', 'Ctrl+Z']].map(([k, t]) => `<button type="button" class="btn small" data-rc="key:${k}">${t}</button>`).join('')}
     <input class="rc-kbin" id="rc-kbin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Набор текста на компьютере">`;
   box.appendChild(keys);
+  // кнопка «спрятать / показать панели» — всегда на виду в углу
+  const tog = document.createElement('button');
+  tog.type = 'button'; tog.className = 'rc-tog'; tog.dataset.rc = 'tog';
+  box.appendChild(tog);
+  document.body.classList.add('rc-full');
   const inp = $('#rc-kbin');
   inp.addEventListener('beforeinput', (e) => {
     if (e.inputType === 'deleteContentBackward') { e.preventDefault(); rcTapKeys(['Backspace']); }
@@ -2920,45 +2942,123 @@ function rcTouch(layer, box) {
   });
   inp.addEventListener('input', () => { if (inp.value) { rcSend({ t: 'u', s: inp.value }); inp.value = ''; } });
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rcTapKeys(['Enter']); } });
-  // жесты: один палец — курсор, касание — щелчок, долгое — правый, два пальца — прокрутка
-  let t0 = null, last = null, moved = 0, two = false, longT = 0, dragging = false, lastTap = 0;
+
+  // зум картинки: щипок двумя пальцами, сдвиг двумя пальцами, когда увеличено
+  const z = S.rcView = { k: 1, x: 0, y: 0, touch: S.cfg.rcTouchMode === 'touch' };
+  const apply = () => {
+    const w = v.offsetWidth, h = v.offsetHeight;
+    z.k = Math.min(5, Math.max(1, z.k));
+    // двигаем в пределах самой картинки, без чёрных полей вокруг неё (object-fit: contain)
+    const vw = v.videoWidth || 16, vh = v.videoHeight || 9, f = Math.min(w / vw, h / vh);
+    const pw = vw * f, ph = vh * f, ox = (w - pw) / 2, oy = (h - ph) / 2;
+    const lim = (t, size, off, pic) => (z.k * pic <= size ? (size - z.k * pic) / 2 - z.k * off : Math.min(-z.k * off, Math.max(size - z.k * (off + pic), t)));
+    z.x = z.k > 1.001 ? lim(z.x, w, ox, pw) : 0; z.y = z.k > 1.001 ? lim(z.y, h, oy, ph) : 0;
+    v.style.transformOrigin = '0 0';
+    v.style.transform = z.k > 1.001 ? `translate(${z.x}px, ${z.y}px) scale(${z.k})` : '';
+    rcTouchUi();
+  };
+  S.rcZoomReset = () => { z.k = 1; z.x = 0; z.y = 0; apply(); };
+  rcTouchUi();
+
+  const pt = (t) => ({ x: t.clientX, y: t.clientY });
+  const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+  const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  let one = null, g = null, longT = 0, lastTap = 0;
+  const absTo = (t) => { const p = rcVideoPoint(v, t); if (!p.inside) return false; rcSend({ t: 'm', x: p.x, y: p.y }, true); return true; };
+  const release = () => { if (one?.down) { rcSend({ t: 'b', b: 0, d: false }); one.down = false; } };
+
   layer.addEventListener('touchstart', (e) => {
     e.preventDefault();
     const t = e.touches;
-    two = t.length >= 2;
-    last = { x: t[0].clientX, y: t[0].clientY, y2: two ? (t[0].clientY + t[1].clientY) / 2 : 0 };
-    t0 = Date.now(); moved = 0;
     clearTimeout(longT);
-    if (!two) {
-      // двойное касание с удержанием — перетаскивание
-      if (Date.now() - lastTap < 300) { dragging = true; rcSend({ t: 'b', b: 0, d: true }); }
-      longT = setTimeout(() => { if (moved < 10 && !dragging) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); navigator.vibrate?.(20); t0 = 0; } }, 550);
+    if (t.length >= 2) {
+      // второй палец: жест двумя пальцами, одиночный отменяется
+      release(); one = null;
+      const r = v.getBoundingClientRect();
+      g = { d0: dist(t[0], t[1]), m0: mid(t[0], t[1]), k0: z.k, x0: z.x, y0: z.y, ox: r.left - z.x, oy: r.top - z.y, mode: null, lastY: mid(t[0], t[1]).y, t0: Date.now(), moved: 0 };
+      return;
+    }
+    const p = pt(t[0]);
+    one = { s: p, last: p, t0: Date.now(), moved: 0, down: false, drag: false };
+    if (z.touch) {
+      // касание: курсор сразу туда, где палец
+      absTo(t[0]);
+      longT = setTimeout(() => { if (one && one.moved < 10 && !one.down) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); navigator.vibrate?.(20); one.done = true; } }, 550);
+    } else {
+      // тачпад: двойное касание с удержанием — перетаскивание
+      if (Date.now() - lastTap < 300) { one.drag = true; one.down = true; rcSend({ t: 'b', b: 0, d: true }); }
+      longT = setTimeout(() => { if (one && one.moved < 10 && !one.drag) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); navigator.vibrate?.(20); one.done = true; } }, 550);
     }
   }, { passive: false });
+
   layer.addEventListener('touchmove', (e) => {
     e.preventDefault();
-    const t = e.touches; if (!last) return;
-    if (t.length >= 2) {
-      const y2 = (t[0].clientY + t[1].clientY) / 2;
-      const dy = y2 - (last.y2 || y2); last.y2 = y2;
-      if (Math.abs(dy) > 1) rcSend({ t: 'w', y: Math.round(dy * 6) });
-      moved += Math.abs(dy); return;
+    const t = e.touches;
+    if (g && t.length >= 2) {
+      const m = mid(t[0], t[1]), r = dist(t[0], t[1]) / (g.d0 || 1);
+      g.moved = Math.max(g.moved, Math.hypot(m.x - g.m0.x, m.y - g.m0.y), Math.abs(r - 1) * 100);
+      if (!g.mode) {
+        if (Math.abs(r - 1) > 0.07) g.mode = 'zoom';
+        else if (Math.hypot(m.x - g.m0.x, m.y - g.m0.y) > 8) g.mode = z.k > 1.001 ? 'pan' : 'scroll';
+      }
+      if (g.mode === 'zoom') {
+        // точка под пальцами остаётся под пальцами
+        const px = (g.m0.x - g.ox - g.x0) / g.k0, py = (g.m0.y - g.oy - g.y0) / g.k0;
+        z.k = Math.min(5, Math.max(1, g.k0 * r));
+        z.x = m.x - g.ox - z.k * px; z.y = m.y - g.oy - z.k * py;
+        apply();
+      } else if (g.mode === 'pan') {
+        z.x = g.x0 + (m.x - g.m0.x); z.y = g.y0 + (m.y - g.m0.y); apply();
+      } else if (g.mode === 'scroll') {
+        const dy = m.y - g.lastY; g.lastY = m.y;
+        if (Math.abs(dy) > 1) rcSend({ t: 'w', y: Math.round(dy * 6) });
+      }
+      return;
     }
-    const dx = t[0].clientX - last.x, dy = t[0].clientY - last.y;
-    last.x = t[0].clientX; last.y = t[0].clientY;
-    moved += Math.abs(dx) + Math.abs(dy);
-    const acc = 1.6 + Math.min(2.4, Math.hypot(dx, dy) / 8); // быстрее ведёшь — дальше едет
-    rcSend({ t: 'r', x: Math.round(dx * acc), y: Math.round(dy * acc) }, true);
+    if (!one || t.length !== 1) return;
+    const p = pt(t[0]);
+    const dx = p.x - one.last.x, dy = p.y - one.last.y;
+    one.last = p;
+    one.moved += Math.abs(dx) + Math.abs(dy);
+    if (z.touch) {
+      // касание: повёл пальцем — тянем с зажатой кнопкой (выделение, перетаскивание окон)
+      if (!one.down && one.moved >= 10 && !one.done) { clearTimeout(longT); rcSend({ t: 'b', b: 0, d: true }); one.down = true; }
+      absTo(t[0]);
+    } else {
+      // при увеличении курсор едет медленнее — точнее
+      const acc = (1.6 + Math.min(2.4, Math.hypot(dx, dy) / 8)) / Math.sqrt(z.k);
+      rcSend({ t: 'r', x: Math.round(dx * acc), y: Math.round(dy * acc) }, true);
+    }
   }, { passive: false });
+
   layer.addEventListener('touchend', (e) => {
     e.preventDefault();
     clearTimeout(longT);
-    if (e.touches.length) return;
-    if (dragging) { dragging = false; rcSend({ t: 'b', b: 0, d: false }); lastTap = 0; return; }
-    if (t0 && !two && moved < 10 && Date.now() - t0 < 300) { rcSend({ t: 'b', b: 0, d: true }); rcSend({ t: 'b', b: 0, d: false }); lastTap = Date.now(); }
-    if (two && moved < 10 && Date.now() - t0 < 300) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); }
-    last = null; two = false;
+    if (g) {
+      if (!e.touches.length) {
+        // быстрое касание двумя пальцами — правый щелчок
+        if (!g.mode && g.moved < 10 && Date.now() - g.t0 < 300) { rcSend({ t: 'b', b: 2, d: true }); rcSend({ t: 'b', b: 2, d: false }); }
+        g = null;
+      }
+      return;
+    }
+    if (!one || e.touches.length) return;
+    const quick = one.moved < 10 && Date.now() - one.t0 < 300 && !one.done;
+    if (one.down) release();
+    else if (quick) { rcSend({ t: 'b', b: 0, d: true }); rcSend({ t: 'b', b: 0, d: false }); lastTap = Date.now(); }
+    if (one.drag) lastTap = 0;
+    one = null;
   }, { passive: false });
+}
+// подписи кнопок режима и зума у телефона
+function rcTouchUi() {
+  const z = S.rcView; if (!z) return;
+  const m = document.querySelector('#screen .rc-mode');
+  if (m) { m.innerHTML = `${icon(z.touch ? 'hand' : 'mouse', 14)}${z.touch ? 'Касание' : 'Тачпад'}`; m.title = z.touch ? 'Сейчас: курсор там, где палец. Нажмите — водить как по тачпаду' : 'Сейчас: водите пальцем как по тачпаду. Нажмите — курсор там, где палец'; }
+  const zb = document.querySelector('#screen .rc-zoom');
+  if (zb) { zb.hidden = z.k <= 1.001; zb.textContent = `${z.k.toFixed(1).replace('.0', '')}× → 1×`; zb.title = 'Вернуть обычный размер'; }
+  const box = $('#screen'), tog = box?.querySelector('.rc-tog');
+  if (tog) { const min = box.classList.contains('rc-min'); tog.innerHTML = icon(min ? 'menu' : 'x', 18); tog.title = min ? 'Показать кнопки' : 'Спрятать кнопки'; tog.setAttribute('aria-label', tog.title); }
 }
 function rcKeyboard() { const i = $('#rc-kbin'); if (!i) return; i.focus(); }
 function rcTapKeys(codes) {
@@ -3588,12 +3688,47 @@ function updateScreenInfo() {
 voice.onChange(updateScreenInfo);
 document.addEventListener('click', (e) => {
   const fs = e.target.closest('[data-camfs]');
-  if (fs) { e.stopPropagation(); fs.closest('.tile')?.querySelector('video')?.requestFullscreen?.().catch(() => {}); return; }
+  if (fs) { e.stopPropagation(); camFullOpen(fs.dataset.camfs); return; }
+  if (e.target.closest('[data-camfull-x]')) { e.stopPropagation(); camFullClose(); return; }
   const b = e.target.closest('[data-watch]'); if (!b) return;
   e.stopPropagation();
   const id = b.dataset.watch;
   if (S.watch === id) { closeWatch(); renderStage(); } else openWatch(id);
 }, true);
+
+// ---------- камера собеседника на весь экран ----------
+// Видео переносится в отдельный слой поверх всего: перерисовка плиток (кто-то заговорил,
+// поменялся пинг) его больше не трогает, поэтому полный экран не сворачивается сам.
+function camFullOpen(uid) {
+  const v = camEl(uid); if (!v) return;
+  camFullClose(true);
+  const u = user(uid);
+  const box = document.createElement('div');
+  box.id = 'camfull'; box.className = 'camfull';
+  box.innerHTML = `<span class="camfull-name">${esc(u?.name || '')}${uid === S.me.id ? ' (вы)' : ''}</span>
+    <button type="button" class="camfull-x" data-camfull-x title="Свернуть" aria-label="Свернуть">${icon('x', 20)}</button>`;
+  box.prepend(v);
+  document.body.append(box);
+  S.camFull = uid; S.camFullFs = false;
+  v.play().catch(() => {});
+  box.ondblclick = () => camFullClose();
+  box.requestFullscreen?.().catch(() => {}); // где не выйдет (телефон) — слой и так на весь экран
+}
+function camFullClose(silent) {
+  const box = $('#camfull');
+  S.camFull = null; S.camFullFs = false;
+  if (!box) return;
+  if (document.fullscreenElement === box) document.exitFullscreen().catch(() => {});
+  box.remove();
+  if (!silent) renderStage();
+  else setTimeout(renderStage, 0);
+}
+document.addEventListener('fullscreenchange', () => {
+  const box = $('#camfull'); if (!box) return;
+  if (document.fullscreenElement === box) S.camFullFs = true;
+  else if (S.camFullFs) camFullClose(); // вышли из полного экрана (Esc) — сворачиваем и слой
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#camfull') && !document.fullscreenElement) camFullClose(); });
 
 // ---------- автообновление ----------
 let updTimer = null;
@@ -4425,6 +4560,12 @@ async function boot() {
   zv.onBack?.(() => {
     if (!$('#menu').hidden) { closeMenu(); return true; }
     if (!$('#modal').hidden) { closeModal(); return true; }
+    if ($('#camfull')) { camFullClose(); return true; }
+    if (S.rc?.role === 'ctl' && document.body.classList.contains('rc-full')) {
+      const sc = $('#screen');
+      if (sc?.classList.contains('rc-min')) { sc.classList.remove('rc-min'); rcTouchUi(); } else rcEnd(false);
+      return true;
+    }
     if (S.watch) { closeWatch(); return true; }
     if (document.body.classList.contains('m-people')) { document.body.classList.remove('m-people'); return true; }
     if (document.body.classList.contains('m-chat')) { mobileView('list'); return true; }

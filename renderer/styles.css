@@ -879,3 +879,11 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .rc-scr:hover, .rc-scr:focus-visible { border-color: var(--acc); }
 .rc-scr img { width: 100%; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
 label.chk { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
+/* камера на весь экран — отдельный слой, перерисовка плиток его не трогает */
+.camfull { position: fixed; inset: 0; z-index: 45; background: #000; display: grid; place-items: center; }
+.camfull video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.camfull video.mirror { transform: scaleX(-1); }
+.camfull-x { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 12px); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: rgba(0, 0, 0, .5); color: #fff; border: 1px solid rgba(255, 255, 255, .18); }
+.camfull-x:hover { background: rgba(0, 0, 0, .75); }
+.camfull-name { position: absolute; left: calc(env(safe-area-inset-left, 0px) + 12px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); background: rgba(0, 0, 0, .5); color: #fff; padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; animation: camfull-fade .4s 3s forwards; pointer-events: none; }
+@keyframes camfull-fade { to { opacity: 0; } }

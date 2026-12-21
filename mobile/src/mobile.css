@@ -166,3 +166,15 @@ body.mobile .screen-view:has(.rc-layer) .rc-keys { position: relative; flex: non
 /* плитка с камерой: имя маленькой плашкой в левом нижнем углу, не поверх лица */
 body.mobile .tile.has-cam .tile-name { position: absolute; left: 6px; bottom: 6px; z-index: 1; margin: 0; display: block; max-width: calc(100% - 12px); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; text-align: left; font-size: 11px; line-height: 1.3; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, .45); color: #fff; opacity: .85; pointer-events: none; }
 body.mobile .tile.has-cam .tile-name .role-tag, body.mobile .tile.has-cam .tile-name [class*="role"] { display: none; }
+/* 0.6.6 управление ПК с телефона: картинка на весь экран, как в AnyDesk;
+   кнопка в углу прячет и показывает панели, щипок — зум */
+body.mobile.rc-full #screen { position: fixed; inset: 0; z-index: 35; flex: none; min-height: 0; border: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+body.mobile.rc-full .screen-view:has(.rc-layer) #scr-video { outline: 0; }
+.rc-tog { display: none; }
+body.mobile .rc-tog { display: grid; place-items: center; position: absolute; z-index: 8; top: calc(env(safe-area-inset-top, 0px) + 8px); right: calc(env(safe-area-inset-right, 0px) + 8px);
+  width: 42px; height: 42px; border-radius: 12px; background: rgba(0, 0, 0, .55); color: #fff; border: 1px solid rgba(255, 255, 255, .18); }
+body.mobile #screen.rc-min .scr-bar, body.mobile #screen.rc-min .rc-keys { display: none; }
+body.mobile #screen.rc-min .rc-tog { opacity: .6; }
+body.mobile .rc-keys .rc-mode, body.mobile .rc-keys .rc-zoom { background: rgba(255, 164, 94, .18); color: #ffc08f; }
+body.mobile .rc-keys .btn { min-height: 38px; }
