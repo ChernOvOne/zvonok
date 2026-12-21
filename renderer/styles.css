@@ -50,7 +50,15 @@ svg { display: block; flex: none; }
 .srv button { -webkit-app-region: no-drag; color: var(--acc-hi); font-size: 12px; }
 
 .main { display: grid; grid-template-columns: 284px minmax(0, 1fr) 236px; min-height: 0; }
-@media (max-width: 1120px) { .main { grid-template-columns: 272px minmax(0, 1fr); } .people { display: none; } }
+/* узкое окно (например 1366×768 с масштабом 125%): список людей выезжает справа по кнопке в шапке */
+.h-ppl { display: none; }
+@media (max-width: 1120px) {
+  .main { grid-template-columns: 272px minmax(0, 1fr); }
+  body:not(.mobile) .main > .people { position: fixed; right: 0; top: 38px; bottom: 0; width: 260px; z-index: 30; transform: translateX(100%); transition: transform .18s ease; box-shadow: -14px 0 40px rgba(0, 0, 0, .45); }
+  body.ppl-open:not(.mobile) .main > .people { transform: none; }
+  .h-ppl { display: grid; }
+  .h-ppl.on { color: var(--acc); background: var(--acc-soft); }
+}
 
 /* ---------- левая колонка ---------- */
 .side { background: var(--bg1); display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
@@ -724,8 +732,12 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 /* эмодзи */
 .cemoji { width: 22px; height: 22px; object-fit: contain; vertical-align: -5px; margin: 0 1px; }
 .sticker { width: 128px; height: 128px; object-fit: contain; display: block; margin: 2px 0; }
-.emo-pick { width: 300px; display: flex; flex-direction: column; gap: 8px; padding: 4px; }
-.emo-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 190px; overflow: auto; }
+.menu { overflow-y: auto; }
+/* эмодзи и звуки: шапка и низ на месте, середина прокручивается — влезает в любое окно */
+.menu:has(> .emo-pick), .menu:has(> .board) { overflow: hidden; width: auto; max-width: calc(100vw - 16px); }
+.emo-pick { width: 300px; display: flex; flex-direction: column; gap: 8px; padding: 4px; flex: 1 1 auto; min-height: 0; }
+.emo-scroll { flex: 1 1 auto; min-height: 60px; max-height: 330px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.emo-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .emo-grid button { height: 34px; border-radius: 8px; font-size: 20px; display: grid; place-items: center; }
 .emo-grid button:hover { background: var(--bg3); }
 .emo-grid.own img { width: 26px; height: 26px; object-fit: contain; }
@@ -743,8 +755,28 @@ body.stage-big .feed-wrap, body.stage-big .composer { display: none; }
 .vt.rec-on { color: #fff; background: var(--off); }
 .vt.rec-on svg { animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .3; } }
-.board { width: 320px; display: flex; flex-direction: column; gap: 8px; padding: 4px; }
-.board-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 260px; overflow: auto; }
+.board { width: 340px; display: flex; flex-direction: column; gap: 8px; padding: 4px; flex: 1 1 auto; min-height: 0; }
+.board-scroll { flex: 1 1 auto; min-height: 70px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.board-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.board-grid button[hidden] { display: none; }
+.board-grid button b { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-grid button.sent { animation: sb-sent .5s ease-out; }
+@keyframes sb-sent { 0% { background: var(--acc-soft); color: var(--acc); box-shadow: 0 0 0 2px var(--acc); } 100% { box-shadow: 0 0 0 2px transparent; } }
+.board-grid button.nope { animation: sb-nope .3s; }
+@keyframes sb-nope { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+/* пауза 1,2 с между звуками — полоска заполняется, пока нельзя */
+.board.cool .board-scroll { position: relative; }
+.board.cool .board-grid button:not(.sent) { opacity: .55; }
+.board.cool::before { content: ""; height: 2px; border-radius: 2px; background: var(--acc); transform-origin: left; animation: sb-cool 1.25s linear forwards; margin: -4px 4px 0; }
+@keyframes sb-cool { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.board-foot { display: flex; align-items: center; gap: 8px; }
+.board-foot .hint { font-size: 11px; line-height: 1.3; }
+.sb-q { height: 34px; }
+.sb-feed { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 39; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.sb-chip { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 99px; background: rgba(15, 17, 21, .86); border: 1px solid var(--line2); color: var(--tx2); font-size: 12.5px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); animation: sb-chip 2.6s ease forwards; }
+.sb-chip b { color: var(--tx); font-weight: 600; }
+.sb-chip span { font-size: 16px; }
+@keyframes sb-chip { 0% { opacity: 0; transform: translateY(-6px); } 10%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 .board-grid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 10px; background: var(--bg3); font-size: 11.5px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-grid button span { font-size: 22px; }
 .board-grid button:hover { background: var(--bg4); color: var(--tx); }

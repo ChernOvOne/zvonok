@@ -137,7 +137,9 @@ body.mobile #chead .join { flex: none; padding: 0 12px; }
 /* эмодзи и звуки: во всю ширину над полем ввода, не вылезают за край */
 body.mobile #menu:has(.emo-pick), body.mobile #menu:has(.board) { left: 8px !important; right: 8px !important; width: auto !important; max-width: none !important; }
 body.mobile .emo-pick, body.mobile .board { width: 100% !important; box-sizing: border-box; }
-body.mobile .emo-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); max-height: 40vh; }
+body.mobile .emo-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
+body.mobile .emo-scroll, body.mobile .board-scroll { max-height: 45vh; }
+body.mobile .sb-feed { top: calc(env(safe-area-inset-top, 0px) + 62px); }
 body.mobile .emo-grid button { min-height: 42px; font-size: 24px; }
 /* любое меню не шире экрана */
 body.mobile #menu { max-width: calc(100vw - 16px); }

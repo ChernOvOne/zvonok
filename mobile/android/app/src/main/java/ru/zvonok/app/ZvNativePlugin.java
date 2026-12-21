@@ -12,6 +12,8 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.PowerManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.media.RingtoneManager;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
@@ -118,6 +120,24 @@ public class ZvNativePlugin extends Plugin {
     @PluginMethod
     public void audioRoute(PluginCall pc) {
         String r = pc.getString("route", "speaker");
+        boolean headset = applyRoute(r);
+        // встроенный браузер сам включает громкую связь, когда открывает микрофон, —
+        // повторяем выбор чуть позже, чтобы он остался за человеком
+        if (!"off".equals(r)) {
+            routeWant = r;
+            final int gen = ++routeGen;
+            for (int ms : new int[] { 500, 1500, 4000 }) ui.postDelayed(() -> { if (gen == routeGen && routeWant != null) applyRoute(routeWant); }, ms);
+        } else { routeWant = null; routeGen++; }
+        JSObject o = new JSObject();
+        o.put("headset", headset);
+        pc.resolve(o);
+    }
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private String routeWant = null;
+    private int routeGen = 0;
+    private boolean volFixed = false;
+
+    private boolean applyRoute(String r) {
         AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
         boolean headset = false;
         for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) if (isHeadset(d.getType())) headset = true;
@@ -125,29 +145,38 @@ public class ZvNativePlugin extends Plugin {
             if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice(); else am.setSpeakerphoneOn(false);
             am.setMode(AudioManager.MODE_NORMAL);
             proximity(false);
-        } else {
-            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            boolean speaker = "speaker".equals(r);
-            if (Build.VERSION.SDK_INT >= 31) {
-                AudioDeviceInfo pick = null;
-                for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
-                    int t = d.getType();
-                    // наушники главнее: если подключены, звук идёт в них
-                    if (headset && isHeadset(t)) { pick = d; break; }
-                    if (speaker && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
-                    if (!speaker && t == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) pick = d;
-                }
-                if (pick != null) am.setCommunicationDevice(pick);
-                else if (!speaker) am.clearCommunicationDevice();
-            } else {
-                am.setSpeakerphoneOn(speaker && !headset);
-            }
-            // у уха экран гаснет, чтобы не нажать щекой
-            proximity(!speaker && !headset);
+            if (getActivity() != null) getActivity().setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+            volFixed = false;
+            return headset;
         }
-        JSObject o = new JSObject();
-        o.put("headset", headset);
-        pc.resolve(o);
+        am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+        boolean speaker = "speaker".equals(r);
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo pick = null;
+            for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                int t = d.getType();
+                // наушники главнее: если подключены, звук идёт в них
+                if (headset && isHeadset(t)) { pick = d; break; }
+                if (speaker && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) pick = d;
+                if (!speaker && t == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) pick = d;
+            }
+            if (pick != null) am.setCommunicationDevice(pick);
+            else if (!speaker) am.clearCommunicationDevice();
+        }
+        // и старый способ — на части телефонов с Android 12+ работает только он
+        am.setSpeakerphoneOn(speaker && !headset);
+        // кнопки громкости во время разговора меняют громкость разговора, а не музыки
+        if (getActivity() != null) getActivity().setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
+        // разговор еле слышно — один раз за звонок поднимаем громкость разговора до 70 %
+        if (!volFixed) {
+            volFixed = true;
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL), cur = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+            int want = Math.round(max * 0.7f);
+            if (cur < want) try { am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, want, 0); } catch (Exception ignored) { }
+        }
+        // у уха экран гаснет, чтобы не нажать щекой
+        proximity(!speaker && !headset);
+        return headset;
     }
 
     private void proximity(boolean on) {

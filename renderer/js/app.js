@@ -158,15 +158,25 @@ function openMenu(anchor, items, { pop, head, cls } = {}) {
     menu.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (!b) return; closeMenu(); items[+b.dataset.i].fn(); };
   }
   menu.hidden = false;
+  menu.style.maxHeight = '';
+  menu.style.left = '0px'; menu.style.top = '0px'; // мерить на свободном месте: у края окна браузер сжал бы меню
   const r = anchor.getBoundingClientRect();
-  const w = menu.offsetWidth, h = menu.offsetHeight;
-  let x = Math.min(r.left, innerWidth - w - 8), y = r.bottom + 6;
-  if (y + h > innerHeight - 8) y = Math.max(46, r.top - h - 6);
+  // открываем туда, где больше места; не влезает — меню ниже ростом и прокручивается внутри
+  const below = innerHeight - r.bottom - 14, above = r.top - 14;
+  const w = menu.offsetWidth;
+  let h = menu.offsetHeight;
+  const up = h > below && above > below;
+  const room = up ? above : below;
+  if (h > room) { menu.style.maxHeight = `${Math.max(160, Math.min(room, innerHeight - 16))}px`; h = menu.offsetHeight; }
+  const x = Math.min(r.left, innerWidth - w - 8);
+  const y = Math.max(8, Math.min(up ? r.top - h - 6 : r.bottom + 6, innerHeight - h - 8));
   menu.style.left = `${Math.max(8, x)}px`; menu.style.top = `${y}px`;
   return menu;
 }
 function closeMenu() { const m = $('#menu'); m.hidden = true; m.innerHTML = ''; m.onclick = null; }
 document.addEventListener('mousedown', (e) => { if (!$('#menu').hidden && !e.target.closest('#menu')) closeMenu(); });
+// выдвинутый список людей на узком окне закрывается щелчком мимо него
+document.addEventListener('mousedown', (e) => { if (document.body.classList.contains('ppl-open') && !e.target.closest('.people, #h-ppl, #menu, #modal')) { document.body.classList.remove('ppl-open'); $('#h-ppl')?.classList.remove('on'); } });
 
 function dialog({ title, text, ico, field, field2, check, ok = 'Готово', danger, onOk, onClose }) {
   const html = `<form class="dlg" id="dlg" autocomplete="off">
@@ -529,7 +539,15 @@ function openDm(uid) {
 
 function renderHeader() {
   renderHeader0();
-  if (!MOBILE) return;
+  if (!MOBILE) {
+    // узкое окно: список людей спрятан справа, эта кнопка его выдвигает (видна только на узком окне)
+    const h = $('#chead');
+    if (h && !h.querySelector('#h-ppl')) {
+      h.insertAdjacentHTML('beforeend', `<button type="button" class="hbtn h-ppl${document.body.classList.contains('ppl-open') ? ' on' : ''}" id="h-ppl" title="Кто в сети">${icon('users', 18)}</button>`);
+      $('#h-ppl').onclick = (e) => { e.stopPropagation(); const on = document.body.classList.toggle('ppl-open'); e.currentTarget.classList.toggle('on', on); };
+    }
+    return;
+  }
   const h = $('#chead');
   h.insertAdjacentHTML('afterbegin', `<button type="button" class="m-back" id="m-back" aria-label="Назад">${icon('chevron', 20, 2.2)}</button>`);
   // на телефоне редкие кнопки шапки — в меню «⋯», чтобы имя и звонок помещались
@@ -2438,9 +2456,9 @@ function emojify(html, raw) {
 function emojiPicker(anchor) {
   const ta = $('#msg');
   const own = S.emoji || [];
-  openMenu(anchor, `<div class="emo-pick">
+  openMenu(anchor, `<div class="emo-pick"><div class="emo-scroll">
     ${own.length ? `<span class="eyebrow">Эмодзи сервера</span><div class="emo-grid own">${own.map((e) => `<button type="button" data-ins=":${e.name}:" title=":${e.name}: · добавил(а) ${esc(e.by)}"><img src="${fileUrl(e.file)}" alt=":${e.name}:"></button>`).join('')}</div>` : ''}
-    <span class="eyebrow">Обычные</span><div class="emo-grid">${EMOJI.map((e) => `<button type="button" data-ins="${e}">${e}</button>`).join('')}</div>
+    <span class="eyebrow">Обычные</span><div class="emo-grid">${EMOJI.map((e) => `<button type="button" data-ins="${e}">${e}</button>`).join('')}</div></div>
     <button type="button" class="btn small" id="emo-add">${icon('plus', 14)}Добавить свой эмодзи или стикер</button>
     ${own.length ? '<span class="hint">Отправьте один эмодзи сервера без текста — он станет стикером.</span>' : ''}</div>`, { pop: true });
   $('#menu').onclick = (e) => {
@@ -2484,26 +2502,72 @@ const BOARD = [['horn', '📯', 'Горн'], ['drum', '🥁', 'Ба-дум-тс�
 const sbVol = () => (S.cfg.sbVol ?? 60) / 100;
 function boardMenu(anchor) {
   const own = S.sounds || [];
+  const many = BOARD.length + own.length > 12;
+  const btn = (k, e, n, t) => `<button type="button" data-sb="${esc(k)}" title="${esc(t || n)}"><span>${e}</span><b>${esc(n)}</b></button>`;
   openMenu(anchor, `<div class="board">
-    <div class="board-grid">${BOARD.map(([k, e, n]) => `<button type="button" data-sb="b:${k}" title="${n}"><span>${e}</span>${n}</button>`).join('')}
-    ${own.map((a) => `<button type="button" data-sb="${esc(a.name)}" title="Добавил(а) ${esc(a.by)}"><span>🔊</span>${esc(a.name)}</button>`).join('')}</div>
+    ${many ? '<input class="txt sb-q" id="sb-q" placeholder="Найти звук" autocomplete="off">' : ''}
+    <div class="board-scroll">
+      ${own.length ? `<span class="eyebrow">Звуки сервера</span><div class="board-grid">${own.map((a) => btn(a.name, '🔊', a.name, `Добавил(а) ${a.by}`)).join('')}</div><span class="eyebrow">Стандартные</span>` : ''}
+      <div class="board-grid">${BOARD.map(([k, e, n]) => btn(`b:${k}`, e, n)).join('')}</div>
+    </div>
     <div class="pop-row"><span>Громкость звуков у вас</span><output id="sbv-o">${Math.round(sbVol() * 100)}%</output></div>
     <input type="range" id="sbv" min="0" max="100" step="5" value="${Math.round(sbVol() * 100)}" style="--p:${sbVol() * 100}%" aria-label="Громкость звуков">
-    <button type="button" class="btn small" id="sb-add">${icon('plus', 14)}Добавить свой звук</button>
-    <span class="hint">Звук слышат все в комнате.</span></div>`, { pop: true });
+    <div class="board-foot"><button type="button" class="btn small" id="sb-add">${icon('plus', 14)}Свой звук</button>
+      <span class="hint">${MOBILE ? 'Нажали — слышат все в комнате. Подержать — послушать только у себя' : 'Щелчок — слышат все в комнате. Правой кнопкой — послушать только у себя'}</span></div></div>`, { pop: true });
   const menu = $('#menu');
   $('#sbv', menu).oninput = (e) => { const v = +e.target.value; e.target.style.setProperty('--p', `${v}%`); $('#sbv-o', menu).textContent = `${v}%`; S.cfg.sbVol = v; };
   $('#sbv', menu).onchange = () => saveCfg({ sbVol: S.cfg.sbVol });
+  const q = $('#sb-q', menu);
+  if (q) {
+    q.oninput = () => {
+      const t = q.value.trim().toLowerCase();
+      for (const b of menu.querySelectorAll('[data-sb]')) b.hidden = !!t && !b.textContent.toLowerCase().includes(t);
+    };
+    setTimeout(() => q.focus(), 30);
+  }
   menu.onclick = (e) => {
     if (e.target.closest('#sb-add')) { closeMenu(); return assetDialog('sound'); }
     const b = e.target.closest('[data-sb]'); if (!b) return;
+    // сервер пропускает один звук в 1,2 с — показываем это, а не теряем нажатия молча
+    if (Date.now() < (S.sbCool || 0)) { b.classList.remove('nope'); void b.offsetWidth; b.classList.add('nope'); return; }
+    S.sbCool = Date.now() + 1250;
     net.send({ t: 'sb', sound: b.dataset.sb });
+    b.classList.remove('sent'); void b.offsetWidth; b.classList.add('sent');
+    menu.querySelector('.board')?.classList.add('cool');
+    setTimeout(() => $('#menu .board')?.classList.remove('cool'), 1250);
   };
+  menu.oncontextmenu = (e) => {
+    const b = e.target.closest('[data-sb]'); if (!b) return;
+    e.preventDefault();
+    sbPlay(b.dataset.sb); // только у себя
+    b.classList.remove('sent'); void b.offsetWidth; b.classList.add('sent');
+  };
+}
+// проиграть звук панели у себя
+function sbPlay(sound) {
+  if (sound.startsWith('b:')) { sounds.board(sound.slice(2), sbVol()); return; }
+  const a = (S.sounds || []).find((x) => x.name === sound); if (!a) return;
+  const el = new Audio(fileUrl(a.file)); el.volume = Math.min(1, sbVol());
+  const o = S.cfg.audio?.output; if (o && o !== 'default') el.setSinkId?.(o)?.catch(() => {});
+  el.play()?.catch(() => {});
+}
+// подпись «Вова: 📯 Горн» сверху — видно, кто включил звук
+function sbChip(from, sound) {
+  let feed = $('#sb-feed');
+  if (!feed) { feed = document.createElement('div'); feed.id = 'sb-feed'; feed.className = 'sb-feed'; document.body.append(feed); }
+  const b = sound.startsWith('b:') ? BOARD.find((x) => x[0] === sound.slice(2)) : null;
+  const who = from === S.me.id ? 'Вы' : user(from)?.name || '';
+  const chip = document.createElement('div');
+  chip.className = 'sb-chip';
+  chip.innerHTML = `<b>${esc(who)}</b><span>${b ? b[1] : '🔊'}</span>${esc(b ? b[2] : sound)}`;
+  feed.append(chip);
+  while (feed.children.length > 3) feed.firstChild.remove();
+  setTimeout(() => chip.remove(), 2600);
 }
 net.on('sb', (m) => {
   if (!S.voiceRoom || S.deaf || voice.userVol[m.from]?.mute) return;
-  if (m.sound.startsWith('b:')) sounds.board(m.sound.slice(2), sbVol());
-  else { const a = (S.sounds || []).find((x) => x.name === m.sound); if (a) { const el = new Audio(fileUrl(a.file)); el.volume = Math.min(1, sbVol()); const o = S.cfg.audio?.output; if (o && o !== 'default') el.setSinkId?.(o).catch(() => {}); el.play()?.catch(() => {}); } }
+  sbPlay(m.sound);
+  sbChip(m.from, m.sound);
   const t = document.querySelector(`.tile[data-uid="${m.from}"]`); if (t) { t.classList.remove('sbfx'); void t.offsetWidth; t.classList.add('sbfx'); }
 });
 
@@ -3841,7 +3905,7 @@ async function runTest(T) {
       const p = chat(S.sel).list.find((x) => x.poll); if (p) net.send({ t: 'vote', room: S.sel, id: p.id, opt: 1 });
       const a = S.users.find((u) => u.id !== S.me.id); if (a) { S.cfg.favs = [{ srv: S.cfg.cur, id: a.id, name: a.name, color: a.color }]; }
       await sleep(800); renderAll();
-      if (T.features === 'board') boardMenu($('#vt-sb'));
+      if (T.features === 'board') { boardMenu($('#vt-sb')); await sleep(300); $('#menu [data-sb]')?.click(); await sleep(150); $('#menu [data-sb]')?.click(); await sleep(400); console.warn('[sb-test] подпись:', $('#sb-feed')?.innerText.replace(/\n/g, ' '), '· пауза:', !!$('#menu .board.cool')); }
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
     }

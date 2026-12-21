@@ -465,7 +465,14 @@
   "Показывать, во что я играю": "Show what I play",
   "Ведьмак 3": "The Witcher 3",
   "Мир танков": "World of Tanks",
-  "Мир кораблей": "World of Warships"
+  "Мир кораблей": "World of Warships",
+  "{0}Свой звук": "{0}Own sound",
+  "Вы": "You",
+  "Звуки сервера": "Server sounds",
+  "Нажали — слышат все в комнате. Подержать — послушать только у себя": "Tap — everyone in the room hears it. Hold — preview just for you",
+  "Найти звук": "Find a sound",
+  "Стандартные": "Standard",
+  "Щелчок — слышат все в комнате. Правой кнопкой — послушать только у себя": "Click — everyone in the room hears it. Right-click — preview just for you"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -933,6 +940,13 @@
   "Показывать, во что я играю": "Zeigen, was ich spiele",
   "Ведьмак 3": "The Witcher 3",
   "Мир танков": "World of Tanks",
-  "Мир кораблей": "World of Warships"
+  "Мир кораблей": "World of Warships",
+  "{0}Свой звук": "{0}Eigener Sound",
+  "Вы": "Sie",
+  "Звуки сервера": "Server-Sounds",
+  "Нажали — слышат все в комнате. Подержать — послушать только у себя": "Tippen — alle im Raum hören es. Halten — nur für Sie anhören",
+  "Найти звук": "Sound suchen",
+  "Стандартные": "Standard",
+  "Щелчок — слышат все в комнате. Правой кнопкой — послушать только у себя": "Klick — alle im Raum hören es. Rechtsklick — nur für Sie anhören"
  }
 }

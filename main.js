@@ -340,7 +340,7 @@ function saveBounds() {
   saveCfgSoon();
 }
 function createWindow() {
-  const b = cfg.window || {};
+  const b = TEST && TEST.size ? { w: TEST.size[0], h: TEST.size[1] } : cfg.window || {}; // в тестах — заданный размер окна
   win = new BrowserWindow({
     width: b.w || 1240, height: b.h || 800, x: b.x, y: b.y,
     minWidth: 900, minHeight: 580,
