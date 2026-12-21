@@ -2013,7 +2013,7 @@ net.on('welcome', (m) => {
   const ce = curEntry();
   if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
-  S.events = m.events || []; S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null;
+  S.events = m.events || []; setTimeout(evSync, 1500); S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null;
   S.mode = S.cfg.mode || null;
   { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) net.send(st); S.gameSent = gameAuto(); }
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
@@ -2430,18 +2430,44 @@ document.addEventListener('click', (e) => {
   const g = e.target.closest?.('[data-evgo]'); if (g) { net.send({ t: 'event_go', id: g.dataset.evgo }); return; }
   const v = e.target.closest?.('[data-ev]'); if (v) eventMenu(v, v.dataset.ev);
 });
-net.on('events', (m) => {
-  S.events = m.events || []; renderEvents();
-  if (m.created && m.by !== S.me?.id) { const e = S.events.find((x) => x.by.id === m.by) || S.events[S.events.length - 1]; if (e) toast(`Новое событие: ${e.title} — ${fmtWhen(e.ts)}`); }
-});
-net.on('event_alert', (m) => {
-  const e = m.ev; const r = e.room && room(e.room);
-  const text = m.soon ? `Через 15 минут: ${e.title}` : `Начинается: ${e.title}`;
+// напоминания: «через 15 минут» и «начинается». Сервер шлёт их только тем, кто в эту минуту на связи,
+// поэтому телефон ставит их в будильник сам, а компьютер при подключении показывает пропущенное
+const evKey = (e, soon) => `${e.id}:${soon ? 1 : 0}`;
+const evSeen = new Set(JSON.parse(localStorage.getItem('zv-ev-seen') || '[]'));
+function evMark(k) { evSeen.add(k); localStorage.setItem('zv-ev-seen', JSON.stringify([...evSeen].slice(-80))); }
+function evText(e, soon) { return soon ? `Через 15 минут: ${e.title}` : `Начинается: ${e.title}`; }
+function evAlert(e, soon) {
+  const k = evKey(e, soon); if (evSeen.has(k)) return; evMark(k);
+  const r = e.room && room(e.room);
+  const text = evText(e, soon);
   if (!dnd()) { sounds.board('bell', 0.4); zv.attention(); }
   toast(text, 'info', r ? { label: 'Войти', fn: () => { selectRoom(r.id); joinVoice(r.id); } } : null, 15000);
-  if (!S.focused && !dnd()) notify(text, r ? `Комната «${r.name}»` : fmtWhen(e.ts), () => { if (r) selectRoom(r.id); });
+  // на телефоне системное уведомление уже пришло из будильника
+  if (!zv.eventReminders && !S.focused && !dnd()) notify(text, r ? `Комната «${r.name}»` : fmtWhen(e.ts), () => { if (r) selectRoom(r.id); });
   renderEvents();
+}
+function evSync() {
+  const now = Date.now();
+  for (const e of S.events || []) {
+    // подключились позже, чем пришло напоминание: показать, если событие ещё не прошло (или идёт меньше 30 минут)
+    if (now >= e.ts && now < e.ts + 30 * 60e3) evAlert(e, false);
+    else if (now >= e.ts - 15 * 60e3 && now < e.ts) evAlert(e, true);
+  }
+  if (!zv.eventReminders) return;
+  const num = (s) => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return 1e6 + (Math.abs(h) % 1e8); };
+  const list = [];
+  for (const e of S.events || []) {
+    const r = e.room && room(e.room); const body = r ? `Комната «${r.name}»` : '';
+    list.push({ id: num(evKey(e, true)), at: e.ts - 15 * 60e3, title: evText(e, true), body });
+    list.push({ id: num(evKey(e, false)), at: e.ts, title: evText(e, false), body });
+  }
+  zv.eventReminders(list);
+}
+net.on('events', (m) => {
+  S.events = m.events || []; renderEvents(); evSync();
+  if (m.created && m.by !== S.me?.id) { const e = S.events.find((x) => x.by.id === m.by) || S.events[S.events.length - 1]; if (e) toast(`Новое событие: ${e.title} — ${fmtWhen(e.ts)}`); }
 });
+net.on('event_alert', (m) => evAlert(m.ev, m.soon));
 setInterval(renderEvents, 60e3);
 
 // ---------- свои эмодзи и стикеры сервера ----------

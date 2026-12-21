@@ -38,6 +38,19 @@
   ZvNotification._perm = 'default';
   LN.checkPermissions().then((r) => { ZvNotification._perm = r.display === 'granted' ? 'granted' : r.display === 'denied' ? 'denied' : 'default'; }).catch(() => {});
   window.Notification = ZvNotification;
+  // напоминания о событиях ставятся в будильник Android: придут, даже если приложение усыплено или закрыто
+  const remindIds = () => { try { return JSON.parse(localStorage.getItem('zv-remind') || '[]'); } catch { return []; } };
+  async function eventReminders(list) {
+    const old = remindIds();
+    if (old.length) await LN.cancel({ notifications: old.map((id) => ({ id })) }).catch(() => {});
+    const now = Date.now();
+    const n = list.filter((x) => x.at > now + 5e3).slice(0, 40).map((x) => ({
+      id: x.id, title: String(x.title), body: String(x.body || ''), smallIcon: 'ic_stat_zv', autoCancel: true,
+      schedule: { at: new Date(x.at), allowWhileIdle: true },
+    }));
+    localStorage.setItem('zv-remind', JSON.stringify(n.map((x) => x.id)));
+    if (n.length) await LN.schedule({ notifications: n }).catch((e) => console.warn('напоминания', e));
+  }
 
   // ---------- ссылки-приглашения ----------
   let pendingInvite = null;
@@ -112,6 +125,7 @@
     inCall: (on) => Nat.setState({ call: !!on }).catch(noop),
     ring: (name, video) => { if (document.hidden) Nat.incomingCall({ name, video: !!video }).catch(noop); },
     ringEnd: () => Nat.cancelCall().catch(noop),
+    eventReminders,
     audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
     onBack: (fn) => { backFn = fn; },
   };
