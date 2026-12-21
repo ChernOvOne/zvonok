@@ -2797,7 +2797,7 @@ function rcPickScreen(screens) {
 }
 function rcCtlStart(from) {
   S.rc = { role: 'ctl', peer: from, since: Date.now(), game: false };
-  toast(`Вы управляете компьютером ${rcName(from)}. ${MOBILE ? 'Водите пальцем как по тачпаду' : 'Щёлкните по экрану, чтобы начать'}`, 'ok', null, 6000);
+  toast(`Вы управляете компьютером ${rcName(from)}. ${MOBILE ? 'Водите пальцем как по тачпаду, щипок — зум. Кнопка в углу прячет панели' : 'Щёлкните по экрану, чтобы начать. Кнопки — у верхнего края картинки'}`, 'ok', null, 6000);
   const tryOpen = (n) => {
     if (S.rc?.peer !== from) return;
     if (user(from)?.screen) { if (S.watch !== from) openWatch(from); else rcAttach(); }
@@ -3695,6 +3695,28 @@ document.addEventListener('click', (e) => {
   const id = b.dataset.watch;
   if (S.watch === id) { closeWatch(); renderStage(); } else openWatch(id);
 }, true);
+
+// ---------- панель над трансляцией: показать при движении, спрятать в покое ----------
+// Смотришь — любое движение мыши или касание показывает её на 2,5 с.
+// Управляешь компьютером — только у верхнего края картинки, иначе мышь всё время её звала бы.
+let scrBarT = 0;
+function scrBarHide(sv, ms) {
+  clearTimeout(scrBarT);
+  scrBarT = setTimeout(() => { scrBarT = 0; if (!sv.querySelector('.scr-bar:hover, .scr-bar select:focus')) sv.classList.remove('bar-on'); }, ms);
+}
+function scrWake(e) {
+  if (document.pointerLockElement) return;
+  const sv = e.target.closest?.('#screen');
+  if (!sv) { const s = $('#screen'); if (s?.classList.contains('bar-on')) scrBarHide(s, 700); return; }
+  const rc = !!sv.querySelector('.rc-layer');
+  if (MOBILE && rc) return; // у телефона при управлении свои панели с кнопкой «спрятать»
+  const onBar = !!e.target.closest('.scr-bar');
+  if (rc && !onBar && e.clientY - sv.getBoundingClientRect().top > 60) { if (sv.classList.contains('bar-on')) scrBarHide(sv, 500); return; }
+  sv.classList.add('bar-on');
+  if (onBar) clearTimeout(scrBarT); else scrBarHide(sv, rc ? 1500 : 2500);
+}
+document.addEventListener('pointermove', scrWake, true);
+document.addEventListener('pointerdown', scrWake, true);
 
 // ---------- камера собеседника на весь экран ----------
 // Видео переносится в отдельный слой поверх всего: перерисовка плиток (кто-то заговорил,
