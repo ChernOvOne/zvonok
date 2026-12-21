@@ -1889,7 +1889,7 @@ async function appTab(body) {
     bindTg('ap-game', (v) => { setApp({ game: v }); applyGame(); });
   }
   if (zv.overlay) {
-    bindTg('ap-ovl', (v) => { saveCfg({ overlay: { ...(S.cfg.overlay || {}), on: v } }); S.ovlOn = null; updateOverlay(); });
+    bindTg('ap-ovl', (v) => { saveCfg({ overlay: { ...(S.cfg.overlay || {}), on: v } }); updateOverlay(true); });
     $('#ap-ovc').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; for (const x of b.parentNode.children) x.classList.toggle('sel', x === b); saveCfg({ overlay: { ...(S.cfg.overlay || {}), corner: b.dataset.v } }); if (S.ovlOn) zv.overlay.set(true, b.dataset.v); };
   }
   bindTg('ap-notify', (v) => { setApp({ notify: v }); if (v && Notification.permission === 'default') Notification.requestPermission(); });
@@ -3376,10 +3376,11 @@ zv.game?.onChange((g) => { S.game = g || ''; applyGame(); renderAll(); });
 
 // ---------- оверлей поверх игры (Windows) ----------
 let ovlT = 0;
-function updateOverlay() {
+// force — переключатель в настройках: отправить состояние, даже если оно будто бы не менялось
+function updateOverlay(force) {
   if (!zv.overlay) return;
   const on = !!(S.cfg.overlay?.on && S.voiceRoom);
-  if (on !== !!S.ovlOn) { S.ovlOn = on; zv.overlay.set(on, S.cfg.overlay?.corner || 'tl'); }
+  if (force || on !== !!S.ovlOn) { S.ovlOn = on; zv.overlay.set(on, S.cfg.overlay?.corner || 'tl'); }
   if (!on) return;
   clearTimeout(ovlT);
   ovlT = setTimeout(() => {
@@ -3935,6 +3936,7 @@ async function runTest(T) {
       if (T.features === 'board') { boardMenu($('#vt-sb')); await sleep(300); $('#menu [data-sb]')?.click(); await sleep(150); $('#menu [data-sb]')?.click(); await sleep(400); console.warn('[sb-test] подпись:', $('#sb-feed')?.innerText.replace(/\n/g, ' '), '· пауза:', !!$('#menu .board.cool')); }
       if (T.features === 'emoji') emojiPicker($('#emo'));
       if (T.features === 'overlay') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); }
+      if (T.features === 'overlayoff') { saveCfg({ overlay: { on: true, corner: 'tr' } }); updateOverlay(); await sleep(2000); saveCfg({ overlay: { on: false, corner: 'tr' } }); updateOverlay(true); console.warn('[ovl-test] выключили'); }
     }
     if (T.features === 'lock') {
       // комната с паролем: «Отмена» закрывает окно, неверный пароль — ошибка, верный — входим

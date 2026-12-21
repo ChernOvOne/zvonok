@@ -1,7 +1,7 @@
 {
   "name": "zvonok",
   "productName": "Созвон",
-  "version": "0.6.11",
+  "version": "0.6.12",
   "private": true,
   "description": "Голос, чат и файлы для своих",
   "author": "ChernOvOne",
