@@ -340,14 +340,23 @@ function saveBounds() {
   cfg.window = { x: b.x, y: b.y, w: b.width, h: b.height, max: win.isMaximized() };
   saveCfgSoon();
 }
+// цвет окна и кнопок Windows — из выбранной темы; запоминаем, чтобы при запуске окно сразу было нужного цвета
+const themeOf = (t) => ({ color: /^#[0-9a-f]{3,8}$/i.test(t?.color) ? t.color : '#0b0c0f', symbol: /^#[0-9a-f]{3,8}$/i.test(t?.symbol) ? t.symbol : '#b9bec9', height: Math.min(80, Math.max(28, Math.round(+t?.height) || 48)), light: !!t?.light });
+function setTheme(t) {
+  cfg.theme = themeOf(t); saveCfgSoon();
+  if (!win) return;
+  win.setBackgroundColor(cfg.theme.color);
+  try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: cfg.theme.symbol, height: cfg.theme.height }); } catch { /* не Windows */ }
+}
 function createWindow() {
+  const look = themeOf(cfg.theme);
   const b = TEST && TEST.size ? { w: TEST.size[0], h: TEST.size[1] } : cfg.window || {}; // в тестах — заданный размер окна
   win = new BrowserWindow({
-    width: b.w || 1240, height: b.h || 800, x: b.x, y: b.y,
-    minWidth: 900, minHeight: 580,
-    backgroundColor: '#0f1115', show: false, title: 'Созвон', icon: ICON,
+    width: b.w || 1280, height: b.h || 820, x: b.x ?? TEST?.pos?.[0], y: b.y ?? TEST?.pos?.[1],
+    minWidth: 260, minHeight: 180, // совсем маленькое окно показывает только людей и кнопки
+    backgroundColor: look.color, show: false, title: 'Созвон', icon: ICON,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0f1115', symbolColor: '#a4aab6', height: 38 },
+    titleBarOverlay: { color: '#00000000', symbolColor: look.symbol, height: look.height },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, sandbox: true, nodeIntegration: false,
@@ -550,6 +559,7 @@ function wireIpc() {
   ipcMain.on('open:external', (_e, url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url); });
   ipcMain.on('win:show', showWin);
   ipcMain.on('win:attention', () => { if (win && !win.isFocused()) win.flashFrame(true); });
+  ipcMain.on('win:theme', (_e, t) => setTheme(t));
   ipcMain.on('win:incall', (_e, on) => { inCall = !!on; });
   ipcMain.on('win:unread', (_e, n) => {
     if (tray) tray.setToolTip(n ? `${T('Созвон')} — ${n}` : T('Созвон'));

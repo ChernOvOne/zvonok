@@ -1,183 +1,54 @@
-/* ---------- Android: одна колонка, список ↔ чат ---------- */
+/* Android: добавки к look.css. Расположение для узкого экрана там же, здесь только телефонное:
+   отступы под вырез и системную панель, размеры под палец, управление ПК. */
 :root { --st: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --sb: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); }
-body.mobile { font-size: 15px; -webkit-tap-highlight-color: transparent; }
-body.mobile .app { grid-template-rows: minmax(0, 1fr); padding-top: var(--st); padding-bottom: var(--sb); box-sizing: border-box; }
-body.mobile .titlebar { display: none; }
-body.mobile .main { grid-template-columns: 100%; position: relative; }
-body.mobile .side { border-right: 0; }
-body.mobile .center, body.mobile .people { display: none; }
-body.mobile.m-chat .side { display: none; }
-body.mobile.m-chat .center { display: flex; }
-body.mobile .scrim, body.mobile .welcome { inset: 0; padding-top: var(--st); padding-bottom: var(--sb); }
-body.mobile .ring { padding-top: var(--st); }
+body.mobile { padding-top: var(--st); padding-bottom: var(--sb); box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body.mobile :is(.scrim, .welcome, .ring) { padding-top: calc(var(--st) + .75rem); padding-bottom: calc(var(--sb) + .75rem); }
+body.mobile .popv { bottom: calc(var(--sb) + .5rem) !important; }
+body.mobile .popv.isp { top: calc(var(--st) + .5rem) !important; bottom: auto !important; }
+body.mobile .camfull-x { top: calc(var(--st) + .75rem); }
+body.mobile .toasts { bottom: calc(var(--barh, 5rem) + var(--sb) + 4.5rem); width: calc(100vw - 1.5rem); }
+body.mobile .sb-feed { top: calc(var(--st) + 4rem); }
 
-/* список комнат крупнее под палец */
-body.mobile .side-head { padding-top: 14px; }
-body.mobile .room { min-height: 48px; }
-body.mobile .icon-btn { min-width: 40px; min-height: 40px; }
-
-/* шапка чата: назад и «кто в сети» */
-body.mobile .chead { padding: 0 6px 0 2px; gap: 6px; height: 54px; }
-body.mobile .chead .sub { display: none; }
-body.mobile .chead .sub.on, body.mobile .chead-av + h1 + .sub { display: block; font-size: 12px; }
-body.mobile .chead h1 { font-size: 16px; min-width: 0; }
-.m-back, .m-ppl { width: 42px; height: 42px; flex: none; display: grid; place-items: center; color: var(--tx2); border-radius: 10px; }
-.m-back svg { transform: rotate(90deg); }
-.m-ppl { order: 99; }
-body.mobile .chead .join { height: 36px; padding: 0 12px; }
-body.mobile .chead .join:not(.icon-only) { font-size: 13px; }
-
-/* люди — выезжающая панель */
-body.mobile.m-people .people { display: flex; position: fixed; z-index: 25; top: var(--st); bottom: var(--sb); right: 0; width: min(300px, 84vw); box-shadow: -20px 0 50px rgba(0, 0, 0, .5); }
-
-/* голос: панель внизу и в чате */
-body.mobile .center > .vpanel { border-top: 1px solid var(--line); }
-body.mobile .center > .vpanel { flex-direction: row; align-items: center; gap: 6px; padding: 8px 8px calc(8px); }
-body.mobile .center > .vpanel .vconn { flex: 1; min-width: 0; }
-body.mobile .center > .vpanel .live-line { display: none; }
-body.mobile .center > .vpanel .me { background: none; padding: 0; gap: 4px; flex: none; }
-body.mobile .center > .vpanel .me > .av, body.mobile .center > .vpanel .me-name, body.mobile .center > .vpanel #v-set { display: none; }
-body.mobile .center > .vpanel .vconn small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body.mobile .center > .vpanel:not(:has(.vconn)) { display: none; }
-body.mobile .tog { width: 42px; height: 42px; }
-body.mobile .vconn .hang { width: 46px; height: 42px; }
-
-/* участники в голосе: плитки помельче, видео на всю ширину */
-body.mobile .stage { max-height: 52%; padding: 10px; }
-body.mobile .tiles { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
-body.mobile .tile { padding: 10px 6px 8px; }
-body.mobile .tile .av { width: 44px; height: 44px; font-size: 15px; }
-body.mobile .tile.has-cam { grid-column: 1 / -1; }
-body.mobile .cam-fs { opacity: 1; }
-
-/* сообщения: действия — долгим нажатием, текст не выделяется случайно */
-body.mobile .msg { padding: 6px 12px; gap: 0 10px; -webkit-touch-callout: none; }
+/* сообщения: действия по долгому нажатию, текст не выделяется случайно */
+body.mobile .msg { -webkit-touch-callout: none; }
 body.mobile .msg .actions { display: none !important; }
 body.mobile .mt { -webkit-user-select: none; user-select: none; }
-body.mobile .tick { right: 10px; }
-body.mobile .composer { padding: 0 8px 8px; }
-body.mobile .input textarea { font-size: 16px; }
-body.mobile .jump { right: 12px; }
+body.mobile .input textarea { font-size: 1rem; }
+body.mobile .cam-btns { opacity: 1; }
 
-/* окна и настройки на весь экран */
-body.mobile .dlg { width: auto; max-width: calc(100% - 24px); }
-body.mobile .settings { width: 100%; height: 100%; border-radius: 0; border: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-/* разделы — плашками в несколько строк, все видны сразу; справа место под крестик */
-body.mobile .s-nav { flex-direction: row; flex-wrap: wrap; padding: 10px 56px 10px 10px; gap: 6px; border-right: 0; border-bottom: 1px solid var(--line); position: relative; }
-body.mobile .s-nav .eyebrow, body.mobile .s-nav .ver { display: none; }
-body.mobile .s-nav button { white-space: nowrap; flex: none; padding: 7px 12px; font-size: 14px; background: var(--bg3); border-radius: 99px; }
-body.mobile .s-nav button.sel { background: var(--acc); color: #1a1006; }
-body.mobile .s-body { padding: 18px 14px 28px; min-width: 0; overflow-x: hidden; }
-body.mobile .s-body > * { min-width: 0; max-width: 100%; }
-body.mobile .settings { position: relative; }
-body.mobile .s-body { position: static; }
-body.mobile .s-close { top: 10px; right: 10px; z-index: 3; }
-body.mobile .row2 { grid-template-columns: 1fr !important; }
-body.mobile .menu { max-width: calc(100vw - 16px); }
-body.mobile .react-pick { flex-wrap: wrap; }
+/* меню выезжает снизу */
+body.mobile .menu { left: .5rem !important; right: .5rem !important; top: auto !important; bottom: calc(var(--sb) + .5rem) !important; width: auto !important; max-width: none !important;
+  max-height: calc(100dvh - var(--st) - var(--sb) - 4rem) !important; }
+body.mobile .menu > button { min-height: 2.9rem; }
+body.mobile :is(.emo-pick, .board) { width: 100%; }
+body.mobile .emo-grid { grid-template-columns: repeat(auto-fill, minmax(2.6rem, 1fr)); }
+body.mobile .emo-grid button { min-height: 2.6rem; font-size: 1.5rem; }
+body.mobile :is(.emo-scroll, .board-scroll) { max-height: 45vh; }
+body.mobile .react-pick { justify-content: space-between; }
+body.mobile .react-pick button { min-width: 2.2rem; min-height: 2.6rem; font-size: 1.4rem; padding: 0; }
+body.mobile .srv-more { width: 2.6rem; height: 2.6rem; }
+
+/* настройки: само расположение в look.css, здесь отступы под вырез */
+body.mobile .settings { padding: var(--st) 0 var(--sb); }
+body.mobile .s-close { top: calc(var(--st) + .5rem); }
+
+/* смотрим вместе */
+body.mobile .wt-head { flex-wrap: wrap; gap: .4rem; }
 body.mobile .screen-view .scr-bar { flex-wrap: wrap; }
-body.mobile .side-head #m-ppl2 { margin-left: auto; }
-body.mobile.m-people::after { content: ""; position: fixed; inset: 0; z-index: 24; background: rgba(6, 7, 9, .5); }
 
-/* переключатели-сегменты на всю ширину, подписи переносятся */
-body.mobile .seg2 { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-body.mobile .seg2 button { white-space: normal; line-height: 1.2; padding-inline: 6px; }
-body.mobile .sw > .seg2 { flex: 1 1 100%; }
-body.mobile .seg { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-body.mobile .seg.three { grid-template-columns: minmax(0, 1fr); }
-/* 0.6: кнопки «Звуки / Вместе» и шёпот — отдельной строкой над панелью звонка */
-body.mobile .center > .vpanel { flex-wrap: wrap; }
-body.mobile .center > .vpanel .vtools { order: -1; flex: 1 0 100%; display: flex; gap: 6px; padding: 0 0 4px; }
-body.mobile .center > .vpanel .vtools .vt { flex: 1; height: 34px; }
-body.mobile .center > .vpanel .wbar { order: -1; flex: 1 0 100%; margin: 0; }
-body.mobile .emo-pick, body.mobile .board { width: min(300px, calc(100vw - 32px)); }
-
-/* 0.6.3: всё помещается на телефоне */
-/* шапка комнаты: «Выйти» — только значок, имени комнаты больше места */
-body.mobile #h-voice.leave { font-size: 0; gap: 0; padding: 0 12px; min-width: 40px; }
-body.mobile #h-voice.leave svg { width: 18px; height: 18px; }
-/* голосовая панель: строка состояния, ниже — ровный ряд кнопок */
-body.mobile .center > .vpanel { padding: 8px 10px 10px; row-gap: 8px; column-gap: 6px; }
-body.mobile .center > .vpanel .vconn, body.mobile .center > .vpanel .me { display: contents; }
-body.mobile .center > .vpanel .vconn > div:first-child { order: 0; flex: 1 0 100%; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-body.mobile .center > .vpanel .vconn > div:first-child b { white-space: nowrap; font-size: 13px; }
-body.mobile .center > .vpanel .vconn > div:first-child small { flex: 1; min-width: 0; font-size: 12px; }
-body.mobile .center > .vpanel #v-status { display: none; }
-body.mobile .center > .vpanel button.tog, body.mobile .center > .vpanel button.hang { order: 2; flex: 1 1 0; min-width: 0; height: 44px; border-radius: 12px; }
-body.mobile .center > .vpanel button.tog:not(.on):not(.off) { background: var(--bg3); }
-body.mobile .center > .vpanel #v-mute { order: 1; }
-body.mobile .center > .vpanel #v-deaf { order: 1; }
-body.mobile .center > .vpanel #v-hang { order: 3; }
-body.mobile .center > .vpanel .vtools { order: -2; }
-body.mobile .center > .vpanel .wbar { order: -3; }
-/* плитки: подпись о проблеме в одну строку */
-body.mobile .tile-q { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
-body.mobile .tile-alert { white-space: normal; text-align: center; font-size: 11px; line-height: 1.2; padding: 3px 8px; }
-/* уведомления во всю ширину */
-body.mobile .toasts { left: 12px; right: 12px; transform: none; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
-body.mobile .toast { max-width: none; width: 100%; box-sizing: border-box; }
-/* смотрим вместе: компактная шапка */
-body.mobile .wt-head { flex-wrap: wrap; gap: 6px; }
-body.mobile .wt-head .btn { padding: 0 10px; height: 32px; font-size: 13px; }
-/* окна-диалоги: кнопки переносятся, а не вылезают */
-body.mobile .dlg-btns { flex-wrap: wrap; }
-body.mobile .dlg-btns .btn { flex: 1 1 auto; }
-body.mobile .perm-list { grid-template-columns: 1fr; }
-body.mobile .tiles { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
-body.mobile .tile-name { white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* настройки: крестик в строке вкладок, вкладки компактнее */
-body.mobile .s-close { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 8px); right: 8px; z-index: 5; background: var(--bg3); width: 40px; height: 40px; border-radius: 12px; }
-body.mobile .s-nav { padding: 8px 56px 8px 8px; gap: 5px; }
-body.mobile .s-nav button { padding: 6px 11px; font-size: 13px; }
-/* меню сервера: «⋯» удобно нажимать пальцем */
-body.mobile .srv-more { width: 40px; height: 40px; }
-/* шапка комнаты: имя важнее кнопок */
-body.mobile #chead h1 { min-width: 40px; flex: 1 1 0; }
-body.mobile #chead .join { flex: none; padding: 0 12px; }
-/* эмодзи и звуки: во всю ширину над полем ввода, не вылезают за край */
-body.mobile #menu:has(.emo-pick), body.mobile #menu:has(.board) { left: 8px !important; right: 8px !important; width: auto !important; max-width: none !important; }
-body.mobile .emo-pick, body.mobile .board { width: 100% !important; box-sizing: border-box; }
-body.mobile .emo-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
-body.mobile .emo-scroll, body.mobile .board-scroll { max-height: 45vh; }
-body.mobile .sb-feed { top: calc(env(safe-area-inset-top, 0px) + 62px); }
-body.mobile .emo-grid button { min-height: 42px; font-size: 24px; }
-/* любое меню не шире экрана */
-body.mobile #menu { max-width: calc(100vw - 16px); }
-/* меню сообщения: реакции в один ряд, меню не прилипает к краю */
-body.mobile #menu:has(.react-pick) { left: auto !important; right: 8px !important; min-width: 270px; }
-body.mobile .react-pick.in-menu { flex-wrap: nowrap; justify-content: space-between; }
-body.mobile .react-pick.in-menu button { min-width: 34px; min-height: 40px; font-size: 22px; padding: 0; }
-body.mobile #menu > button { min-height: 44px; }
-/* шапка на телефоне: поиск, закреплённые, избранное — в «⋯»; звонки — значками */
-body.mobile #chead .hbtn { display: none; }
-.m-more { width: 42px; height: 42px; flex: none; display: grid; place-items: center; color: var(--tx2); border-radius: 10px; order: 98; }
-body.mobile #chead .call-btns { flex: none; display: flex; gap: 6px; }
-body.mobile #chead .call-btns .join, body.mobile #chead .join.leave { font-size: 0; gap: 0; padding: 0; width: 44px; justify-content: center; }
-body.mobile #chead .call-btns .join svg, body.mobile #chead .join.leave svg { width: 19px; height: 19px; }
-body.mobile #chead:has(.chead-av) .sub { display: none; }
-body.mobile #chead .chead-av { flex: none; }
-/* «Смотреть» на плитке — под палец */
-body.mobile .tile .btn.small.watch { min-height: 36px; padding: 0 14px; }
-/* управление ПК с телефона: панель сверху и клавиши снизу не перекрывают картинку,
+/* управление ПК: панель сверху и клавиши снизу не перекрывают картинку,
    иначе палец, начавший движение под полупрозрачной панелью, не двигает мышь */
 body.mobile .screen-view:has(.rc-layer) { display: flex; flex-direction: column; flex: 1 1 72%; }
-body.mobile .screen-view:has(.rc-layer) .scr-bar { position: relative; flex: none; }
+body.mobile .screen-view:has(.rc-layer) .scr-bar { position: relative; flex: none; opacity: 1; pointer-events: auto; }
 body.mobile .screen-view:has(.rc-layer) #scr-video { position: static; flex: 1 1 0; min-height: 0; width: 100%; height: auto; }
 body.mobile .screen-view:has(.rc-layer) .rc-layer { inset: 0; }
 body.mobile .screen-view:has(.rc-layer) .rc-keys { position: relative; flex: none; order: 9; }
-/* плитка с камерой: имя маленькой плашкой в левом нижнем углу, не поверх лица */
-body.mobile .tile.has-cam .tile-name { position: absolute; left: 6px; bottom: 6px; z-index: 1; margin: 0; display: block; max-width: calc(100% - 12px); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; text-align: left; font-size: 11px; line-height: 1.3; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, .45); color: #fff; opacity: .85; pointer-events: none; }
-body.mobile .tile.has-cam .tile-name .role-tag, body.mobile .tile.has-cam .tile-name [class*="role"] { display: none; }
-/* 0.6.6 управление ПК с телефона: картинка на весь экран, как в AnyDesk;
-   кнопка в углу прячет и показывает панели, щипок — зум */
-body.mobile.rc-full #screen { position: fixed; inset: 0; z-index: 35; flex: none; min-height: 0; border: 0;
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+/* картинка на весь экран; кнопка в углу прячет и показывает панели, щипок — зум */
+body.mobile.rc-full #screen { position: fixed; inset: 0; z-index: 35; flex: none; min-height: 0; border: 0; border-radius: 0; background: #000; padding: var(--st) env(safe-area-inset-right, 0px) var(--sb) env(safe-area-inset-left, 0px); }
 body.mobile.rc-full .screen-view:has(.rc-layer) #scr-video { outline: 0; }
 .rc-tog { display: none; }
-body.mobile .rc-tog { display: grid; place-items: center; position: absolute; z-index: 8; top: calc(env(safe-area-inset-top, 0px) + 8px); right: calc(env(safe-area-inset-right, 0px) + 8px);
-  width: 42px; height: 42px; border-radius: 12px; background: rgba(0, 0, 0, .55); color: #fff; border: 1px solid rgba(255, 255, 255, .18); }
-body.mobile .screen-view:has(.rc-layer) .scr-bar { opacity: 1; pointer-events: auto; }
-body.mobile #screen.rc-min .scr-bar, body.mobile #screen.rc-min .rc-keys { display: none; }
+body.mobile .rc-tog { display: grid; place-items: center; position: absolute; z-index: 8; top: calc(var(--st) + .5rem); right: calc(env(safe-area-inset-right, 0px) + .5rem); width: 2.6rem; height: 2.6rem; border-radius: .75rem; background: rgb(0 0 0 / .55); color: #fff; border: 1px solid rgb(255 255 255 / .18); }
+body.mobile #screen.rc-min :is(.scr-bar, .rc-keys) { display: none; }
 body.mobile #screen.rc-min .rc-tog { opacity: .6; }
-body.mobile .rc-keys .rc-mode, body.mobile .rc-keys .rc-zoom { background: rgba(255, 164, 94, .18); color: #ffc08f; }
-body.mobile .rc-keys .btn { min-height: 38px; }
+body.mobile .rc-keys :is(.rc-mode, .rc-zoom) { background: rgb(255 164 94 / .18); color: #ffc08f; }
+body.mobile .rc-keys .btn { min-height: 2.4rem; }

@@ -5,6 +5,7 @@ import { Voice } from './voice.js';
 import { Sounds } from './sounds.js';
 import { icon } from './icons.js';
 import * as U from './util.js';
+import { createView } from './view.js';
 
 const zv = window.zv;
 const $ = (s, r = document) => r.querySelector(s);
@@ -29,6 +30,8 @@ const S = {
   role: null, info: null, bg: new Map(), afterWelcome: null, admin: null, adminBody: null,
 };
 
+let view = null; // всё видимое: расположение, темы, карточки, нижняя полоса (js/view.js)
+
 const user = (id) => S.users.find((u) => u.id === id);
 // личный чат выглядит для остального кода как комната с пометкой dm
 function dmConv(id) {
@@ -37,11 +40,11 @@ function dmConv(id) {
   if (d.group) {
     const others = d.members.filter((x) => x.id !== S.me?.id);
     const on = others.filter((x) => user(x.id));
-    return { id: d.id, name: d.name, dm: true, group: true, members: d.members, by: d.by, with: { id: '', name: d.name, color: d.color, group: true }, online: on.length > 0, onCount: on.length, access: true, locked: false, lastTs: d.lastTs };
+    return { id: d.id, name: d.name, dm: true, group: true, members: d.members, by: d.by, with: { id: '', name: d.name, color: d.color, group: true }, online: on.length > 0, onCount: on.length, access: true, locked: false, lastTs: d.lastTs, bg: d.bg };
   }
   const live = user(d.with.id);
   const w = live ? { id: live.id, name: live.name, color: live.color } : d.with;
-  return { id: d.id, name: w.name, dm: true, with: w, online: !!live, access: true, locked: false, lastTs: d.lastTs };
+  return { id: d.id, name: w.name, dm: true, with: w, online: !!live, access: true, locked: false, lastTs: d.lastTs, bg: d.bg };
 }
 const room = (id) => S.rooms.find((r) => r.id === id) || dmConv(id);
 const dmById = (id) => S.dms.find((d) => d.id === id);
@@ -92,24 +95,63 @@ function roleTag(r) { const i = roleInfo(r); return i ? ` <span class="role" dat
 const roleOf = (id) => user(id)?.role ?? (S.members || []).find((m) => m.id === id)?.role ?? null;
 const saveServers = () => saveCfg({ servers: S.cfg.servers });
 const newEntry = (srv, name = '') => ({ id: U.uid(), name, srv, secret: U.uid() + U.uid(), st: {} });
-const helloFor = (e) => () => ({ pass: e.srv.key, id: S.me.id, secret: e.secret, owner: e.srv.owner || undefined, name: S.me.name, color: S.me.color, ver: 1 });
+const helloFor = (e) => () => ({ pass: e.srv.key, id: S.me.id, secret: e.secret, owner: e.srv.owner || undefined, name: S.me.name, color: S.me.color, ver: 1, ...(avFor(e) && S.me.avTs ? { av: avFor(e), avTs: S.me.avTs } : {}) });
+
+// ---------- аватарка: герой, буквы на цвете или своя картинка ----------
+// S.me.av: 'h:имя' | 'c' (буквы) | 'p' (своя, сама картинка в S.me.pic) | '' — тогда сервер даёт героя сам.
+// Своя картинка хранится на каждом сервере отдельно, поэтому у записи сервера свой номер файла avF.
+const avFor = (e) => (S.me.av === 'p' ? (e.avF?.ts === S.me.avTs ? `f:${e.avF.id}` : '') : S.me.av || '');
+const picBlob = async (url) => (await fetch(url)).blob();
+async function sendAv(e, n, base, key) {
+  let av = avFor(e);
+  if (S.me.av === 'p' && !av) {
+    if (!S.me.pic || !key) return;
+    const ts = S.me.avTs;
+    try {
+      const r = await fetch(`${base}/api/upload?name=avatar.webp&w=320&h=320`, { method: 'POST', headers: { 'x-zv-key': key, 'content-type': 'image/webp' }, body: dataBlob(S.me.pic) });
+      if (!r.ok || S.me.avTs !== ts) return;
+      e.avF = { id: (await r.json()).id, ts }; saveServers(); av = avFor(e);
+    } catch { return; } // нет связи — отправим при следующем подключении
+  }
+  if (av) n.send({ t: 'profile', name: S.me.name, color: S.me.color, av });
+}
+const dataBlob = (u) => { const [h, b] = u.split(','), s = atob(b), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new Blob([a], { type: /data:([^;]+)/.exec(h)[1] }); };
+/** Сменили аватарку: себе сразу, всем серверам — по очереди. */
+function setAvatar(av, pic) {
+  S.me = { ...S.me, av, avTs: Math.max(Date.now(), (S.me.avTs || 0) + 1), ...(pic ? { pic } : {}) };
+  saveCfg({ profile: S.me });
+  sendAv(curEntry(), net, net.base, S.filesKey);
+  for (const [id, b] of S.bg) sendAv(entryById(id), b.net, b.net.base, b.filesKey);
+  renderAll(); renderFeed('keep'); view.tabs();
+}
+/** После подключения: у кого новее, того и аватарка — телефон и компьютер показывают одно и то же. */
+async function syncAv(srv, e, n, base, key) {
+  if (!srv || !e) return;
+  const have = avFor(e), my = S.me.avTs || 0;
+  if (srv.v && srv.v === have) { if (srv.ts > my) { S.me = { ...S.me, avTs: srv.ts }; if (e.avF) e.avF.ts = srv.ts; saveCfg({ profile: S.me }); } return; }
+  if (S.me.av && my >= srv.ts) return sendAv(e, n, base, key);
+  if (!srv.v || !srv.ts) return; // героя по умолчанию выдал сервер, сами мы ещё не выбирали
+  if (!srv.v.startsWith('f:')) { S.me = { ...S.me, av: srv.v, avTs: srv.ts }; saveCfg({ profile: S.me }); return renderAll(); }
+  try {
+    const b = await picBlob(`${base}/f/${srv.v.slice(2)}?k=${encodeURIComponent(key)}`);
+    if (!/^image\//.test(b.type) || b.size > 2e6) return;
+    const pic = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+    S.me = { ...S.me, av: 'p', avTs: srv.ts, pic }; e.avF = { id: srv.v.slice(2), ts: srv.ts };
+    saveCfg({ profile: S.me, servers: S.cfg.servers }); renderAll();
+  } catch { /* не скачалась — покажем то, что есть */ }
+}
+/** Человек с другого сервера: его картинка лежит там же. */
+function srvUser(u, srv) {
+  const b = srv && srv !== S.cfg.cur && S.bg.get(srv);
+  return b && /^f:/.test(u.av || '') ? { ...u, src: `${b.net.base}/f/${u.av.slice(2)}?k=${encodeURIComponent(b.filesKey || '')}` } : u;
+}
 // управлять комнатой: пока у сервера нет владельца — все; иначе создатель и модераторы
 const canInvite = () => !S.info?.managed || S.info?.invitePerm === 'all' || myCan('invite') || myLvl() >= ({ all: 0, mod: 1, admin: 2 }[S.info?.invitePerm] || 0);
 const canManage = (r) => !S.info?.managed || myCan('rooms') || r?.by === S.me?.id;
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 
-function avatar(u, size = 36) {
-  const fs = Math.round(size * 0.36);
-  if (u.group) return `<span class="av grp" style="width:${size}px;height:${size}px;background:${esc(u.color || '#888')}">${icon('users', Math.round(size * 0.5), 2.2)}</span>`;
-  return `<span class="av" style="width:${size}px;height:${size}px;font-size:${fs}px;background:${esc(u.color || '#888')}">${esc(U.initials(u.name))}</span>`;
-}
-function statusIcons(u) {
-  let s = '';
-  if (u.problem) s += `<span class="w" title="${PROBLEM_TEXT[u.problem] || ''}">${icon('warn', 13, 2.2)}</span>`;
-  if (u.deaf) s += `<span title="Звук выключен">${icon('headOff', 13, 2.2)}</span>`;
-  else if (u.muted) s += `<span title="Микрофон выключен">${icon('micOff', 13, 2.2)}</span>`;
-  return s;
-}
+// лицо человека: своя картинка, герой или буквы на цвете — решает view.js
+const avatar = (u, size = 36) => `<span class="av${u.group ? ' grp' : ''}" data-nt style="--f:${size / 16}rem;--c:${esc(u.color || '#888')}">${view.pic(u, size > 90 ? '' : size > 56 ? '-m' : '-s')}</span>`;
 
 // ---------- всплывающие сообщения ----------
 function toast(text, kind = 'info', action = null, ms = 4500) {
@@ -131,7 +173,7 @@ let modalClose = null;
 // кнопки «Отмена» / «Закрыть» в окнах
 document.addEventListener('click', (e) => { if (e.target.closest?.('#modal [data-close]')) closeModal(); });
 function openModal(html, { onClose, wide } = {}) {
-  closeModal();
+  closeModal(); closeMenu();
   const m = $('#modal');
   m.innerHTML = html;
   m.hidden = false;
@@ -154,7 +196,7 @@ function openMenu(anchor, items, { pop, head, cls } = {}) {
   if (typeof items === 'string') menu.innerHTML = items;
   else {
     menu.innerHTML = (head || '') + items.map((it, i) => (it === '-' ? '<div class="sep"></div>'
-      : `<button type="button" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon, 16) : ''}${esc(it.label)}</button>`)).join('');
+      : `<button type="button" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon, 16) : ''}${esc(it.label)}${it.on ? `<span class="r">${icon('check', 16)}</span>` : ''}</button>`)).join('');
     menu.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (!b) return; closeMenu(); items[+b.dataset.i].fn(); };
   }
   menu.hidden = false;
@@ -167,6 +209,12 @@ function openMenu(anchor, items, { pop, head, cls } = {}) {
   let h = menu.offsetHeight;
   const up = h > below && above > below;
   const room = up ? above : below;
+  const side = pop && h > room ? (r.right + w + 16 <= innerWidth ? r.right + 8 : r.left - w - 8) : -1; // карточка человека не влезает ни сверху, ни снизу — ставим сбоку
+  if (side >= 8) {
+    menu.style.maxHeight = `${innerHeight - 16}px`; h = menu.offsetHeight;
+    menu.style.left = `${side}px`; menu.style.top = `${Math.max(8, Math.min(r.top, innerHeight - h - 8))}px`;
+    return menu;
+  }
   if (h > room) { menu.style.maxHeight = `${Math.max(160, Math.min(room, innerHeight - 16))}px`; h = menu.offsetHeight; }
   const x = Math.min(r.left, innerWidth - w - 8);
   const y = Math.max(8, Math.min(up ? r.top - h - 6 : r.bottom + 6, innerHeight - h - 8));
@@ -175,9 +223,6 @@ function openMenu(anchor, items, { pop, head, cls } = {}) {
 }
 function closeMenu() { const m = $('#menu'); m.hidden = true; m.innerHTML = ''; m.onclick = null; }
 document.addEventListener('mousedown', (e) => { if (!$('#menu').hidden && !e.target.closest('#menu')) closeMenu(); });
-// выдвинутый список людей на узком окне закрывается щелчком мимо него
-document.addEventListener('mousedown', (e) => { if (document.body.classList.contains('ppl-open') && !e.target.closest('.people, #h-ppl, #menu, #modal')) { document.body.classList.remove('ppl-open'); $('#h-ppl')?.classList.remove('on'); } });
-
 function dialog({ title, text, ico, field, field2, check, ok = 'Готово', danger, onOk, onClose }) {
   const html = `<form class="dlg" id="dlg" autocomplete="off">
     ${ico ? `<span class="dlg-ico ${danger ? 'danger' : ''}">${icon(ico, 22)}</span>` : ''}
@@ -309,13 +354,13 @@ async function selectRoom(id) {
   const r = room(id);
   if (!r) return;
   if (!canUse(r)) {
-    S.sel = id; renderAll();
+    S.sel = id; view.opened(id); renderAll();
     if (!(await askUnlock(r))) return;
   }
   if (S.sel !== id) { cancelEdit(); S.typing.delete(id); }
   S.sel = id;
   saveCfg({ lastRoom: id });
-  if (MOBILE) mobileView('chat');
+  view.opened(id);
   const c = chat(id);
   if (!c.loaded && !c.loading && canUse(room(id))) loadHistory(id);
   markRead(id);
@@ -353,7 +398,7 @@ async function setRoute(route) {
   S.route = route;
   const res = await zv.audioRoute(route);
   S.headset = !!res?.headset;
-  renderVpanel(); if (S.voiceRoom && room(S.voiceRoom)?.dm) renderStage();
+  renderVpanel(); renderStage();
 }
 function routeBtn(cls, size) {
   if (!zv.audioRoute || !S.voiceRoom) return '';
@@ -373,7 +418,7 @@ async function joinVoice(id, { video = false } = {}) {
   if (!ok) toast('Микрофон не найден или запрещён — вас не слышно, но вы слышите остальных. Проверьте «Настройки → Голос и звук».', 'warn', { label: 'Настройки', fn: () => openSettings('voice') }, 8000);
   mic.setMuted(S.muted || S.deaf);
   voice.setDeaf(S.deaf);
-  S.voiceRoom = id;
+  S.voiceRoom = id; S.joinedAt = Date.now();
   voice.start(id);
   net.send({ t: 'join_voice', room: id, muted: S.muted, deaf: S.deaf, video });
   S.lastState = '';
@@ -444,7 +489,7 @@ mic.on('speaking', (on) => {
   renderSpeaking();
 });
 mic.on('problem', () => { sendState(); renderAll(); });
-voice.onChange(() => { renderStage(); renderVpanel(); });
+voice.onChange(() => renderStage());
 setInterval(() => { if (S.voiceRoom) { sendState(); renderVpanel(); } }, 2000);
 
 function applyHotkeys() {
@@ -459,7 +504,11 @@ zv.onHotkey(({ action, down }) => {
 });
 
 // ---------- отрисовка ----------
-function renderAll() { if (!!S.voiceRoom !== S.inCallSent) { S.inCallSent = !!S.voiceRoom; zv.setInCall?.(S.inCallSent); } renderEvents(); renderWatch(); updateOverlay(); renderTitle(); renderRooms(); renderHeader(); renderStage(); renderVpanel(); renderPeople(); renderComposer(); refreshCf(); }
+// что изменилось — решает view.js: одинаковое он не перерисовывает, поэтому звать можно часто
+function renderAll() { if (!!S.voiceRoom !== S.inCallSent) { S.inCallSent = !!S.voiceRoom; zv.setInCall?.(S.inCallSent); } renderWatch(); updateOverlay(); renderTitle(); view?.render(); renderPeople(); renderComposer(); refreshCf(); }
+const soon = () => view?.soon();
+const renderRooms = soon, renderDms = soon, renderHeader = soon, renderStage = soon, renderEvents = soon;
+const renderVpanel = () => view?.dock();
 
 function renderTitle() {
   const n = S.users.length;
@@ -478,51 +527,13 @@ function renderTitle() {
   }[net.state] || ['', ''];
   const btn = net.state === 'badpass' ? '<button type="button" id="srv-fix">Сменить код</button>'
     : net.state === 'replaced' ? '<button type="button" id="srv-fix">Подключиться здесь</button>' : '';
-  $('#srv').innerHTML = `<span class="dot ${st[0]}"></span>${esc(st[1])}${btn}`;
+  $('#srv').dataset.st = st[0];
+  $('#srv').innerHTML = `<span class="dot ${st[0]}"></span><span>${esc(st[1])}</span>${btn}`;
   const fix = $('#srv-fix');
   if (fix) fix.onclick = () => (net.state === 'badpass' ? openSettings('server') : start());
   renderServers();
 }
 
-function renderRooms() {
-  const cats = [''];
-  for (const r of S.rooms) if (r.cat && !cats.includes(r.cat)) cats.push(r.cat);
-  $('#rooms').innerHTML = cats.map((c) => {
-    const list = S.rooms.filter((r) => (r.cat || '') === c);
-    return list.length ? (c ? `<div class="cat">${esc(c)}</div>` : '') + list.map(roomHtml).join('') : '';
-  }).join('');
-  renderDms();
-}
-function roomHtml(r) {
-  {
-    const inVoice = S.users.filter((u) => u.voice === r.id);
-    const un = S.unread.get(r.id);
-    const cls = ['room', r.id === S.sel && 'sel', inVoice.length && 'live', !canUse(r) && 'nokey', un && 'unread'].filter(Boolean).join(' ');
-    const badge = un > 0 ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : un ? '<span class="udot" title="Есть новые сообщения"></span>' : '';
-    const vus = inVoice.map((u) => `<div class="vu${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" title="${esc(u.problem ? PROBLEM_TEXT[u.problem] : u.name)}">${avatar(u, 22)}<span class="vu-name">${esc(u.name)}</span><span class="st">${statusIcons(u)}</span></div>`).join('');
-    return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="${esc(r.name)}">
-      <span class="room-ico">${icon(canUse(r) ? 'speaker' : 'lock', 16)}</span>
-      <span class="room-name">${esc(r.name)}</span>
-      ${r.locked && canUse(r) ? `<span class="lock" title="Комната с паролем">${icon('lock', 13, 2.2)}</span>` : ''}
-      ${badge}
-      <span class="room-act">
-        ${S.voiceRoom !== r.id ? `<button type="button" class="go" data-join="${r.id}" title="Войти в комнату">${icon('phone', 14)}</button>` : ''}
-        <button type="button" data-more="${r.id}" title="Настройки комнаты">${icon('dots', 16)}</button>
-      </span>
-    </div>${vus ? `<div class="in-voice">${vus}</div>` : ''}`;
-  }
-}
-function renderDms() {
-  const list = [...S.dms].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)).map((d) => dmConv(d.id));
-  $('#dms').innerHTML = list.length ? list.map((r) => {
-    const un = S.unread.get(r.id);
-    const cls = ['room', 'dm', r.id === S.sel && 'sel', un && 'unread'].filter(Boolean).join(' ');
-    const badge = un > 0 ? `<span class="badge">${un > 99 ? '99+' : un}</span>` : un ? '<span class="udot"></span>' : '';
-    return `<div class="${cls}" data-room="${r.id}" tabindex="0" role="button" aria-label="Личный чат: ${esc(r.name)}">
-      <span class="dm-av${r.online ? ' on' : ''}">${avatar(r.with, 30)}</span>
-      <span class="room-name">${esc(r.name)}<small>${r.group ? groupSub(r) : S.voiceRoom === r.id ? 'звонок' : S.users.some((u) => u.id === r.with.id && u.voice === r.id) ? 'звонит вам' : r.online ? 'в сети' : esc(U.fmtSeen(dmById(r.id)?.with.lastSeen).replace('был(а) в сети ', ''))}</small></span>${badge}</div>`;
-  }).join('') : `<div class="dm-empty">${MOBILE ? 'Нажмите на значок людей вверху и выберите человека, чтобы написать ему лично' : 'Нажмите на человека в списке справа, чтобы написать ему лично'}<br>Для чата и звонка на несколько человек — кнопка «+» выше.</div>`;
-}
 // группа: «идёт звонок · 2», «3 участника · 1 в сети»
 function groupSub(r) {
   const inCall = S.users.filter((u) => u.voice === r.id).length;
@@ -535,80 +546,6 @@ function openDm(uid) {
   if (ex) return selectRoom(ex.id);
   S.dmWant = uid;
   net.send({ t: 'dm_open', with: uid });
-}
-
-function renderHeader() {
-  renderHeader0();
-  if (!MOBILE) {
-    // узкое окно: список людей спрятан справа, эта кнопка его выдвигает (видна только на узком окне)
-    const h = $('#chead');
-    if (h && !h.querySelector('#h-ppl')) {
-      h.insertAdjacentHTML('beforeend', `<button type="button" class="hbtn h-ppl${document.body.classList.contains('ppl-open') ? ' on' : ''}" id="h-ppl" title="Кто в сети">${icon('users', 18)}</button>`);
-      $('#h-ppl').onclick = (e) => { e.stopPropagation(); const on = document.body.classList.toggle('ppl-open'); e.currentTarget.classList.toggle('on', on); };
-    }
-    return;
-  }
-  const h = $('#chead');
-  h.insertAdjacentHTML('afterbegin', `<button type="button" class="m-back" id="m-back" aria-label="Назад">${icon('chevron', 20, 2.2)}</button>`);
-  // на телефоне редкие кнопки шапки — в меню «⋯», чтобы имя и звонок помещались
-  const extra = [...h.querySelectorAll('.hbtn')];
-  if (extra.length) {
-    h.insertAdjacentHTML('beforeend', `<button type="button" class="m-more" id="m-more" aria-label="Ещё">${icon('dots', 19)}</button>`);
-    $('#m-more').onclick = (e) => openMenu(e.currentTarget, extra.map((b) => ({ label: b.title || b.getAttribute('aria-label') || '', icon: { 'h-search': 'search', 'h-pins': 'pin', 'h-fav': 'star', 'h-grp': 'users' }[b.id] || 'dots', fn: () => b.click() })));
-  }
-  h.insertAdjacentHTML('beforeend', `<button type="button" class="m-ppl" id="m-ppl" aria-label="Кто в сети">${icon('users', 19)}</button>`);
-  $('#m-back').onclick = () => mobileView('list');
-  $('#m-ppl').onclick = () => document.body.classList.toggle('m-people');
-}
-function mobileView(v) {
-  document.body.classList.toggle('m-chat', v === 'chat');
-  document.body.classList.remove('m-people');
-  const vp = $('#vpanel');
-  (v === 'chat' ? $('#center') : $('.side')).append(vp);
-}
-function renderHeader0() {
-  const r = room(S.sel);
-  if (!r) { $('#chead').innerHTML = ''; return; }
-  if (r.group) {
-    const inCall = S.voiceRoom === r.id;
-    const going = S.users.some((u) => u.voice === r.id);
-    $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
-      <span class="sub${r.online ? ' on' : ''}">${esc(groupSub(r))}</span>
-      ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 20)}Выйти из звонка</button>`
-        : `<div class="call-btns"><button type="button" class="join" id="h-call" ${r.online || going ? '' : 'disabled title="Никого нет в сети"'}>${icon('phone', 16)}${going ? 'Присоединиться' : 'Позвонить всем'}</button>
-           <button type="button" class="join icon-only" id="h-vcall" ${r.online || going ? 'title="Видеозвонок"' : 'disabled title="Никого нет в сети"'}>${icon('video', 17)}</button></div>`}
-      <button type="button" class="hbtn" id="h-search" title="Поиск по сообщениям">${icon('search', 18)}</button><button type="button" class="hbtn" id="h-pins" title="Закреплённые сообщения">${icon('pin', 18)}</button><button type="button" class="hbtn" id="h-grp" title="Участники и настройки группы">${icon('users', 18)}</button>`;
-    const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
-    const hv = $('#h-vcall'); if (hv) hv.onclick = () => joinVoice(r.id, { video: true });
-    $('#h-grp').onclick = (e) => groupMenu(e.currentTarget, r);
-    return;
-  }
-  if (r.dm) {
-    const inCall = S.voiceRoom === r.id;
-    const partnerIn = S.users.some((u) => u.id === r.with.id && u.voice === r.id);
-    const sub = inCall ? (partnerIn ? 'идёт звонок' : 'звоним…') : r.online ? 'в сети' : U.fmtSeen(dmById(r.id)?.with.lastSeen);
-    $('#chead').innerHTML = `<span class="chead-av">${avatar(r.with, 30)}</span><h1>${esc(r.name)}</h1>
-      <span class="sub${r.online ? ' on' : ''}">${esc(sub)}</span>
-      ${S.joining ? '' : inCall ? `<button type="button" class="join leave" id="h-call">${icon('hang', 20)}Завершить</button>`
-        : `<div class="call-btns"><button type="button" class="join" id="h-call" ${r.online ? '' : 'disabled title="Собеседник не в сети"'}>${icon('phone', 16)}Позвонить</button>
-           <button type="button" class="join icon-only" id="h-vcall" ${r.online ? 'title="Видеозвонок"' : 'disabled title="Собеседник не в сети"'}>${icon('video', 17)}</button></div>`}
-      <button type="button" class="hbtn" id="h-search" title="Поиск по сообщениям">${icon('search', 18)}</button><button type="button" class="hbtn" id="h-pins" title="Закреплённые сообщения">${icon('pin', 18)}</button><button type="button" class="hbtn${isFav(r.with.id) ? ' on' : ''}" id="h-fav" title="${isFav(r.with.id) ? 'Убрать из избранного' : 'В избранное — будет сверху в списке людей'}">${icon('star', 18)}</button><button type="button" class="hbtn" id="h-grp" title="Позвать ещё людей — создать группу">${icon('userPlus', 18)}</button>`;
-    $('#h-grp').onclick = () => groupDialog([r.with.id]);
-    const hc = $('#h-call'); if (hc) hc.onclick = () => (inCall ? leaveVoice() : joinVoice(r.id));
-    const hv = $('#h-vcall'); if (hv) hv.onclick = () => joinVoice(r.id, { video: true });
-    return;
-  }
-  const n = S.users.filter((u) => u.voice === r.id).length;
-  let btn;
-  if (!canUse(r)) btn = `<button type="button" class="join" id="h-unlock">${icon('unlock', 16)}${MOBILE ? 'Пароль' : 'Ввести пароль'}</button>`;
-  else if (S.voiceRoom === r.id) btn = `<button type="button" class="join leave" id="h-voice">${icon('x', 16)}Выйти из комнаты</button>`;
-  else btn = `<button type="button" class="join" id="h-voice">${icon('phone', 16)}${S.voiceRoom ? (MOBILE ? 'Сюда' : 'Перейти сюда') : MOBILE ? 'Войти' : 'Войти в комнату'}</button>`;
-  $('#chead').innerHTML = `<span class="chead-ico">${icon(r.locked ? 'lock' : 'speaker', 18)}</span><h1>${esc(r.name)}</h1>
-    <span class="sub" title="${esc(r.topic || '')}">${n ? `${n} ${U.plural(n, 'человек', 'человека', 'человек')} в комнате${r.topic ? ' · ' + esc(r.topic) : ''}` : esc(r.topic || 'Голос и чат')}</span>${S.joining ? '' : btn}${canUse(r) ? `<span class="hx"><button type="button" class="hbtn" id="h-search" title="Поиск по сообщениям">${icon('search', 18)}</button><button type="button" class="hbtn" id="h-pins" title="Закреплённые сообщения">${icon('pin', 18)}</button></span>` : ''}`;
-  const hv = $('#h-voice');
-  if (hv) hv.onclick = () => (S.voiceRoom === r.id ? leaveVoice() : joinVoice(r.id));
-  const hu = $('#h-unlock');
-  if (hu) hu.onclick = () => selectRoom(r.id);
 }
 
 function peerLine(u) {
@@ -628,74 +565,6 @@ function peerLine(u) {
   if (p.lossPct >= 5) return [`потери ${p.lossPct}% · ${parts.join(' · ')}`, 'w'];
   return [parts.join(' · '), ''];
 }
-function renderStage() {
-  if (S.watch) {
-    const w = user(S.watch);
-    if (!w || !w.screen || w.voice !== S.voiceRoom) { closeWatch(); if (w) toast(`${w.name} закончил трансляцию`); }
-  }
-  const r = room(S.sel);
-  const list = r && canUse(r) ? S.users.filter((u) => u.voice === r.id) : [];
-  const st = $('#stage');
-  const setBig = (on) => { st.classList.toggle('big', on); document.body.classList.toggle('stage-big', on); };
-  if (!list.length) { st.hidden = true; st.innerHTML = ''; st.className = 'stage'; setBig(false); return; }
-  st.hidden = false;
-  const inHere = S.voiceRoom === r.id;
-  if (!inHere) S.stageBig = false;
-  // личный звонок: собеседник на всю сцену, своя камера — окошком в углу (как в Telegram и FaceTime)
-  if (r.dm && !r.group && inHere) { renderCall(st, r, list); setBig(!!S.stageBig); return; }
-  st.className = 'stage';
-  const anyCam = inHere && list.some((u) => u.cam);
-  st.classList.toggle('cams', anyCam);
-  setBig(!!S.stageBig && inHere);
-  if (S.focusCam && !list.some((u) => u.id === S.focusCam && u.cam)) S.focusCam = null;
-  // порядок плиток задаёт сам человек перетаскиванием; новые — в конец
-  const ord = (S.tileOrder = S.tileOrder || []);
-  for (const u of list) if (!ord.includes(u.id)) ord.push(u.id);
-  list.sort((a, b) => (a.id === S.focusCam ? -1 : b.id === S.focusCam ? 1 : 0) || (anyCam ? ord.indexOf(a.id) - ord.indexOf(b.id) : 0)
-    || (a.id === S.me.id ? -1 : b.id === S.me.id ? 1 : a.name.localeCompare(b.name, 'ru')));
-  S.tileK = S.tileK || {};
-  st.innerHTML = `${inHere ? `<div class="stage-tools"><button type="button" class="st-btn" data-stbig title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'arrowDown' : 'expand', 15)}</button></div>` : ''}<div class="tiles">${list.map((u) => {
-    const me = u.id === S.me.id;
-    const [q, qc] = peerLine(u);
-    const vol = voice.userVol[u.id];
-    const volTxt = vol?.mute ? 'заглушён' : vol?.vol != null && vol.vol !== 1 ? `${Math.round(vol.vol * 100)}%` : '';
-    const cam = u.cam && S.voiceRoom === r.id && (me ? !!S.cam : true);
-    const k = S.focusCam === u.id ? 2.4 : S.tileK[u.id] || 1;
-    return `<div class="tile${me ? '' : ' other'}${cam ? ' has-cam' : ''}${S.focusCam === u.id ? ' focused' : ''}${S.speaking.has(u.id) ? ' speaking' : ''}${u.problem ? ' problem' : ''}" data-uid="${u.id}" ${anyCam ? `draggable="true" data-drag="${u.id}" style="--k:${k}${cam && S.camAr?.[u.id] ? `;--ar:${S.camAr[u.id]}` : ''}"` : ''} ${me ? '' : `data-tile="${u.id}" tabindex="0" role="button" title="Громкость ${esc(u.name)}"`}>
-      ${volTxt ? `<span class="tile-vol">${volTxt}</span>` : ''}
-      ${statusIcons(u) ? `<span class="tile-st">${statusIcons(u)}</span>` : ''}
-      ${cam ? `<div class="tile-cam" data-cam="${u.id}"></div><div class="cam-btns"><button type="button" class="cam-fs" data-focus="${u.id}" title="${S.focusCam === u.id ? 'Вернуть всех' : 'Крупно'}">${icon(S.focusCam === u.id ? 'users' : 'eye', 14)}</button><button type="button" class="cam-fs" data-camfs="${u.id}" title="Во весь экран">${icon('expand', 14)}</button></div>` : avatar(u, 54)}
-      <span class="tile-name">${esc(u.name)}${me ? ' (вы)' : ''}${roleTag(u.role)}</span>${u.smuted ? `<span class="tile-wh">${icon('micOff', 11)}заглушён модератором</span>` : ''}
-      ${u.problem ? `<span class="tile-alert">${icon('warn', 12, 2.2)}${PROBLEM_TEXT[u.problem]}</span>` : `<span class="tile-q ${qc}">${esc(q)}</span>`}
-      ${u.screen ? `<span class="tile-live">${icon('screen', 11, 2.4)}В эфире</span>` : ''}
-      ${u.rec ? `<span class="tile-rec">${icon('rec', 9)}запись</span>` : ''}${S.whispers?.has(u.id) ? `<span class="tile-wh">${icon('ear', 11)}шепчет вам</span>` : ''}${S.whisper === u.id ? `<span class="tile-wh">${icon('ear', 11)}вы шепчете</span>` : ''}
-      ${anyCam ? `<span class="tile-rs" data-rs="${u.id}" title="Потяните, чтобы изменить размер"></span>` : ''}
-      ${u.screen && !me ? (S.voiceRoom === r.id
-        ? `<button type="button" class="btn small watch${S.watch === u.id ? ' on' : ''}" data-watch="${u.id}">${icon('eye', 14)}${S.watch === u.id ? 'Смотрите' : 'Смотреть'}</button>`
-        : '<span class="tile-q">войдите в комнату, чтобы смотреть</span>') : ''}
-    </div>`;
-  }).join('')}</div>`;
-  placeCams(st);
-  fitTiles();
-}
-// все плитки в один ряд, пока помещаются: общая высота подбирается под ширину сцены
-function fitTiles() {
-  const st = $('#stage');
-  const t = st && st.classList.contains('cams') && $('.tiles', st);
-  if (!t) return;
-  const els = [...t.children];
-  const W = t.clientWidth - 40;
-  let sum = 0;
-  for (const el of els) {
-    const k = parseFloat(el.style.getPropertyValue('--k')) || 1;
-    const ar = el.classList.contains('has-cam') ? (S.camAr?.[el.dataset.uid] || 16 / 9) : 4 / 3;
-    sum += ar * (el.classList.contains('has-cam') ? k : Math.min(k, 1));
-  }
-  const base = st.classList.contains('big') ? Math.max(300, (st.clientHeight - 60) * 0.9) : 190;
-  const th = Math.max(110, Math.min(base, (W - 10 * (els.length - 1)) / (sum || 1)));
-  t.style.setProperty('--th', `${Math.floor(th)}px`);
-}
-window.addEventListener('resize', () => fitTiles());
 function renderCall(st, r, list) {
   const me = list.find((u) => u.id === S.me.id) || S.me;
   const other = list.find((u) => u.id !== S.me.id);
@@ -709,10 +578,11 @@ function renderCall(st, r, list) {
   const mainU = mainMe ? me : partner;
   const wasIdle = st.classList.contains('idle');
   st.className = 'stage call' + (mainCam ? ' has-video' : '') + (mainCam && wasIdle ? ' idle' : '');
-  const status = !other ? 'звоним…' : S.speaking.has(partner.id) ? 'говорит' : other.muted ? 'микрофон выключен' : 'идёт звонок';
-  st.innerHTML = `<div class="call-main">
-      ${mainCam ? `<div class="call-video" data-cam="${mainU.id}"></div>` : `<div class="call-who${S.speaking.has(partner.id) ? ' speaking' : ''}">${avatar(partner, 112)}<b>${esc(partner.name)}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>`}
-      ${mainCam ? `<div class="call-top"><b>${esc(mainU.name)}${mainMe ? ' (вы)' : ''}</b><span class="call-time" data-since="${S.callSince || 0}">${esc(status)}</span></div>` : ''}
+  const status = !other ? 'звоним…' : other.muted ? 'микрофон выключен' : '';
+  const time = `<span class="call-time"${status ? '' : ` data-since="${S.callSince || 0}"`}>${status || '00:00'}</span>`;
+  const html = `<div class="call-main">
+      ${mainCam ? `<div class="call-video" data-cam="${mainU.id}"></div>` : `<div class="call-who" data-w="${partner.id}">${avatar(partner, 176)}<b data-nt>${esc(partner.name)}</b>${time}</div>`}
+      ${mainCam ? `<div class="call-top"><b data-nt>${esc(mainU.name)}</b>${mainMe ? '<span>(вы)</span>' : ''}${time}</div>` : ''}
       ${other?.screen && other.id !== S.me.id ? `<button type="button" class="call-share${S.watch === other.id ? ' on' : ''}" data-watch="${other.id}">${icon('screen', 16)}${S.watch === other.id ? 'Скрыть экран собеседника' : `${esc(other.name)} показывает экран — смотреть`}</button>` : ''}
       ${pipId ? `<div class="call-pip ${S.pipCorner || 'br'}" data-cam="${pipId}" data-pip title="Поменять местами"></div>` : ''}
       <div class="call-ctl">
@@ -720,10 +590,11 @@ function renderCall(st, r, list) {
         ${routeBtn('', 20)}
         <button type="button" data-cc="cam" class="${S.cam ? '' : 'off'}" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 20)}</button>
         ${MOBILE ? '' : `<button type="button" data-cc="share" class="${S.share ? 'on' : ''}" title="${S.share ? 'Остановить показ экрана' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 20)}</button>`}
-        <button type="button" data-cc="big" title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'arrowDown' : 'expand', 20)}</button>
+        <button type="button" data-cc="big" title="${S.stageBig ? 'Свернуть — показать чат' : 'Развернуть на всё окно'}">${icon(S.stageBig ? 'mini' : 'max', 20)}</button>
         <button type="button" data-cc="hang" class="hang" title="Завершить звонок">${icon('hang', 26)}</button>
       </div>
     </div>`;
+  if (st._ch !== html) { st._ch = html; st.innerHTML = html; }
   placeCams(st);
   tickCallTime();
   if (mainCam && !wasIdle && !ctlTimer) ctlTimer = setTimeout(() => { ctlTimer = null; st.classList.add('idle'); }, 3000);
@@ -732,7 +603,7 @@ function renderCall(st, r, list) {
 function tickCallTime() {
   for (const el of document.querySelectorAll('.call-time[data-since]')) {
     const t = +el.dataset.since;
-    if (!t || el.closest('.call-who.speaking')) continue;
+    if (!t) continue;
     const sec = Math.floor((Date.now() - t) / 1000);
     el.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   }
@@ -813,7 +684,7 @@ function fitCam(v) {
   host.style.setProperty('--ar', `${w} / ${h}`);
   host.classList.toggle('portrait', h > w);
   const uid = host.dataset.uid;
-  if (uid && (S.camAr = S.camAr || {})[uid] !== w / h) { S.camAr[uid] = w / h; fitTiles(); }
+  if (uid && (S.camAr = S.camAr || {})[uid] !== w / h) { S.camAr[uid] = w / h; view?.fit(); }
 }
 // перетаскивание плиток и изменение размера за уголок
 document.addEventListener('dragstart', (e) => { const t = e.target.closest?.('[data-drag]'); if (t) { e.dataTransfer.setData('text/zv-tile', t.dataset.drag); e.dataTransfer.effectAllowed = 'move'; t.classList.add('dragging'); } });
@@ -834,10 +705,11 @@ document.addEventListener('pointerdown', (e) => {
   if (!h) return;
   e.preventDefault(); e.stopPropagation();
   const tile = h.closest('.tile'); const id = h.dataset.rs;
+  S.tileK = S.tileK || {};
   const k0 = S.focusCam === id ? 2.4 : S.tileK[id] || 1; const h0 = tile.getBoundingClientRect().height; const y0 = e.clientY;
   if (S.focusCam === id) S.focusCam = null;
   h.setPointerCapture(e.pointerId);
-  const move = (ev) => { const k = Math.max(0.6, Math.min(3.2, k0 * (h0 + ev.clientY - y0) / h0)); S.tileK[id] = k; tile.style.setProperty('--k', k); fitTiles(); };
+  const move = (ev) => { const k = Math.max(0.6, Math.min(3.2, k0 * (h0 + ev.clientY - y0) / h0)); S.tileK[id] = k; view?.fit(); };
   const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
   h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
 });
@@ -882,55 +754,8 @@ function stopCam(silent) {
   if (!silent) renderAll();
 }
 
-function pingBars(rtt) {
-  const lv = rtt == null ? 3 : rtt < 80 ? 3 : rtt < 180 ? 2 : 1;
-  return `<span class="ping">${[4, 8, 12].map((h, i) => `<i style="height:${h}px" class="${i < lv ? 'on' : ''}"></i>`).join('')}</span>`;
-}
-function renderVpanel() {
-  if (!S.me) return;
-  let vc = '';
-  if (S.voiceRoom || S.joining) {
-    const r = room(S.voiceRoom);
-    const peers = [...voice.peers.values()];
-    const connected = peers.filter((p) => p.state === 'connected').length;
-    let label = r?.dm ? 'Идёт звонок' : 'Голос подключён', wait = false;
-    if (S.joining || (peers.length && !connected && !voice.netProblem())) { label = 'Подключение…'; wait = true; }
-    else if (net.state !== 'online' && connected) label = peers.some((p) => p.relay) ? 'Голос идёт через сервер' : 'Голос идёт напрямую'; // сервер недоступен, но разговор жив
-    else if (voice.netProblem()) { label = 'Нет связи с участниками'; wait = true; }
-    const rtt = voice.avgRtt();
-    const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
-    vc = `<div class="vconn${wait ? ' wait' : ''}"><div><b>${pingBars(wait ? 0 : rtt)}${label}</b><small>${esc(sub)}</small></div>
-      ${routeBtn('tog', 18)}
-      <button type="button" class="tog cam${S.cam ? ' on' : ''}" id="v-cam" title="${S.cam ? 'Выключить камеру' : 'Включить камеру'}">${icon(S.cam ? 'video' : 'videoOff', 18)}</button>
-      ${MOBILE ? '' : `<button type="button" class="tog share${S.share ? ' on' : ''}" id="v-share" title="${S.share ? 'Остановить трансляцию' : 'Показать экран'}">${icon(S.share ? 'screenOff' : 'screen', 18)}</button>`}
-      <button type="button" class="hang" id="v-hang" title="${room(S.voiceRoom)?.dm ? 'Завершить звонок' : 'Выйти из комнаты'}">${icon('hang', 22)}</button></div>
-      ${vtoolsHtml()}${rcHostBar()}
-      ${S.share ? `<div class="live-line"><i></i>${S.share.movie ? 'Вы показываете фильм' : 'Вы показываете экран'} · ${voice.watchers() ? `смотрят: ${voice.watchers()}` : 'пока никто не смотрит'}</div>` : ''}`;
-  }
-  const k = (S.cfg.keys || {}).ptt;
-  let line = S.mode === 'dnd' ? 'Не беспокоить' : S.mode === 'away' ? 'Отошёл(ла)' : S.cfg.stext || gameAuto() || 'Микрофон вкл.', lc = '';
-  if (S.deaf) { line = 'Звук выкл.'; lc = 'r'; }
-  else if (S.muted) { line = 'Микрофон выкл.'; lc = 'r'; }
-  else if (S.voiceRoom && mic.problem) { line = PROBLEM_TEXT[mic.problem]; lc = 'w'; }
-  else if (S.cfg.audio.mode === 'ptt') { line = k ? `Нажми и говори: ${k.name}` : 'Назначьте клавишу в настройках'; lc = k ? '' : 'w'; }
-  const pttOn = S.cfg.audio.mode === 'ptt' && S.pttHeld && !S.muted && !S.deaf;
-  $('#vpanel').innerHTML = `${vc}<div class="me${S.speaking.has(S.me.id) ? ' speaking' : ''}${S.mode ? ' m-' + S.mode : ''}" data-uid="${S.me.id}">
-    <button type="button" class="me-av" id="v-status" title="Статус: ${MODE_NAME[S.mode || 'online']}${S.cfg.stext ? ' · ' + esc(S.cfg.stext) : ''} — нажмите, чтобы поменять">${avatar(S.me, 36)}</button>
-    <div class="me-name"><b>${esc(S.me.name)}</b><small class="${lc}" title="${esc(line)}">${esc(line)}</small></div>
-    <button type="button" class="tog${S.muted || S.deaf ? ' off' : pttOn ? ' ptt-on' : ''}" id="v-mute" title="${S.muted ? 'Включить микрофон' : 'Выключить микрофон'}">${icon(S.muted || S.deaf ? 'micOff' : 'mic', 18)}</button>
-    <button type="button" class="tog${S.deaf ? ' off' : ''}" id="v-deaf" title="${S.deaf ? 'Включить звук' : 'Выключить звук'}">${icon(S.deaf ? 'headOff' : 'head', 18)}</button>
-    <button type="button" class="tog" id="v-set" title="Настройки">${icon('gear', 18)}</button>
-  </div>`;
-  $('#v-mute').onclick = () => setMuted(!S.muted);
-  $('#v-deaf').onclick = () => setDeaf(!S.deaf);
-  $('#v-set').onclick = () => openSettings('voice');
-  $('#v-status').onclick = (e) => statusMenu(e.currentTarget);
-  const h = $('#v-hang'); if (h) h.onclick = () => leaveVoice();
-  const sh = $('#v-share'); if (sh) sh.onclick = () => (S.share ? stopShare() : openSharePicker());
-  const vc2 = $('#v-cam'); if (vc2) vc2.onclick = () => (S.cam ? stopCam() : startCam());
-}
-
 function renderPeople() {
+  if (!S.me || $('#people').hidden) return;
   const q = ($('#p-q')?.value || '').trim().toLowerCase();
   if (q) return renderSearch(q);
   const list = [...S.users].sort((a, b) => (!!b.voice - !!a.voice) || a.name.localeCompare(b.name, 'ru'));
@@ -959,7 +784,7 @@ function offlineHtml() {
 // поиск по нику: на этом сервере и на всех остальных подключённых
 function renderSearch(q) {
   const hit = (u) => u.name.toLowerCase().includes(q);
-  const row = (u, on, srv) => `<div class="person can-dm${on ? '' : ' off'}" data-dm="${u.id}"${srv ? ` data-srv="${esc(srv)}"` : ''} title="Написать ${esc(u.name)} лично">${avatar(u, 32)}<div><span class="pn">${esc(u.name)}</span><small>${on ? 'в сети' : esc(U.fmtSeen(u.lastSeen))}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`;
+  const row = (u, on, srv) => `<div class="person can-dm${on ? '' : ' off'}" data-dm="${u.id}"${srv ? ` data-srv="${esc(srv)}"` : ''} title="Написать ${esc(u.name)} лично">${avatar(srvUser(u, srv), 32)}<div><span class="pn">${esc(u.name)}</span><small>${on ? 'в сети' : esc(U.fmtSeen(u.lastSeen))}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`;
   const group = (title, online, members, srv) => {
     const on = new Set(online.map((u) => u.id));
     const seen = new Set();
@@ -978,18 +803,14 @@ function renderSearch(q) {
 document.addEventListener('input', (e) => { if (e.target.id === 'p-q') renderPeople(); });
 document.addEventListener('click', (e) => { if (e.target.closest?.('#off-more')) { S.offAll = true; renderPeople(); } });
 
-function renderSpeaking() {
-  for (const el of document.querySelectorAll('[data-uid]')) {
-    const on = S.speaking.has(el.dataset.uid);
-    el.classList.toggle('speaking', on);
-  }
-}
+const renderSpeaking = () => view?.say();
 
 function renderComposer() {
   const r = room(S.sel);
   const ok = r && canUse(r);
   $('#composer').hidden = !ok;
-  $('#msg').placeholder = MOBILE ? (r ? 'Сообщение' : '') : r ? (r.dm ? `Написать ${r.name} — Enter отправить, Shift+Enter новая строка` : `Написать в «${r.name}» — Enter отправить, Shift+Enter новая строка`) : '';
+  const ph = MOBILE ? (r ? 'Сообщение' : '') : r ? (r.dm ? `Написать ${r.name}` : `Написать в «${r.name}»`) : '';
+  const box = $('#msg'); if (box._ph !== ph) { box._ph = ph; box.placeholder = ph; box.title = MOBILE ? '' : 'Enter — отправить, Shift+Enter — новая строка'; }
 }
 
 // ---------- лента ----------
@@ -1023,22 +844,23 @@ function msgHtml(m, prev) {
   const rs = Object.entries(m.reactions || {}).filter(([, l]) => l.length);
   const reacts = rs.length ? `<div class="reacts">${rs.map(([e, l]) => `<button type="button" class="react${l.includes(S.me.id) ? ' mine' : ''}" data-react="${e}" title="${esc(l.map((id) => user(id)?.name || (id === m.author.id ? m.author.name : '…')).join(', '))}">${e}<b>${l.length}</b></button>`).join('')}</div>` : '';
   const cont2 = cont && !m.reply && !m.fwd;
-  return `<div class="msg${cont2 ? ' cont' : ''}${m.pin ? ' pinned' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
-    ${cont2 ? `<span class="msg-time">${U.fmtTime(m.ts)}</span>` : avatar(m.author, 36)}
-    <div class="msg-body">
-      ${cont2 ? '' : `<div class="mh"><b>${esc(m.author.name)}</b>${r && !r.dm ? roleTag(roleOf(m.author.id)) : ''}${m.pin ? `<span class="pin-b" title="Закрепил(а) ${esc(m.pin.by)}">${icon('pin', 12)}</span>` : ''}<time title="${new Date(m.ts).toLocaleString(globalThis.ZV_LANG?.locale || 'ru-RU')}">${U.fmtTime(m.ts)}</time></div>`}
+  // в личке имя и так в шапке, у своих сообщений — тем более
+  const head = !cont2 && !mine && !(r?.dm && !r.group);
+  return `<div class="msg${cont2 ? ' cont' : ''}${mine ? ' me' : ''}${m.pin ? ' pinned' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
+    ${cont2 || mine ? '' : `<span class="msg-av" data-who="${m.author.id}">${avatar(m.author, 34)}</span>`}
+    <div class="msg-body" style="--c:${esc(m.author.color || '#888')}">
+      ${head ? `<div class="mh"><b>${esc(m.author.name)}</b>${r && !r.dm ? roleTag(roleOf(m.author.id)) : ''}</div>` : ''}
       ${fw}${rp}
       ${m.text ? `<div class="mt">${emojify(U.fmt(m.text), m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${m.poll ? pollHtml(m) : ''}
       ${files ? `<div class="atts">${files}</div>` : ''}
       ${reacts}
-    </div>
-    ${tick}
+      <span class="at">${m.pin ? `<span class="pin-b" title="Закрепил(а) ${esc(m.pin.by)}">${icon('pin', 12)}</span>` : ''}<time title="${new Date(m.ts).toLocaleString(globalThis.ZV_LANG?.locale || 'ru-RU')}">${U.fmtTime(m.ts)}</time>${tick}</span>
     <div class="actions">
       <button type="button" data-act="react" title="Реакция">${icon('smile', 15)}</button>
       <button type="button" data-act="reply" title="Ответить">${icon('reply', 15)}</button>
       <button type="button" data-act="more" title="Ещё">${icon('dots', 15)}</button>
-    </div>
+    </div></div>
   </div>`;
 }
 function feedHtml(id) {
@@ -1072,19 +894,20 @@ function renderFeed(keep = 'auto') {
   }
   const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   const prevH = el.scrollHeight, prevTop = el.scrollTop;
-  el.innerHTML = feedHtml(S.sel);
+  el.innerHTML = `<div class="feed-in">${feedHtml(S.sel)}</div>`;
   if (keep === 'bottom' || (keep === 'auto' && atBottom)) el.scrollTop = el.scrollHeight;
   else if (keep === 'prepend') el.scrollTop = el.scrollHeight - prevH + prevTop;
   else el.scrollTop = prevTop;
   if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) $('#jump').hidden = true;
 }
 function appendMsg(m) {
-  const el = $('#feed');
+  const el = $('#feed'), inn = $('.feed-in', el);
+  if (!inn) return renderFeed();
   const c = chat(m.room);
   const prev = c.list[c.list.length - 2];
   const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  if (!prev || U.dayKey(prev.ts) !== U.dayKey(m.ts)) el.insertAdjacentHTML('beforeend', `<div class="day">${U.fmtDay(m.ts)}</div>`);
-  el.insertAdjacentHTML('beforeend', msgHtml(m, prev && U.dayKey(prev.ts) === U.dayKey(m.ts) ? prev : null));
+  if (!prev || U.dayKey(prev.ts) !== U.dayKey(m.ts)) inn.insertAdjacentHTML('beforeend', `<div class="day">${U.fmtDay(m.ts)}</div>`);
+  inn.insertAdjacentHTML('beforeend', msgHtml(m, prev && U.dayKey(prev.ts) === U.dayKey(m.ts) ? prev : null));
   if (atBottom || m.author.id === S.me.id) el.scrollTop = el.scrollHeight;
   else { const j = $('#jump'); j.hidden = false; j.innerHTML = `${icon('arrowDown', 14)}Новые сообщения`; }
 }
@@ -1103,7 +926,7 @@ function renderTyping() {
 setInterval(renderTyping, 1000);
 
 // ---------- отправка и файлы ----------
-function autosize() { const t = $('#msg'); t.style.height = '38px'; t.style.height = `${Math.min(220, t.scrollHeight)}px`; }
+function autosize() { const t = $('#msg'); t.style.height = 'auto'; t.style.height = `${Math.min(220, t.scrollHeight)}px`; }
 let typingSent = 0;
 function onInput() {
   autosize();
@@ -1559,17 +1382,24 @@ function closeLightbox() { const lb = $('#lightbox'); lb.hidden = true; lb.inner
 
 // ---------- громкость участника ----------
 function userPop(anchor, id) {
-  const u = user(id);
+  const on = user(id), u = on || (S.members || []).find((x) => x.id === id);
   if (!u) return;
   const v = voice.userVol[id] || {};
+  const line = on ? (on.stext || (on.mode === 'dnd' ? 'не беспокоить' : on.mode === 'away' ? 'отошёл(ла)' : 'в сети')) : U.fmtSeen(u.lastSeen);
+  const ping = on && S.voiceRoom && on.voice === S.voiceRoom ? peerLine(on)[0] : '';
+  const dmHere = room(S.sel)?.with?.id === id && view.chatOn();
   const top = MOBILE ? 100 : 300; // телефон: выше 100% звук шёл бы мимо эхоподавления
   const pct = Math.min(top, Math.round((v.vol ?? 1) * 100));
-  const menu = openMenu(anchor, `<div class="pop-head">${avatar(u, 32)}<b>${esc(u.name)}</b></div>
-    <div class="pop-row"><span>Громкость для вас</span><output id="pv-out">${pct}%</output></div>
+  const menu = openMenu(anchor, `<div class="pop-pic" data-nt style="--c:${esc(u.color || '#888')}">${view.pic(u, '')}</div>
+    <div class="pop-head"><div><b data-nt>${esc(u.name)}</b>${roleTag(roleOf(id))}<small>${esc(line)}</small>${ping ? `<small>${esc(ping)}</small>` : ''}</div></div>
+    <div class="pop-btns">${dmHere ? '' : `<button type="button" class="btn small" id="pv-dm">${icon('chat', 16)}Написать</button>`}${on && S.voiceRoom !== room(S.dms.find((d) => d.with?.id === id)?.id)?.id ? `<button type="button" class="btn small" id="pv-call">${icon('phone', 16)}Позвонить</button>` : ''}</div>
+    <div class="pop-vol"><div class="pop-row"><span>Громкость для вас</span><output id="pv-out">${pct}%</output></div>
     <input type="range" id="pv" min="0" max="${top}" step="5" value="${pct}" style="--p:${pct * 100 / top}%" aria-label="Громкость ${esc(u.name)}">
     <div class="pop-row"><span>Заглушить для себя</span><button type="button" class="toggle" id="pv-mute" role="switch" aria-checked="${v.mute ? 'true' : 'false'}"></button></div>
-    <button type="button" class="btn small" id="pv-reset">Сбросить</button>
+    <button type="button" class="btn small" id="pv-reset">Сбросить</button></div>
     <div class="pop-mod pop-acts">${S.voiceRoom && u.voice === S.voiceRoom && u.id !== S.me.id ? `<button type="button" class="pm" id="pv-wh">${icon('ear', 14)}${S.whisper === id ? 'Перестать шептать' : 'Шепнуть'}</button>` : ''}${rcCanAsk(u) && !S.rc ? `<button type="button" class="pm" data-rc="ask" data-uid="${u.id}">${icon('mouse', 14)}Попросить управление</button>` : S.rc?.peer === u.id ? `<button type="button" class="pm danger" data-rc="end">${icon('x', 14)}Закончить управление</button>` : ''}${u.id !== S.me.id ? `<button type="button" class="pm" id="pv-fav">${icon('star', 14)}${isFav(id) ? 'Из избранного' : 'В избранное'}</button>` : ''}</div>`, { pop: true });
+  const dmb = $('#pv-dm', menu); if (dmb) dmb.onclick = () => { closeMenu(); openDm(id); };
+  const cb = $('#pv-call', menu); if (cb) cb.onclick = async () => { closeMenu(); const rid = await ensureDm(id); if (rid) { await selectRoom(rid); joinVoice(rid); } };
   const wh = $('#pv-wh', menu); if (wh) wh.onclick = () => { closeMenu(); whisperTo(id); };
   const mi = modItems(u); if (mi.length) { const box = document.createElement('div'); box.className = 'pop-mod'; box.innerHTML = '<span class="lbl">Модерация</span>' + mi.map((x, i) => `<button type="button" class="pm${x.danger ? ' danger' : ''}" data-pm="${i}">${icon(x.icon, 14)}${esc(x.label)}</button>`).join(''); menu.appendChild(box); box.onclick = (e) => { const b = e.target.closest('[data-pm]'); if (!b) return; closeMenu(); mi[+b.dataset.pm].fn(); }; }
   const fv = $('#pv-fav', menu); if (fv) fv.onclick = () => { closeMenu(); toggleFav(u); };
@@ -1800,15 +1630,14 @@ function keysTab(body) {
 }
 function profileTab(body) {
   body.innerHTML = `<h2>Профиль</h2>
-    <div style="display:flex;align-items:center;gap:14px" id="pf-prev">${avatar(S.me, 56)}<div><b style="font-size:16px">${esc(S.me.name)}</b><div class="hint">Так вас видят остальные</div></div></div>
-    <label class="field"><span class="lbl">Ник</span><input class="txt" id="pf-name" maxlength="32" value="${esc(S.me.name)}"></label>
-    <div class="field"><span class="lbl">Цвет</span><div class="swatches" id="pf-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>`;
-  const apply = () => {
-    saveCfg({ profile: S.me });
-    net.send({ t: 'profile', name: S.me.name, color: S.me.color });
-    $('#pf-prev').innerHTML = `${avatar(S.me, 56)}<div><b style="font-size:16px">${esc(S.me.name)}</b><div class="hint">Так вас видят остальные</div></div>`;
-    renderVpanel();
-  };
+    <div class="mez" id="pf-prev"><button type="button" class="bav" data-a="ownav" title="Загрузить свою картинку" style="--c:${esc(S.me.color)}"><span id="pf-av" data-nt></span><i>${icon('pic', 16)}<span>Своя картинка</span></i></button>
+      <div><label class="field"><span class="lbl">Ник</span><input class="txt" id="pf-name" maxlength="32" value="${esc(S.me.name)}"></label>
+        <div class="field"><span class="lbl">Цвет имени</span><div class="swatches" id="pf-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === S.me.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
+        <div class="field"><button type="button" class="btn small" id="pf-st">${icon('edit', 14)}${S.cfg.stext ? 'Изменить статус' : 'Написать статус…'}</button></div></div></div>
+    <div class="group"><span class="lbl">Аватарка</span><div id="av-pick"></div></div>`;
+  const apply = () => { saveCfg({ profile: S.me }); net.send({ t: 'profile', name: S.me.name, color: S.me.color }); for (const b of S.bg.values()) b.net.send({ t: 'profile', name: S.me.name, color: S.me.color }); view.tabs(); renderAll(); };
+  $('#pf-st').onclick = () => { closeModal(); statusDialog(); };
+  view.tabs();
   body.insertAdjacentHTML('beforeend', `<div class="group"><span class="lbl">Перенос на другое устройство</span>
     <span class="hint">Тот же аккаунт на телефоне или другом компьютере: ник, все ваши серверы и права админа. Работает одновременно на нескольких устройствах — сообщения и звонки приходят на все.</span>
     <div class="keyrow"><button type="button" class="btn primary small" id="pf-qr">${icon('users', 14)}${MOBILE ? 'Войти на другом устройстве' : 'Подключить телефон'}</button><button type="button" class="btn small" id="pf-code">${icon('copy', 14)}Скопировать код профиля</button></div>
@@ -1822,6 +1651,7 @@ function profileTab(body) {
     S.me = { ...S.me, color: b.dataset.c }; apply();
   };
 }
+const lookTab = (body) => { body.innerHTML = '<div id="look-tab"></div>'; view.tabs(); };
 function serverTab(body) {
   const s = S.server;
   body.innerHTML = `<h2>Сервер и приглашение</h2>
@@ -1914,13 +1744,13 @@ async function appTab(body) {
   bindTg('ap-notify', (v) => { setApp({ notify: v }); if (v && Notification.permission === 'default') Notification.requestPermission(); });
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
-const tabs = () => [['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['profile', 'Профиль', profileTab], ['server', 'Сервер и приглашение', serverTab],
+const tabs = () => [['look', 'Внешний вид', lookTab], ['profile', 'Профиль', profileTab], ['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['server', 'Сервер и приглашение', serverTab],
   ...(hasAnyPerm() ? [['admin', 'Управление сервером', adminTab]] : []), ...(S.info?.managed && myCan('stats') ? [['sys', 'Состояние сервера', sysTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
   openModal(`<div class="settings" role="dialog" aria-label="Настройки">
-    <nav class="s-nav"><span class="eyebrow">Настройки</span>${tabs().map(([k, t]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'sel' : ''}">${t}</button>`).join('')}</nav>
-    <div class="s-wrap" style="position:relative;min-height:0;display:flex"><div class="s-body" style="flex:1"></div>
+    <nav class="s-nav"><h2>Настройки</h2>${tabs().map(([k, t]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'sel' : ''}">${t}</button>`).join('')}</nav>
+    <div class="s-wrap"><div class="s-body"></div>
     <button type="button" class="icon-btn s-close" id="s-close" title="Закрыть (Esc)">${icon('x', 18)}</button></div>
   </div>`, {
     onClose: () => {
@@ -1960,11 +1790,13 @@ function showWelcome(err) {
     <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна. Переустановили Созвон — вставьте код профиля.</p>
     <label class="field"><span class="lbl">Ваш ник</span><input class="txt" id="w-name" maxlength="32" value="${esc(name)}" placeholder="Как вас будут видеть" autofocus></label>
     <div class="field"><span class="lbl">Цвет</span><div class="swatches" id="w-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
+     <div class="field"><span class="lbl">Аватарка — потом можно поставить свою</span><div class="w-av" id="w-av">${view.heroes().slice(0, 24).map((h) => `<button type="button" data-h="${h}" aria-label="Аватарка"><img src="hero/${h}-s.webp" alt=""></button>`).join('')}</div></div>
     <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="w-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${esc(curEntry() ? U.inviteLink(U.makeInvite(curEntry().srv, true)) : '')}</textarea><span class="hint" id="w-hint"></span></label>
     <div class="dlg-err" id="w-err">${err ? `${icon('warn', 14)}${esc(err)}` : ''}</div>
     <button type="submit" class="btn primary" id="w-go" style="height:46px">Подключиться</button>
   </form>`;
-  let col = color;
+  let col = color, hero = '';
+  $('#w-av').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; hero = b.dataset.h; for (const x of $('#w-av').children) x.classList.toggle('sel', x === b); };
   if (!$('#w-code').value) {
     zv.clipInvite().then((c) => {
       if (c && !$('#w-code').value) { $('#w-code').value = U.inviteLink(c); $('#w-hint').textContent = 'Ссылка взята из буфера обмена'; }
@@ -1994,7 +1826,7 @@ function showWelcome(err) {
     $('#w-go').disabled = true; $('#w-go').textContent = 'Подключаюсь…';
     let ent = curEntry();
     if (ent) ent.srv = srv; else { ent = newEntry(srv); S.cfg.servers = [...(S.cfg.servers || []), ent]; }
-    saveCfg({ profile: { id: S.cfg.profile?.id || U.uid(), name: nm, color: col }, servers: S.cfg.servers, cur: ent.id, server: srv });
+    saveCfg({ profile: { ...(S.cfg.profile || {}), id: S.cfg.profile?.id || U.uid(), name: nm, color: col, ...(hero ? { av: `h:${hero}`, avTs: Date.now() } : {}) }, servers: S.cfg.servers, cur: ent.id, server: srv });
     start();
   };
 }
@@ -2047,8 +1879,9 @@ net.on('welcome', (m) => {
     });
   }
   const lr = S.cfg.lastRead || {};
-  for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.lastTs > (lr[r.id] || 0) && r.id !== S.sel && !S.unread.has(r.id)) S.unread.set(r.id, -1);
-  if (m.openRoom && room(m.openRoom)) S.sel = m.openRoom;
+  for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.lastTs > (lr[r.id] || 0) && (r.id !== S.sel || !view.chatOn()) && !S.unread.has(r.id)) S.unread.set(r.id, -1);
+  S.talk = m.talk || {}; S.talkAt = Date.now();
+  if (m.openRoom && room(m.openRoom)) { S.sel = m.openRoom; view.opened(m.openRoom); }
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
   if (S.voiceRoom) {
     voice.graceUntil = Date.now() + 25000; clearTimeout(S.graceT); S.graceT = setTimeout(() => { voice.sync(S.users); voice.reroute(true); }, 26000);
@@ -2062,7 +1895,20 @@ net.on('welcome', (m) => {
   if (S.test && !S.testStarted) { S.testStarted = true; runTest(S.test); }
   if (!S.test) zv.updates.config(net.base, S.filesKey);
   if (S.afterWelcome) { const f = S.afterWelcome; S.afterWelcome = null; f(); }
+  syncAv(m.av, ce, net, net.base, m.filesKey);
 });
+net.on('home', (m) => { if (S.info) S.info.home = m.home; view.soon(); });
+// последние слова комнаты — для карточек и списка; сервер присылает их при входе, дальше ведём сами
+const kindOf = (m) => (m.poll ? 'poll' : m.voice ? 'voice' : m.text ? '' : m.files?.length ? { image: 'photo', video: 'video' }[U.fileKind(m.files[0].mime, m.files[0].name)] || 'file' : '');
+const brief = (m) => ({ id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.poll ? m.poll.q : m.text || m.files?.[0]?.name || '').slice(0, 140), k: kindOf(m) });
+function noteMsg(m) {
+  const r = S.rooms.find((x) => x.id === m.room) || dmById(m.room); if (!r) return;
+  r.last = [...(r.last || []).filter((x) => x.id !== m.id), brief(m)].slice(r.with ? -1 : -4);
+  if (r.with || r.group) return;
+  const f = (m.files || []).find((x) => U.fileKind(x.mime, x.name) === 'image');
+  if (f) r.pics = [{ f: f.id, m: m.id, ts: m.ts }, ...(r.pics || [])].slice(0, 3);
+}
+function noteEdit(id, room_, fn) { const r = S.rooms.find((x) => x.id === room_) || dmById(room_); if (r) { fn(r); view.soon(); } }
 net.on('server_info', (m) => {
   S.info = m; S.maxFile = m.maxFile;
   if (applyRoute(true) && voice.peers.size) toast(voice.relayOnly ? 'Связь теперь идёт через сервер' : 'Связь теперь идёт напрямую');
@@ -2106,7 +1952,7 @@ net.on('dms', (m) => {
   for (const d of S.dms) if (!known.has(d.id) && d.lastTs > (lr[d.id] || 0) && d.id !== S.sel && !S.unread.has(d.id)) S.unread.set(d.id, -1);
   if (m.open && S.dmWant) { S.dmWant = null; selectRoom(m.open); }
   if (S.sel && S.sel.startsWith('dm_') && !S.dms.some((d) => d.id === S.sel)) selectRoom(S.rooms[0]?.id); // нас убрали из группы
-  renderDms(); if (room(S.sel)?.dm) renderHeader();
+  renderDms();
   updateUnread();
 });
 net.on('room_created', (m) => {
@@ -2121,6 +1967,7 @@ net.on('unlock', (m) => {
   if (w) { S.unlockWait.delete(m.room); w({ ok: m.ok, reason: m.reason }); }
 });
 net.on('presence', (m) => {
+  if (m.talk) { S.talk = m.talk; S.talkAt = Date.now(); }
   const prev = new Map(S.users.map((u) => [u.id, u]));
   S.users = m.users;
   const mine = S.users.find((u) => u.id === S.me?.id); if (mine) S.role = mine.role || null;
@@ -2171,7 +2018,7 @@ net.on('history', (m) => {
   if (!m.before) c.list = m.msgs;
   else c.list = [...m.msgs, ...c.list];
   c.more = m.more; c.loaded = true;
-  if (m.room === S.sel) { renderFeed(m.before ? 'prepend' : 'bottom'); markRead(m.room); }
+  if (m.room === S.sel) { renderFeed(m.before ? 'prepend' : 'bottom'); if (view.chatOn()) markRead(m.room); renderStage(); }
 });
 net.on('msg', (m) => {
   const msg = m.m;
@@ -2184,8 +2031,10 @@ net.on('msg', (m) => {
     if (msg.room === S.sel) appendMsg(msg);
   }
   const mine = msg.author.id === S.me.id;
-  const seen = msg.room === S.sel && S.focused && !document.hidden;
-  if (seen || mine) { if (msg.room === S.sel) markRead(msg.room); }
+  noteMsg(msg);
+  const vis = msg.room === S.sel && view.chatOn(); // на главном экране чат не виден, хотя комната и выбрана
+  const seen = vis && S.focused && !document.hidden;
+  if (seen || mine) { if (vis) markRead(msg.room); else renderRooms(); }
   else {
     S.unread.set(msg.room, Math.max(0, S.unread.get(msg.room) || 0) + 1);
     updateUnread(); renderRooms();
@@ -2205,9 +2054,11 @@ net.on('edit', (m) => {
   const msg = chat(m.room).list.find((x) => x.id === m.id);
   if (!msg) return;
   msg.text = m.text; msg.edited = m.edited;
+  noteEdit(m.id, m.room, (r) => { const b = (r.last || []).find((x) => x.id === m.id); if (b) Object.assign(b, brief(msg)); });
   if (m.room === S.sel) renderFeed('keep');
 });
 net.on('del', (m) => {
+  noteEdit(m.id, m.room, (r) => { r.last = (r.last || []).filter((x) => x.id !== m.id); if (r.pics) r.pics = r.pics.filter((x) => x.m !== m.id); });
   const c = chat(m.room);
   c.list = c.list.filter((x) => x.id !== m.id);
   if (S.editing === m.id) cancelEdit();
@@ -2263,9 +2114,13 @@ function setMode(mode, auto = false) {
 function statusMenu(anchor) {
   const cur = S.mode || 'online';
   openMenu(anchor, [
-    ...['online', 'away', 'dnd'].map((k) => ({ label: MODE_NAME[k] + (cur === k ? ' ✓' : ''), icon: k === 'dnd' ? 'micOff' : k === 'away' ? 'moon' : 'check', fn: () => setMode(k) })),
+    ...['online', 'away', 'dnd'].map((k) => ({ label: MODE_NAME[k], icon: k === 'dnd' ? 'bell' : k === 'away' ? 'moon' : 'users', on: cur === k, fn: () => setMode(k) })),
     '-',
     { label: S.cfg.stext ? `Статус: ${S.cfg.stext}` : 'Написать статус…', icon: 'edit', fn: statusDialog },
+    '-',
+    { label: 'Профиль и аватарка', icon: 'users', fn: () => openSettings('profile') },
+    { label: 'Внешний вид', icon: 'pic', fn: () => openSettings('look') },
+    { label: 'Настройки', icon: 'gear', fn: () => openSettings() },
   ], { head: `<div class="menu-head">${MODE_NAME[cur]}${dnd() ? ' — без звуков и уведомлений' : ''}</div>` });
 }
 function statusDialog() {
@@ -2309,7 +2164,7 @@ function favsHtml() {
   const favs = (S.cfg.favs || []).filter((f) => entryById(f.srv));
   if (!favs.length) return '';
   const rows = favs.map((f) => ({ f, w: favWhere(f) })).sort((a, b) => !!b.w.on - !!a.w.on);
-  return `<span class="eyebrow">Избранное</span>` + rows.map(({ f, w }) => `<div class="person can-dm${w.on ? '' : ' off'}${w.on?.mode ? ' m-' + w.on.mode : ''}" data-dm="${f.id}"${f.srv !== S.cfg.cur ? ` data-srv="${esc(f.srv)}"` : ''} title="Написать ${esc(f.name)} лично">${avatar(w.on || f, 32)}<div><span class="pn">${esc((w.on || f).name)}<span class="fav-star">${icon('star', 11, 2.4)}</span></span><small>${esc(w.line)}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`).join('') + '<span class="psep"></span>';
+  return `<span class="eyebrow">Избранное</span>` + rows.map(({ f, w }) => `<div class="person can-dm${w.on ? '' : ' off'}${w.on?.mode ? ' m-' + w.on.mode : ''}" data-dm="${f.id}"${f.srv !== S.cfg.cur ? ` data-srv="${esc(f.srv)}"` : ''} title="Написать ${esc(f.name)} лично">${avatar(srvUser(w.on || f, f.srv), 32)}<div><span class="pn">${esc((w.on || f).name)}<span class="fav-star">${icon('star', 11, 2.4)}</span></span><small>${esc(w.line)}</small></div><span class="dm-go">${icon('chat', 15)}</span></div>`).join('') + '<span class="psep"></span>';
 }
 
 // ---------- закреплённые сообщения и поиск по переписке ----------
@@ -2351,12 +2206,11 @@ function searchDialog() {
   });
 }
 // переход к найденному/закреплённому сообщению: подгружаем историю, пока не найдём
-document.addEventListener('click', (e) => {
-  const b = e.target.closest?.('[data-go][data-mid]'); if (!b) return;
+document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-go][data-mid]'); if (b) goMsg(b.dataset.go, b.dataset.mid); });
+function goMsg(roomId, id) {
   closeModal();
-  const roomId = b.dataset.go, id = b.dataset.mid;
   const tryJump = async (n = 0) => {
-    if (S.sel !== roomId) await selectRoom(roomId);
+    if (S.sel !== roomId || !view.chatOn()) await selectRoom(roomId);
     const c = chat(roomId);
     if (c.list.some((x) => x.id === id)) { setTimeout(() => jumpTo(id), 50); return; }
     if (c.more && n < 30) { loadHistory(roomId, c.list[0]?.id); setTimeout(() => tryJump(n + 1), 400); return; }
@@ -2364,7 +2218,7 @@ document.addEventListener('click', (e) => {
     toast('Сообщение не найдено — возможно, его удалили', 'warn');
   };
   tryJump();
-});
+}
 
 // ---------- опросы ----------
 function pollDialog() {
@@ -2410,13 +2264,6 @@ function fmtWhen(ts) {
   if (U.dayKey(ts) === U.dayKey(Date.now() + 864e5)) return `завтра в ${t}`;
   return `${d.toLocaleDateString(globalThis.ZV_LANG?.locale || 'ru-RU', { weekday: 'short', day: 'numeric', month: 'long' })}, ${t}`;
 }
-function renderEvents() {
-  const el = $('#events'); if (!el || !S.me) return;
-  const list = (S.events || []).filter((e) => e.ts > Date.now() - 3 * 3600e3).slice(0, 6);
-  el.innerHTML = `<div class="side-head"><span class="eyebrow">События</span><button class="icon-btn" id="add-ev" type="button" title="Запланировать созвон — всем придёт напоминание">${icon('plus', 16)}</button></div>`
-    + list.map((e) => { const go = e.going.includes(S.me.id); const now = e.ts <= Date.now();
-      return `<div class="evt${now ? ' now' : ''}" data-ev="${e.id}"><span class="evt-ico">${icon('calendar', 15)}</span><div><b>${esc(e.title)}</b><small>${now ? 'идёт сейчас' : esc(fmtWhen(e.ts))}${e.room ? ` · ${esc(room(e.room)?.name || '')}` : ''} · ${e.going.length} ${U.plural(e.going.length, 'идёт', 'идут', 'идут')}</small></div><button type="button" class="evt-go${go ? ' on' : ''}" data-evgo="${e.id}" title="${go ? 'Вы идёте — нажмите, чтобы отказаться' : 'Пойду'}">${go ? icon('check', 14, 3) : 'Пойду'}</button></div>`; }).join('');
-}
 function eventDialog() {
   const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0);
   const pad = (x) => String(x).padStart(2, '0');
@@ -2446,11 +2293,6 @@ function eventMenu(anchor, id) {
   if (e.by.id === S.me.id || myCan('events')) items.push('-', { label: 'Удалить событие', icon: 'trash', danger: true, fn: () => net.send({ t: 'event_del', id }) });
   openMenu(anchor, items, { head: `<div class="menu-head"><b>${esc(e.title)}</b><br>${esc(fmtWhen(e.ts))}${e.desc ? `<br>${esc(e.desc)}` : ''}<br>Идут: ${esc(names.join(', ') || 'пока никто')}</div>` });
 }
-document.addEventListener('click', (e) => {
-  if (e.target.closest?.('#add-ev')) return eventDialog();
-  const g = e.target.closest?.('[data-evgo]'); if (g) { net.send({ t: 'event_go', id: g.dataset.evgo }); return; }
-  const v = e.target.closest?.('[data-ev]'); if (v) eventMenu(v, v.dataset.ev);
-});
 // напоминания: «через 15 минут» и «начинается». Сервер шлёт их только тем, кто в эту минуту на связи,
 // поэтому телефон ставит их в будильник сам, а компьютер при подключении показывает пропущенное
 const evKey = (e, soon) => `${e.id}:${soon ? 1 : 0}`;
@@ -3415,14 +3257,6 @@ function updateOverlay(force) {
 }
 
 // ---------- кнопки голосовой панели: звуки, запись, просмотр ----------
-function vtoolsHtml() {
-  if (!S.voiceRoom) return '';
-  return `<div class="vtools">
-    <button type="button" class="vt" id="vt-sb" title="Звуковая панель">${icon('music', 15)}<span>Звуки</span></button>
-    <button type="button" class="vt${S.wt ? ' on' : ''}" id="vt-wt" title="Смотреть вместе: YouTube или видео из чата">${icon('tv', 15)}<span>Вместе</span></button>
-    ${MOBILE ? '' : `<button type="button" class="vt${S.rec2 ? ' rec-on' : ''}" id="vt-rec" title="${S.rec2 ? 'Остановить запись и сохранить' : 'Записать разговор в файл'}">${icon('rec', 13)}<span>${S.rec2 ? fmtDur(Math.floor((Date.now() - S.rec2.since) / 1000)) : 'Запись'}</span></button>`}
-  </div>${whisperBar()}`;
-}
 document.addEventListener('click', (e) => {
   const t = e.target.closest?.('#vt-sb, #vt-wt, #vt-rec'); if (!t) return;
   if (t.id === 'vt-sb') boardMenu(t);
@@ -3538,11 +3372,6 @@ document.addEventListener('click', (e) => {
 
 // ---------- события интерфейса ----------
 function wireStatic() {
-  document.addEventListener('click', (e) => {
-    if (e.target.closest('#h-search')) searchDialog();
-    else if (e.target.closest('#h-pins')) pinsDialog();
-    else if (e.target.closest('#h-fav')) { const r = room(S.sel); if (r?.dm && !r.group) toggleFav(r.with); }
-  });
   $('#people').oncontextmenu = (e) => {
     const p = e.target.closest('[data-dm]'); if (!p) return;
     e.preventDefault();
@@ -3555,19 +3384,9 @@ function wireStatic() {
       ...(srv === S.cfg.cur && modItems(u).length ? ['-', ...modItems(u)] : []),
     ]);
   };
-  $('#logo-mark').innerHTML = icon('wave', 12, 3);
-  $('#add-room').innerHTML = icon('plus', 16);
   $('#attach').innerHTML = icon('plus', 18);
   $('#send').innerHTML = icon('send', 18, 2.4);
-  $('#add-room').onclick = newRoomDialog;
-  $('#add-group').innerHTML = icon('userPlus', 16);
-  $('#add-group').onclick = () => groupDialog();
-  $('#srv-pick').onclick = serverMenu;
   $('#stage').addEventListener('click', stageAction);
-  if (MOBILE) {
-    $('#add-room').insertAdjacentHTML('beforebegin', `<button class="icon-btn" id="m-ppl2" type="button" title="Кто в сети">${icon('users', 18)}</button>`);
-    $('#m-ppl2').onclick = () => document.body.classList.add('m-people');
-  }
   $('#attach').onclick = (e) => openMenu(e.currentTarget, [
     { label: 'Файл или фото', icon: 'file', fn: () => $('#file-in').click() },
     { label: 'Опрос', icon: 'poll', fn: pollDialog },
@@ -3595,29 +3414,17 @@ function wireStatic() {
   };
   ta.onpaste = (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); addFiles(f); } };
 
-  $('#rooms').onclick = (e) => {
-    const j = e.target.closest('[data-join]'); if (j) { e.stopPropagation(); joinVoice(j.dataset.join); return; }
-    const mo = e.target.closest('[data-more]'); if (mo) { e.stopPropagation(); roomMenu(mo, room(mo.dataset.more)); return; }
-    const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room);
-  };
-  $('#dms').onclick = (e) => { const r = e.target.closest('[data-room]'); if (r) selectRoom(r.dataset.room); };
-  $('#dms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
   $('#people').onclick = (e) => {
     const p = e.target.closest('[data-dm]'); if (!p) return;
     const q = $('#p-q'); if (q.value) { q.value = ''; renderPeople(); }
     if (p.dataset.srv) switchServer(p.dataset.srv, () => openDm(p.dataset.dm)); else openDm(p.dataset.dm);
   };
-  if (MOBILE) document.addEventListener('click', (e) => { if (document.body.classList.contains('m-people') && !e.target.closest('#people, #m-ppl, #m-ppl2')) { e.stopPropagation(); document.body.classList.remove('m-people'); } }, true);
   $('#rec').innerHTML = icon('mic', 18);
   $('#rec').onclick = () => (S.rec ? stopRec(false) : startRec());
-  $('#rooms').ondblclick = (e) => { const r = e.target.closest('[data-room]'); if (r && !e.target.closest('button')) joinVoice(r.dataset.room); };
-  $('#rooms').oncontextmenu = (e) => { const r = e.target.closest('[data-room]'); if (r) { e.preventDefault(); roomMenu(r, room(r.dataset.room)); } };
-  $('#rooms').onkeydown = (e) => { const r = e.target.closest('[data-room]'); if (r && e.key === 'Enter') selectRoom(r.dataset.room); };
-  $('#stage').onclick = (e) => { if (e.target.closest('[data-rs], [data-focus], [data-camfs], [data-cc], [data-stbig], [data-watch]')) return; const t = e.target.closest('[data-tile]'); if (t) userPop(t, t.dataset.tile); };
-  $('#stage').onkeydown = (e) => { const t = e.target.closest('[data-tile]'); if (t && e.key === 'Enter') userPop(t, t.dataset.tile); };
 
   const feed = $('#feed');
   feed.onclick = (e) => {
+    const who = e.target.closest('[data-who]'); if (who) { if (who.dataset.who === S.me.id) statusMenu(who); else userPop(who, who.dataset.who); return; }
     const a = e.target.closest('a[data-ext]'); if (a) { e.preventDefault(); zv.openExternal(a.getAttribute('href')); return; }
     const img = e.target.closest('[data-img]'); if (img) return openLightbox(img.dataset.img, img.dataset.name);
     const dl = e.target.closest('[data-dl]'); if (dl) { zv.download(fileUrl(dl.dataset.dl, true), dl.dataset.name); toast(`Скачиваю «${dl.dataset.name}»…`); return; }
@@ -3654,7 +3461,7 @@ function wireStatic() {
 
   // перетаскивание файлов
   let dragDepth = 0;
-  const center = $('#center');
+  const center = $('#body');
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   center.ondragenter = (e) => { if (!hasFiles(e) || !canUse(room(S.sel))) return; e.preventDefault(); dragDepth++; $('#drop').hidden = false; };
   center.ondragover = (e) => { if (hasFiles(e)) e.preventDefault(); };
@@ -3669,8 +3476,9 @@ function wireStatic() {
     if (!$('#lightbox').hidden) return closeLightbox();
     if (!$('#menu').hidden) return closeMenu();
     if (modalClose) return closeModal();
+    view.esc();
   });
-  window.addEventListener('focus', () => { S.focused = true; if (S.sel && chat(S.sel).loaded) markRead(S.sel); });
+  window.addEventListener('focus', () => { S.focused = true; if (S.sel && chat(S.sel).loaded && view.chatOn()) markRead(S.sel); });
   window.addEventListener('blur', () => { S.focused = false; });
   window.addEventListener('online', () => net.reconnectNow());
   navigator.mediaDevices.addEventListener('devicechange', async () => {
@@ -3938,7 +3746,7 @@ async function runTest(T) {
   if (r) await selectRoom(r.id);
   if (T.msg && !T.showcase) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
-  if (T.search) setTimeout(() => { const q = $('#p-q'); q.value = T.search; renderPeople(); }, 4000);
+  if (T.search) setTimeout(() => { view.V.panel = true; view.render(); const q = $('#p-q'); q.value = T.search; renderPeople(); }, 4000);
   if (T.features === 'route') {
     // меняем общий путь связи посреди разговора и меряем самый долгий перерыв в приходе звука
     const R = S.testRoute = { steps: [], gapMs: 0, now: '' };
@@ -4054,7 +3862,7 @@ async function runTest(T) {
       const b = S.users.find((u) => u.id !== S.me.id);
       if (b && tid) { net.send({ t: 'role_set', id: b.id, role: 't:' + tid }); await sleep(400); net.send({ t: 'mod_voice', id: b.id, act: 'mute' }); }
       await sleep(900);
-      const tile = b && document.querySelector(`.tile[data-uid="${b.id}"]`);
+      const tile = b && document.querySelector(`#stage [data-uid="${b.id}"]`);
       if (tile) userPop(tile, b.id);
     }
   }
@@ -4176,21 +3984,16 @@ function srvUnread(e) {
   return n;
 }
 function srvIcon(e, size = 34) {
-  return `<span class="si" style="width:${size}px;height:${size}px;background:${esc(srvColor(e))}">${esc(U.initials(srvName(e)))}</span>`;
+  return `<span class="si" data-nt style="width:${size / 16}rem;height:${size / 16}rem;background:${esc(srvColor(e))}">${esc(U.initials(srvName(e)))}</span>`;
 }
-function renderServers() {
-  const el = $('#srv-pick');
-  const e = curEntry();
-  if (!el) return;
-  el.hidden = !e || S.onboarding;
-  if (!e) return;
-  const [cls, txt] = srvStatus(e);
-  const others = (S.cfg.servers || []).reduce((n, x) => n + srvUnread(x), 0);
-  el.innerHTML = `${srvIcon(e)}<span class="sp-t"><b>${esc(srvName(e))}</b><small><span class="dot ${cls}"></span>${esc(txt)}</small></span>
-    ${others ? `<span class="badge" title="Новые сообщения на других серверах">${others > 99 ? '99+' : others}</span>` : ''}<span class="sp-chev">${icon('chevron', 16)}</span>`;
-}
-function serverMenu() {
-  const anchor = $('#srv-pick');
+const renderServers = () => view?.soon();
+const srvHead = () => {
+  const e = curEntry(); if (!e || S.onboarding) return '';
+  const [cls, txt] = srvStatus(e), n = (S.cfg.servers || []).reduce((k, x) => k + srvUnread(x), 0);
+  return `${srvIcon(e, 26)}<b data-nt>${esc(srvName(e))}</b>${cls === 'ok' ? '' : `<span class="dot ${cls}" title="${esc(txt)}"></span>`}${n ? `<span class="nb" title="Новые сообщения на других серверах">${n > 99 ? '99+' : n}</span>` : ''}`;
+};
+function serverMenu(at) {
+  const anchor = at?.isConnected ? at : $('#srv-pick') || $('#tp');
   const rows = (S.cfg.servers || []).map((e) => {
     const cur = e.id === S.cfg.cur;
     const [cls, txt] = srvStatus(e);
@@ -4219,7 +4022,7 @@ function serverMenu() {
 }
 function serverItemMenu(e) {
   if (!e) return;
-  openMenu($('#srv-pick'), [
+  openMenu($('#srv-pick') || $('#tp'), [
     { label: 'Переименовать у себя', icon: 'edit', fn: () => dialog({
       title: 'Название сервера', text: `Видите только вы. Пусто — как назвал владелец${e.info?.name ? ` («${e.info.name}»)` : ''}`,
       field: { label: 'Название', value: e.name || '', max: 40, placeholder: e.info?.name || '' }, ok: 'Сохранить',
@@ -4257,7 +4060,7 @@ function switchServer(id, after) {
   S.chats.clear(); S.unread.clear(); S.typing.clear();
   S.rooms = []; S.users = []; S.dms = []; S.sel = null; S.readSent = {}; S.role = null; S.info = null; S.admin = null; S.replyTo = null;
   S.afterWelcome = after || null;
-  if (MOBILE) mobileView('list');
+  view.reset();
   start();
   renderAll(); renderFeed('bottom'); updateUnread();
 }
@@ -4269,7 +4072,8 @@ function startBg(e) {
   const lastRead = () => (e.st || {}).lastRead || {};
   n.on('status', () => renderServers());
   n.on('welcome', (m) => {
-    b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || [];
+    b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || []; b.filesKey = m.filesKey;
+    syncAv(m.av, e, n, n.base, m.filesKey);
     { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) n.send(st); }
     if (m.server) { e.info = { name: m.server.name, color: m.server.color }; saveServers(); }
     b.unread.clear();
@@ -4411,7 +4215,7 @@ function spark(vals, max, cls) {
   return `<svg class="spark ${cls}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path class="a" d="M0,${H} L${pts.join(' L')} L${W},${H}Z"/><path class="l" d="M${pts.join(' L')}"/></svg>`;
 }
 function meter(label, pct, main, sub, chart) {
-  const lv = pct >= 90 ? 'bad' : pct >= 70 ? 'mid' : 'ok';
+  const lv = pct >= 90 ? 'bad' : pct >= 70 ? 'busy' : 'ok';
   return `<div class="sys-card"><div class="sys-top"><span class="lbl">${label}</span><b class="${lv}">${main}</b></div>
     <div class="sys-bar"><i class="${lv}" style="width:${Math.min(100, Math.max(2, pct))}%"></i></div><small>${sub}</small>${chart || ''}</div>`;
 }
@@ -4654,6 +4458,8 @@ const EV_NAME = {
   join: 'вошёл', leave: 'вышел', bad_pass: 'неверная ссылка', id_taken: 'чужой профиль', banned: 'попытка входа заблокированного',
   kick: 'выгнан на 5 минут', ban: 'заблокирован', unban: 'разблокирован', role: 'новая роль', owner: 'вошёл по ссылке владельца',
   invite: 'новая общая ссылка', update: 'обновление сервера', route: 'сменил(а) путь связи', invite_new: 'создал(а) приглашение',
+  event: 'создал(а) событие', group: 'создал(а) группу', room_ban: 'доступ в комнату', voice_mute: 'микрофон участника', voice_kick: 'убран из разговора',
+  backup: 'резервная копия', clean: 'чистка файлов', disk: 'мало места на диске', sys: 'настройки сервера',
 };
 function renderAdmin() {
   const body = S.adminBody;
@@ -4803,11 +4609,11 @@ async function boot() {
       return true;
     }
     if (S.watch) { closeWatch(); return true; }
-    if (document.body.classList.contains('m-people')) { document.body.classList.remove('m-people'); return true; }
-    if (document.body.classList.contains('m-chat')) { mobileView('list'); return true; }
-    return false;
+    return view.back();
   });
   if (MOBILE) document.body.classList.add('mobile');
+  if (S.test?.ui) S.cfg.ui = { ...(S.cfg.ui || {}), ...S.test.ui };
+  view.reset(); view.render();
   const inv = S.test ? null : await zv.takeInvite();
   if (!S.cfg.profile || !curEntry()) { showWelcome(); renderTitle(); if (inv) acceptInvite(inv); return; }
   start();
@@ -4843,4 +4649,23 @@ function acceptInvite(code) {
   }
   addServerDialog(srv);
 }
+
+// ---------- вид ----------
+const allPeople = () => {
+  const out = [], add = (l, on, srv, seen) => { for (const u of l || []) if (u.id !== S.me.id && !seen.has(u.id)) { seen.add(u.id); out.push({ u: srvUser(u, srv), on, srv }); } };
+  let seen = new Set(); add(S.users, true, '', seen); add(S.members, false, '', seen);
+  for (const [id, b] of S.bg) { seen = new Set(); add(b.online, true, id, seen); add(b.members, false, id, seen); }
+  return out;
+};
+view = createView({
+  S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
+  openModal, closeModal, openMenu, openSettings, openLightbox, listDevices,
+  selectRoom, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
+  newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,
+  userPop, statusMenu, isFav, toggleFav, roleTag, canInvite, canManage, myCan, gameAuto, whisperBar, rcHostBar, renderPeople,
+  serverMenu, srvHead, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,
+  openPerson: (id, srv) => (srv && srv !== S.cfg.cur ? switchServer(srv, () => openDm(id)) : openDm(id)),
+  // чат снова на экране: он прочитан, лента внизу
+  shown: () => { const f = $('#feed'); f.scrollTop = f.scrollHeight; $('#jump').hidden = true; if (chat(S.sel).loaded) markRead(S.sel); renderComposer(); },
+});
 boot();

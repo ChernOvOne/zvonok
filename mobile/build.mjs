@@ -21,7 +21,7 @@ fs.copyFileSync(path.join(here, 'src/mobile.css'), path.join(www, 'mobile.css'))
 let html = fs.readFileSync(path.join(www, 'index.html'), 'utf8');
 const must = (a, b) => { if (!html.includes(a)) throw new Error('нет в index.html: ' + a); html = html.replace(a, b); };
 must('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">');
-must('<link rel="stylesheet" href="styles.css">', '<link rel="stylesheet" href="styles.css">\n<link rel="stylesheet" href="mobile.css">\n<script src="capacitor.js"></script>\n<script src="zv-android.js"></script>');
+must('<link rel="stylesheet" href="look.css">', '<link rel="stylesheet" href="look.css">\n<link rel="stylesheet" href="mobile.css">\n<script src="capacitor.js"></script>\n<script src="zv-android.js"></script>');
 must('<body>', '<body class="mobile">');
 fs.writeFileSync(path.join(www, 'index.html'), html);
 

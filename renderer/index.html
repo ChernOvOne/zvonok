@@ -5,65 +5,65 @@
 <title>Созвон</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; media-src 'self' https: http: blob: mediastream:; connect-src 'self' https: http: wss: ws:; font-src 'self'; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="look.css">
 </head>
 <body>
+<div class="mini" id="mini"></div>
+<!-- что показать в каждой части, решает js/view.js: пять расположений, разная ширина окна -->
 <div class="app" id="app">
-  <header class="titlebar">
-    <div class="logo"><span class="logo-mark" id="logo-mark"></span>Созвон</div>
-    <div class="srv" id="srv"></div>
-  </header>
-
-  <div class="main">
-    <aside class="side" aria-label="Комнаты">
-      <button class="srv-pick" id="srv-pick" type="button" aria-label="Сервер — нажмите, чтобы переключить" hidden></button>
-      <div class="side-head">
-        <span class="eyebrow">Комнаты</span>
-        <button class="icon-btn" id="add-room" type="button" title="Новая комната"></button>
-      </div>
-      <div class="side-scroll">
-        <div class="rooms" id="rooms"></div>
-        <div class="side-head dm-head"><span class="eyebrow">Личные сообщения</span><button class="icon-btn" id="add-group" type="button" title="Новая группа — чат и звонок на несколько человек"></button></div>
-        <div class="rooms" id="dms"></div>
-        <div class="events" id="events"></div>
-      </div>
-      <div class="vpanel" id="vpanel"></div>
-    </aside>
-
-    <section class="center" id="center">
-      <header class="chead" id="chead"></header>
-      <div class="stage" id="stage" hidden></div>
-      <div class="wt" id="wt" hidden></div>
-      <div class="screen-view" id="screen" hidden></div>
-      <div class="feed-wrap" id="feed-wrap">
-        <div class="feed" id="feed" aria-live="polite"></div>
-        <button class="jump" id="jump" type="button" hidden></button>
-        <div class="drop" id="drop" hidden><div><b>Отпустите, чтобы прикрепить</b>Файлы отправятся вместе с сообщением</div></div>
-      </div>
-      <div class="composer" id="composer">
-        <div class="typing" id="typing"></div>
-        <div class="edit-bar" id="edit-bar" hidden></div>
-        <div class="tray" id="tray" hidden></div>
-        <div class="input">
-          <button class="icon-btn" id="attach" type="button" title="Файл, опрос или событие"></button>
-          <textarea id="msg" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
-          <div class="recbar" id="recbar" hidden></div>
-          <button class="icon-btn" id="emo" type="button" title="Эмодзи и стикеры"></button>
-          <button class="icon-btn rec" id="rec" type="button" title="Записать голосовое"></button>
-          <button class="send" id="send" type="button" title="Отправить"></button>
+  <header class="tp" id="tp"></header>
+  <aside class="nav" aria-label="Комнаты и личные"><div id="navq"></div><div class="sc" id="navl"></div><div class="grip x" data-grip="nw" title="Потяните, чтобы изменить ширину"></div></aside>
+  <main class="sheet" id="sheet">
+    <header class="hd" id="chead"></header>
+    <div class="body" id="body">
+      <section class="talk" id="talk">
+        <div class="wt" id="wt" hidden></div>
+        <div class="screen-view" id="screen" hidden></div>
+        <div class="stage" id="stage" hidden></div>
+        <div class="grip y" data-grip="sh" title="Потяните, чтобы изменить высоту" hidden></div>
+      </section>
+      <section class="chat" id="chat">
+        <div id="wl"></div>
+        <div class="grip x" id="cgrip" data-grip="cw" title="Потяните, чтобы изменить ширину" hidden></div>
+        <div id="pinl"></div>
+        <div class="feed-wrap" id="feed-wrap">
+          <div class="feed sc" id="feed" aria-live="polite"></div>
+          <button class="jump" id="jump" type="button" hidden></button>
         </div>
-        <input type="file" id="file-in" multiple hidden>
-      </div>
-    </section>
-
-    <aside class="people" id="people" aria-label="Кто в сети"><label class="p-search"><input id="p-q" type="search" placeholder="Поиск по нику" autocomplete="off" spellcheck="false"></label><div id="people-list"></div></aside>
-  </div>
+        <div class="composer" id="composer">
+          <div class="typing" id="typing"></div>
+          <div class="cmp-in">
+            <div class="edit-bar" id="edit-bar" hidden></div>
+            <div class="tray" id="tray" hidden></div>
+            <div class="input">
+              <button class="icon-btn" id="attach" type="button" title="Файл, опрос или событие"></button>
+              <textarea id="msg" rows="1" maxlength="4000" aria-label="Сообщение"></textarea>
+              <div class="recbar" id="recbar" hidden></div>
+              <button class="icon-btn" id="emo" type="button" title="Эмодзи и стикеры"></button>
+              <button class="icon-btn rec" id="rec" type="button" title="Записать голосовое"></button>
+              <button class="send" id="send" type="button" title="Отправить"></button>
+            </div>
+          </div>
+          <input type="file" id="file-in" multiple hidden>
+        </div>
+      </section>
+      <div class="drop" id="drop" hidden><div><b>Отпустите, чтобы прикрепить</b>Файлы отправятся вместе с сообщением</div></div>
+    </div>
+    <div class="page" id="page" hidden></div>
+  </main>
+  <aside class="panel sc" id="people" aria-label="Кто в сети" hidden><label class="p-search"><input id="p-q" type="search" placeholder="Поиск по нику" autocomplete="off" spellcheck="false"></label><div id="people-list"></div><div id="pf" hidden></div></aside>
+  <div class="notes"><div class="srv-st" id="srv" role="status"></div><div id="notes"></div></div>
+  <footer class="dock" id="vpanel"></footer>
+  <nav class="tabs" id="tabs"></nav>
 </div>
 
 <div class="welcome" id="welcome" hidden></div>
+<div class="popv" id="popv" role="dialog" hidden></div>
 <div class="scrim" id="modal" hidden></div>
 <div class="menu" id="menu" hidden></div>
 <div class="lightbox" id="lightbox" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<input type="file" id="pic-in" accept="image/*" hidden>
 
 <script src="i18n/en.js"></script>
 <script src="i18n/de.js"></script>

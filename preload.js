@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('zv', {
   },
   showWindow: () => ipcRenderer.send('win:show'),
   setUnread: (n) => ipcRenderer.send('win:unread', n),
+  theme: (t) => ipcRenderer.send('win:theme', t),
   setInCall: (on) => ipcRenderer.send('win:incall', !!on),
   setAutostart: (v) => ipcRenderer.invoke('app:autostart', v),
   hotkeys: {

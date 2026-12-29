@@ -2,7 +2,7 @@
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
 # Два теста сразу: разные -Port и -Name. -RootA <папка> — первое окно из другой копии кода (проверка со старой версией).
-param([string]$Size = '', [string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group, [string]$Lang = '', [string]$Search = '', [string]$Features = '', [string]$MicFile = '', [string]$Audio = '', [string]$Scroll = '', [int]$Port = 8790, [string]$Name = 'zv-e2e', [string]$RootA = '')
+param([string]$Size = '', [string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group, [string]$Lang = '', [string]$Search = '', [string]$Features = '', [string]$MicFile = '', [string]$Audio = '', [string]$Scroll = '', [int]$Port = 8790, [string]$Name = 'zv-e2e', [string]$RootA = '', [switch]$Show, [string]$Ui = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP $Name
@@ -50,6 +50,8 @@ foreach ($u in @(@{ n = $nA; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Прив
   if ($Dialog -and $u.id -eq 'testAAAAAA01') { $t.dialog = $Dialog }
   if ($Features) { $t.features = $Features; $t.boss = ($u.id -eq $(if ($RootA) { 'testBBBBBB01' } else { 'testAAAAAA01' })) }
   if ($Size) { $t.size = @([int]($Size -split 'x')[0], [int]($Size -split 'x')[1]) }
+  if (-not $Show) { $t.pos = @(-4000, 100) } # окна за краем экрана, чтобы не мешать; показать — -Show
+  if ($Ui) { $t.ui = ($Ui | ConvertFrom-Json) } # вид: '{"view":"list","look":"day"}'
   if ($Features -eq 'ytclip') { $t.fakeMedia = $false }
   if ($Showcase) { $t.showcase = $(if ($u.id -eq 'testAAAAAA01') { 'a' } else { 'b' }) }
   if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
