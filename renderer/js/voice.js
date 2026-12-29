@@ -85,16 +85,19 @@ export class Voice {
     }
   }
 
-  _add(id) {
-    const pc = new RTCPeerConnection({
+  _rtcCfg() {
+    return {
       iceServers: this.ice, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require',
       iceTransportPolicy: this.relayOnly ? 'relay' : 'all',
-    });
+    };
+  }
+  _add(id) {
+    const pc = new RTCPeerConnection(this._rtcCfg());
     // инициатор — тот, у кого id меньше: встречных предложений не бывает
     const p = {
       id, pc, caller: this.myId < id, polite: this.myId > id, makingOffer: false, ignoreOffer: false, answerPending: false,
       chain: Promise.resolve(), audio: null, stream: null, boost: null,
-      state: 'connecting', rtt: null, relay: false, lossPct: 0, bytesIn: 0, since: performance.now(),
+      state: 'connecting', rtt: null, relay: false, relayOnly: this.relayOnly, lossPct: 0, bytesIn: 0, since: performance.now(),
     };
     this.peers.set(id, p);
     const dbg = (...a) => { if (this.debug) console.warn('[voice]', id, ...a); };
@@ -139,7 +142,11 @@ export class Voice {
       p.state = pc.connectionState;
       if (p.state === 'connected') {
         p.since = performance.now(); this._applyBitrate(p);
-        if (this.watching === id) this._signal(id, { watch: true });
+        if (this.watching === id) {
+          // соединение пересоздали — у трансляции новая дорожка, старая осталась бы чёрной
+          if (p.tx?.vid && this.watchTrack !== p.tx.vid.receiver.track) this.onRewatch?.(id, this.watch(id));
+          else this._signal(id, { watch: true });
+        }
         this._applyScreen(p);
         this._applyCam(p);
       }
@@ -168,6 +175,7 @@ export class Voice {
   _signal(to, data) {
     const ok = this.net.send({ t: 'signal', to, data });
     if (this.debug) console.warn('[voice]', to, 'отправил', data.description ? data.description.type : 'candidate', ok ? '' : '(НЕ ОТПРАВЛЕНО)');
+    return ok;
   }
 
   /** Входящий сигнал от участника. */
@@ -397,7 +405,8 @@ export class Voice {
     this.watching = id;
     this._signal(id, { watch: true });
     if (this.watchQ && this.watchQ !== 'auto') this._signal(id, { shareQ: this.watchQ });
-    const tracks = [p.tx.vid.receiver.track];
+    this.watchTrack = p.tx.vid.receiver.track;
+    const tracks = [this.watchTrack];
     const stream = new MediaStream(tracks);
     if (p.tx.sa) {
       this._stopWatchAudio();
@@ -471,10 +480,17 @@ export class Voice {
     return p.camStream;
   }
   /** Пересоздать все соединения (например, сменился способ связи). */
-  rebuild() {
-    for (const id of [...this.peers.keys()]) {
-      this._signal(id, { reset: true });
+  /** Сменить путь связи (напрямую / через сервер) посреди разговора.
+   *  Перезапуска ICE мало: движок держится за старое прямое соединение, пока оно живо, — пересоздаём.
+   *  everyone — путь сменился сразу у всех: начинает только инициатор, второй ждёт, иначе встречные сбросы порвут связь. */
+  reroute(everyone = false) {
+    const go = (id, p) => {
+      if (this.peers.get(id) !== p || p.relayOnly === this.relayOnly) return; // уже пересоздали
+      if (!this._signal(id, { reset: true })) return; // сервер недоступен — разговор важнее, сменим путь после возврата
       this._drop(id); this._add(id);
+    };
+    for (const [id, p] of [...this.peers]) {
+      if (everyone && !p.caller) setTimeout(() => go(id, p), 4000); else go(id, p);
     }
   }
 

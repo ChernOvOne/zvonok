@@ -12,7 +12,7 @@ const { WebSocketServer } = require('ws');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const VERSION = '0.10.3';
+const VERSION = '0.11.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -57,6 +57,8 @@ if (SET.membersRooms === undefined) SET.membersRooms = true;
 if (!Array.isArray(SET.events)) SET.events = [];
 if (SET.autoUpdate === undefined) SET.autoUpdate = true; // ночное автообновление до опубликованного выпуска
 if (!['all', 'mod', 'admin'].includes(SET.invitePerm)) SET.invitePerm = 'all';
+if (SET.route !== 'relay') SET.route = 'direct'; // как идёт связь у всех, кто не выбрал сам: напрямую или через сервер
+const HAS_TURN = !!(CFG.publicIp && CFG.turnSecret); // без ретранслятора «через сервер» оставило бы всех без связи
 if (SET.groupPass) CFG.groupPass = SET.groupPass;
 if (SET.maxFileMB) CFG.maxFile = SET.maxFileMB * 1048576;
 if (SET.fileDays) CFG.fileDays = SET.fileDays;
@@ -487,7 +489,7 @@ function leaveVoice(user) {
   }
 }
 function iceFor(uid) {
-  if (!CFG.publicIp || !CFG.turnSecret) return [{ urls: ['stun:stun.l.google.com:19302'] }];
+  if (!HAS_TURN) return [{ urls: ['stun:stun.l.google.com:19302'] }];
   const username = `${Math.floor(Date.now() / 1000) + 48 * 3600}:${uid}`;
   const credential = crypto.createHmac('sha1', CFG.turnSecret).update(username).digest('base64');
   return [
@@ -927,6 +929,7 @@ function handle(user, m, conn) {
       if (m.fileDays !== undefined) { SET.fileDays = Math.max(1, Math.min(3650, Math.round(+m.fileDays) || 30)); CFG.fileDays = SET.fileDays; }
       if (m.membersRooms !== undefined) SET.membersRooms = !!m.membersRooms;
       if (['all', 'mod', 'admin'].includes(m.invitePerm)) SET.invitePerm = m.invitePerm;
+      if (HAS_TURN && ['direct', 'relay'].includes(m.route) && m.route !== SET.route) { SET.route = m.route; ev('route', `${user.name} → ${m.route === 'relay' ? 'через сервер' : 'напрямую'}`); }
       saveSet();
       broadcast(serverInfo());
       return adminSend(user);
@@ -1138,7 +1141,7 @@ function handle(user, m, conn) {
 }
 
 const kicks = new Map(); // id -> до какого времени нельзя войти
-const serverInfo = () => ({ t: 'server_info', roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm });
+const serverInfo = () => ({ t: 'server_info', roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
 // одно подключение на человека снаружи, внутри — все его устройства
 function muxWs(user) {
   return {
@@ -1299,7 +1302,7 @@ async function adminSend(user) {
   send(user.ws, {
     t: 'admin', you: SET.roles[user.id] || null, perms: SET.roles[user.id] === 'owner' ? PERMS : permsOf(SET.roles[user.id]), version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
     ownerPass: !!SET.ownerPass,
-    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm },
+    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' },
     invites: can(user, 'settings') ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
     members, bans: can(user, 'ban') ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
     log: events.slice(-200).reverse().map((e) => (seeIp ? e : { ...e, ip: '' })),

@@ -11,6 +11,7 @@ if (process.env.ZV_USERDATA) app.setPath('userData', process.env.ZV_USERDATA);
 if (TEST && TEST.fakeMedia !== false) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  if (TEST.micFile) app.commandLine.appendSwitch('use-file-for-fake-audio-capture', TEST.micFile); // свой звук вместо писка: замер громкости
 }
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,CalculateNativeWinOcclusion');
 app.setAppUserModelId('ru.zvonok.app');

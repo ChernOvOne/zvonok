@@ -38,7 +38,7 @@ EOF
     printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/20auto-upgrades
     MSG="обновления безопасности выключены" ;;
   fw_on)
-    for r in 22/tcp 80/tcp 443/tcp 3478/tcp 3478/udp 49160:49400/udp; do ufw allow "$r" >/dev/null; done
+    for r in 22/tcp 80/tcp 443/tcp 3478/tcp 3478/udp 49160:50159/udp; do ufw allow "$r" >/dev/null; done
     ufw --force enable >/dev/null; MSG="файрвол включён" ;;
   sshkey_on)
     # без ключа не включаем: иначе владелец потеряет доступ к серверу

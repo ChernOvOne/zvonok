@@ -895,7 +895,7 @@ function renderVpanel() {
     const connected = peers.filter((p) => p.state === 'connected').length;
     let label = r?.dm ? 'Идёт звонок' : 'Голос подключён', wait = false;
     if (S.joining || (peers.length && !connected && !voice.netProblem())) { label = 'Подключение…'; wait = true; }
-    else if (net.state !== 'online' && connected) label = 'Голос идёт напрямую'; // сервер недоступен, но разговор жив
+    else if (net.state !== 'online' && connected) label = peers.some((p) => p.relay) ? 'Голос идёт через сервер' : 'Голос идёт напрямую'; // сервер недоступен, но разговор жив
     else if (voice.netProblem()) { label = 'Нет связи с участниками'; wait = true; }
     const rtt = voice.avgRtt();
     const sub = [r?.name, !peers.length && !S.joining ? 'вы одни' : rtt != null ? `${rtt} мс` : ''].filter(Boolean).join(' · ');
@@ -1590,6 +1590,23 @@ function userPop(anchor, id) {
 // ---------- настройки ----------
 let setTab = 'voice';
 let meterRaf = 0;
+// ---------- путь связи: личный выбор важнее общей настройки сервера ----------
+// личный route: 'direct' | 'relay'; всё остальное (в том числе прежнее 'auto') — «как на сервере»
+const myRoute = () => (['direct', 'relay'].includes(S.cfg.audio.route) ? S.cfg.audio.route : 'server');
+const wantRelay = () => {
+  if (S.test?.relay) return true;
+  if (S.info?.turn === false) return false; // на сервере нет ретранслятора — через него связи не будет
+  const r = myRoute();
+  return (r === 'server' ? S.info?.route : r) === 'relay';
+};
+/** Применить путь связи; если уже в разговоре — переключаем на ходу. Вернёт true, если путь сменился. */
+function applyRoute(everyone = false) {
+  const on = wantRelay();
+  if (on === voice.relayOnly) return false;
+  voice.relayOnly = on;
+  voice.reroute(everyone);
+  return true;
+}
 function updateAudio(patch) {
   S.cfg.audio = { ...S.cfg.audio, ...patch };
   zv.cfgSet({ audio: S.cfg.audio });
@@ -1658,6 +1675,7 @@ async function voiceTab(body) {
     </div>
     <div class="switches">
       <div class="sw"><div>Эхоподавление<small>Нужно, если слушаете через колонки. В наушниках можно выключить — звук станет чище</small></div>${tg('echo', a.echo)}</div>
+      <div class="sw"><div>Выравнивать громкость моего голоса<small>Тихий микрофон подтягивается к обычной громкости, слишком громкий — приглушается. Меняется плавно, голос не сжимает</small></div>${tg('alv', a.autoLevel !== false)}</div>
       <div class="sw"><div>Автоусиление микрофона<small>Выравнивает громкость, но сжимает динамику голоса. По умолчанию выключено</small></div>${tg('agc', a.agc)}</div>
       <div class="sw"><div>Звуки входа, выхода и сообщений</div>${tg('snd', a.sounds)}</div>
     </div>`;
@@ -1703,6 +1721,7 @@ async function voiceTab(body) {
   bindRange('out-vol', '%', (v) => updateAudio({ master: v / 100 }));
   bindTg('echo', (v) => updateAudio({ echo: v }));
   bindTg('agc', (v) => updateAudio({ agc: v }));
+  bindTg('alv', (v) => updateAudio({ autoLevel: v }));
   bindTg('snd', (v) => updateAudio({ sounds: v }));
   $('#test').onclick = async () => {
     if (mic.testEl) { mic.stopTest(); $('#test').innerHTML = `${icon('volume', 16)}Проверить микрофон`; return; }
@@ -1808,9 +1827,10 @@ function serverTab(body) {
   body.innerHTML = `<h2>Сервер и приглашение</h2>
     <div class="kv"><span>Сервер</span><span>${esc(s.host)}:${s.port}</span><span>Состояние</span><span>${esc($('#srv').textContent)}</span><span>Задержка</span><span>${net.rtt != null ? net.rtt + ' мс' : '—'}</span></div>
     <div class="group"><span class="lbl">Как соединяться с собеседниками</span>
-      <div class="seg two" id="route">
-        <button type="button" data-v="auto" class="${S.cfg.audio.route !== 'relay' ? 'sel' : ''}"><b>Авто</b><small>Напрямую, а если не выходит — через сервер. Самая маленькая задержка</small></button>
-        <button type="button" data-v="relay" class="${S.cfg.audio.route === 'relay' ? 'sel' : ''}"><b>Всегда через сервер</b><small>Стабильнее в мобильных и строгих сетях, ваш IP не виден собеседникам. Тратит трафик сервера</small></button>
+      <div class="seg three" id="route">
+        <button type="button" data-v="server" class="${myRoute() === 'server' ? 'sel' : ''}"><b>Как на сервере</b><small>${S.info?.route === 'relay' ? 'Сейчас для всех выбрано «Через сервер»' : 'Сейчас для всех выбрано «Напрямую»'}</small></button>
+        <button type="button" data-v="direct" class="${myRoute() === 'direct' ? 'sel' : ''}"><b>Напрямую</b><small>А если не выходит — через сервер. Самая маленькая задержка</small></button>
+        ${S.info?.turn === false ? '' : `<button type="button" data-v="relay" class="${myRoute() === 'relay' ? 'sel' : ''}"><b>Всегда через сервер</b><small>Стабильнее в мобильных и строгих сетях, ваш IP не виден собеседникам. Тратит трафик сервера</small></button>`}
       </div>
       <span class="hint">Касается голоса и трансляции экрана. Сейчас ${(() => { const ps = [...voice.peers.values()].filter((p) => p.state === 'connected'); return ps.length ? `через сервер: ${ps.filter((p) => p.relay).length} из ${ps.length}` : 'вы ни с кем не соединены'; })()}</span></div>
     <div class="group"><span class="lbl">Пригласить</span>
@@ -1833,8 +1853,7 @@ function serverTab(body) {
     const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
     for (const x of $('#route').children) x.classList.toggle('sel', x === b);
     updateAudio({ route: b.dataset.v });
-    voice.relayOnly = b.dataset.v === 'relay';
-    if (voice.room) { voice.rebuild(); toast('Переподключаю голос…'); } else toast('Сохранено', 'ok');
+    toast(applyRoute() && voice.peers.size ? 'Меняю путь связи — звук пропадёт на мгновение' : 'Сохранено', 'ok');
   };
   const cs = $('#code-show'); if (cs) cs.onclick = (e) => { $('#code').textContent = U.inviteLink(s.code); e.target.remove(); };
   const cc = $('#code-copy'); if (cc) cc.onclick = () => { zv.copy(U.inviteLink(s.code)); toast('Общая ссылка скопирована', 'ok'); };
@@ -2009,6 +2028,7 @@ net.on('welcome', (m) => {
   finishWelcome(true);
   if (wasOnboarding) for (const x of S.cfg.servers || []) if (x.id !== S.cfg.cur) startBg(x);
   S.role = m.role || null; S.info = m.server || null;
+  voice.relayOnly = wantRelay(); // до первых соединений; уже живые переключим, когда все вернутся в комнату
   if (m.openRoom) S.cfg.lastRoom = m.openRoom; // пришли по приглашению в комнату — сразу в неё
   const ce = curEntry();
   if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
@@ -2031,7 +2051,7 @@ net.on('welcome', (m) => {
   if (m.openRoom && room(m.openRoom)) S.sel = m.openRoom;
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
   if (S.voiceRoom) {
-    voice.graceUntil = Date.now() + 25000; clearTimeout(S.graceT); S.graceT = setTimeout(() => voice.sync(S.users), 26000);
+    voice.graceUntil = Date.now() + 25000; clearTimeout(S.graceT); S.graceT = setTimeout(() => { voice.sync(S.users); voice.reroute(true); }, 26000);
     if (canUse(room(S.voiceRoom))) { net.send({ t: 'join_voice', room: S.voiceRoom, muted: S.muted, deaf: S.deaf }); sendState(); }
     else leaveVoice(true);
   }
@@ -2045,6 +2065,7 @@ net.on('welcome', (m) => {
 });
 net.on('server_info', (m) => {
   S.info = m; S.maxFile = m.maxFile;
+  if (applyRoute(true) && voice.peers.size) toast(voice.relayOnly ? 'Связь теперь идёт через сервер' : 'Связь теперь идёт напрямую');
   const e = curEntry(); if (e) { e.info = { name: m.name, color: m.color }; saveServers(); }
   renderServers();
   renderAdmin(); // права и должности могли поменяться
@@ -2825,6 +2846,10 @@ function rcAsk(uid) {
   toast(`Ждём, когда ${rcName(uid)} разрешит управление…`, 'info', null, 8000);
   clearTimeout(S.rcPendingT); S.rcPendingT = setTimeout(() => { if (S.rcPending === uid) { S.rcPending = null; toast(`${rcName(uid)} не ответил(а)`, 'warn'); } }, 45000);
 }
+voice.onRewatch = (id, stream) => {
+  const v = $('#scr-video');
+  if (S.watch === id && v && stream) { v.srcObject = stream; v.play().catch(() => {}); }
+};
 voice.onRc = (from, m) => {
   if (!m || typeof m !== 'object') return;
   // мы — тот, кем управляют
@@ -3680,7 +3705,7 @@ async function openSharePicker() {
     <div class="sp-grid" id="sp-grid"></div>
     <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).filter(([, v]) => !v.hidden).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
     <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Созвона в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Созвона — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
-    <span class="hint">${S.cfg.audio.route === 'relay' ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
+    <span class="hint">${voice.relayOnly ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
     <div class="dlg-btns"><button type="button" class="btn" id="sp-cancel">Отмена</button><button type="button" class="btn primary" id="sp-go" disabled>${icon('screen', 16)}Начать трансляцию</button></div>
   </div>`);
   const grid = () => {
@@ -3914,6 +3939,31 @@ async function runTest(T) {
   if (T.msg && !T.showcase) net.send({ t: 'msg', room: S.sel, text: T.msg });
   if (T.join && r) await joinVoice(r.id);
   if (T.search) setTimeout(() => { const q = $('#p-q'); q.value = T.search; renderPeople(); }, 4000);
+  if (T.features === 'route') {
+    // меняем общий путь связи посреди разговора и меряем самый долгий перерыв в приходе звука
+    const R = S.testRoute = { steps: [], gapMs: 0, now: '' };
+    let last = -1, lastT = 0;
+    setInterval(async () => {
+      const p = [...voice.peers.values()][0]; if (!p || p.state !== 'connected') return;
+      const st = await p.pc.getStats(); let pair = null, inb = null;
+      st.forEach((x) => { if (x.type === 'transport' && x.selectedCandidatePairId) pair = st.get(x.selectedCandidatePairId); if (x.type === 'inbound-rtp' && x.kind === 'audio' && (x.mid == null || x.mid === '0')) inb = x; });
+      R.now = pair ? `${st.get(pair.localCandidateId)?.candidateType}/${st.get(pair.remoteCandidateId)?.candidateType}` : '—';
+      const t = performance.now();
+      if (inb && inb.packetsReceived !== last) { if (last >= 0) R.gapMs = Math.max(R.gapMs, Math.round(t - lastT)); last = inb.packetsReceived; lastT = t; }
+      R.lost = inb?.packetsLost; R.got = inb?.packetsReceived;
+    }, 50);
+    const mark = (n) => { const p = [...voice.peers.values()][0]; R.steps.push({ n, pair: R.now, relayOnly: voice.relayOnly, state: p?.state, gapMs: R.gapMs, got: R.got, lost: R.lost, server: S.info?.route }); R.gapMs = 0; };
+    (async () => {
+      const boss = !!T.boss;
+      await sleep(7000); mark('до');
+      if (boss) net.send({ t: 'admin_set', route: 'relay' });
+      await sleep(7000); mark('через сервер');
+      if (boss) net.send({ t: 'admin_set', route: 'direct' });
+      await sleep(7000); mark('напрямую');
+      if (T.id === 'testBBBBBB01') { updateAudio({ route: 'relay' }); applyRoute(); }
+      await sleep(6000); mark('Петя сам выбрал сервер');
+    })();
+  }
   if (T.showcase && r) {
     if (T.showcase === 'a') {
       for (const t of ({ en: ['Call tonight at 9 pm, who’s in?', 'I’m in, just grabbing food 🍜', 'Posted the replay from last match, check it out 🔥'], de: ['Heute um 21 Uhr Call, wer ist dabei?', 'Bin dabei, esse nur noch kurz 🍜', 'Hab die Aufnahme vom letzten Match hochgeladen 🔥'] }[globalThis.ZV_LANG?.lang] || ['Вечером созвон в 21:00, кто с нами?', 'Я буду, только поем 🍜', 'Скинул запись прошлой катки, гляньте 🔥'])) { net.send({ t: 'msg', room: S.sel, text: t }); await sleep(250); }
@@ -4049,13 +4099,31 @@ async function runTest(T) {
       if (u) openWatch(u.id);
     }
   }
+  if (T.audio) updateAudio(T.audio);
+  // замер уровней звука по всей цепочке: с устройства, после обработки, на отправке, на приёме
+  const LV = { raw: -140, sent: -140, src: -140, in: {}, el: {} };
+  const lvDb = (x) => Math.round(20 * Math.log10(Math.max(1e-7, x)) * 10) / 10;
+  const lvTimer = setInterval(async () => {
+    LV.raw = Math.max(LV.raw, Math.round(mic.rawLevel * 10) / 10); LV.sent = Math.max(LV.sent, Math.round(mic.sent * 10) / 10); LV.auto = Math.round(mic.autoDb * 10) / 10;
+    for (const p of voice.peers.values()) {
+      try {
+        const st = await p.pc.getStats();
+        st.forEach((r) => {
+          if (r.type === 'media-source' && r.kind === 'audio' && r.audioLevel != null) LV.src = Math.max(LV.src, lvDb(r.audioLevel));
+          if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.audioLevel != null) LV.in[p.id] = Math.max(LV.in[p.id] ?? -140, lvDb(r.audioLevel));
+        });
+      } catch { /* соединение закрылось */ }
+      LV.el[p.id] = { vol: p.audio?.volume, muted: p.audio?.muted, boost: !!p.boost, master: voice.master };
+    }
+  }, 150);
   await sleep(T.duration || 12000);
+  clearInterval(lvTimer);
   if (T.second && !S.cfg.servers.some((e) => e.srv.port === U.parseInvite(T.second).port)) {
     // второй сервер в списке (фоном), затем возвращаемся
     const e2 = newEntry(U.parseInvite(T.second), 'Второй');
     S.cfg.servers.push(e2); saveServers(); startBg(e2); await sleep(2500);
   }
-  if (T.settings) { openSettings(T.settings); await sleep(1500); }
+  if (T.settings) { openSettings(T.settings); await sleep(1500); if (T.scroll) { document.querySelector(T.scroll)?.scrollIntoView({ block: 'center' }); await sleep(300); } }
   if (T.settings && T.features === 'roles') {
     net.send({ t: 'title_set', name: 'Стример', color: '#f2c14e', lvl: 0 }); await sleep(300);
     net.send({ t: 'title_set', name: 'Ветеран', color: '#c89bff', lvl: 1 }); await sleep(1200);
@@ -4079,6 +4147,7 @@ async function runTest(T) {
     me: S.me.name, net: net.state, rooms: S.rooms.map((x) => x.name), users: S.users.map((u) => u.name),
     voiceRoom: S.voiceRoom, peers, speakingSeen: [...S.speakingSeen], micProblem: mic.problem,
     cams: [...S.camEls].map(([id, v]) => `${user(id)?.name}: ${v.videoWidth}×${v.videoHeight}`), camOn: !!S.cam,
+    route: S.testRoute, srvRoute: S.info?.route, turn: S.info?.turn, levels: LV, micOpts: { gain: mic.opts.gain, ns: mic.opts.ns, echo: mic.opts.echo, agc: mic.opts.agc, autoLevel: mic.opts.autoLevel },
     micLevel: Math.round(mic.level), micOpen: mic.open, sharing: !!S.share, watchers: voice.watchers(),
     dms: S.dms.map((d) => ({ with: d.with.name, unread: S.unread.get(d.id) || 0, msgs: chat(d.id).list.map((m) => (m.voice ? `голосовое ${m.voice.dur}с` : m.text)) })),
     watch: S.watch ? { info: voice.peers.get(S.watch)?.screenInfo, frames: voice.peers.get(S.watch)?.framesIn, w: $('#scr-video')?.videoWidth, h: $('#scr-video')?.videoHeight } : null, chat: chat(S.sel).list.map((m) => `${m.author.name}: ${m.text}`).slice(-5),
@@ -4476,7 +4545,7 @@ const FAQ = [
     <p><b>«Профиль занят»</b> — этот аккаунт уже есть на сервере с другим секретом. Подключите устройство через «Профиль → Подключить телефон» с того, где вы уже вошли.</p>`],
   ['Плохо слышно или эхо', `<p>«Настройки → Голос и звук»: выберите микрофон, нажмите «Проверить» и послушайте себя. От шума клавиатуры и вентилятора помогает режим шумоподавления «Нейросеть». Эхо обычно из-за колонок — наденьте наушники.</p>
     <p>Громкость каждого собеседника — нажмите на его карточку в комнате, до 300%.</p>
-    <p>Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер».</p>`],
+    <p>Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер». Владелец может включить это сразу для всех: «Управление сервером → Как идёт связь у всех по умолчанию».</p>`],
   ['Видео и звонки', `<p>Личный звонок — кнопка «Позвонить» в чате с человеком. Своя камера показывается окошком в углу: его можно перетащить, щелчок меняет вас местами. Кнопка со стрелками разворачивает звонок на всё окно.</p>
     <p>В голосовых комнатах камеры можно перетаскивать, тянуть за уголок, чтобы сделать больше, и «Крупно» — один человек на всю ширину.</p>`],
   ['Обновления', `<p>На компьютере Созвон обновляется сам — если вы разговариваете, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
@@ -4584,7 +4653,7 @@ const EV_NAME = {
   bad_owner_pass: 'неверный пароль владельца', owner_pass: 'сменён пароль владельца',
   join: 'вошёл', leave: 'вышел', bad_pass: 'неверная ссылка', id_taken: 'чужой профиль', banned: 'попытка входа заблокированного',
   kick: 'выгнан на 5 минут', ban: 'заблокирован', unban: 'разблокирован', role: 'новая роль', owner: 'вошёл по ссылке владельца',
-  invite: 'новая общая ссылка', update: 'обновление сервера', invite_new: 'создал(а) приглашение',
+  invite: 'новая общая ссылка', update: 'обновление сервера', route: 'сменил(а) путь связи', invite_new: 'создал(а) приглашение',
 };
 function renderAdmin() {
   const body = S.adminBody;
@@ -4600,6 +4669,13 @@ function renderAdmin() {
         <label class="field"><span class="lbl">Хранить файлы, дней</span><input class="txt" id="ad-days" type="number" min="1" max="3650" value="${st.fileDays}"></label></div>
       <div class="switches"><div class="sw"><div>Участники могут создавать комнаты<small>Если выключить — только модераторы и выше</small></div>${tg('ad-rooms', st.membersRooms)}</div></div>
       <div class="field"><span class="lbl">Кто может приглашать</span><div class="seg2" id="ad-invp">${[['all', 'Все'], ['mod', 'Модераторы и выше'], ['admin', 'Только админы']].map(([v, t]) => `<button type="button" data-v="${v}" class="${st.invitePerm === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
+      ${st.route ? `<div class="field"><span class="lbl">Как идёт связь у всех по умолчанию</span>
+        ${st.turn ? `<div class="seg two" id="ad-route">
+          <button type="button" data-v="direct" class="${st.route === 'direct' ? 'sel' : ''}"><b>Напрямую</b><small>Меньше задержка, сервер почти не нагружен. Кому напрямую не удаётся, тот сам переходит на сервер</small></button>
+          <button type="button" data-v="relay" class="${st.route === 'relay' ? 'sel' : ''}"><b>Через сервер</b><small>Стабильнее в строгих сетях, IP участников скрыты друг от друга. Голос и трансляции тратят трафик сервера</small></button>
+        </div>
+        <span class="hint">Действует сразу: если идёт разговор, звук пропадёт на мгновение. Кто выбрал путь сам в «Сервер и приглашение», у того останется свой.</span>`
+        : '<span class="hint">На этом сервере нет ретранслятора, поэтому связь идёт только напрямую. Поставьте сервер установщиком Созвона — он настроит ретранслятор сам.</span>'}</div>` : ''}
       <div><button type="button" class="btn primary" id="ad-save">Сохранить</button></div></div>
     <div class="group"><span class="lbl">Ссылка-приглашение</span>
       <span class="hint">Если ссылка попала не к тем людям — сделайте новую. Кто сейчас в сети, получит её автоматически, старая перестанет работать.</span>
@@ -4627,13 +4703,15 @@ function renderAdmin() {
   if (ac) ac.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of ac.children) x.classList.toggle('sel', x === b); };
   const ip = $('#ad-invp', body);
   if (ip) ip.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; for (const x of ip.children) x.classList.toggle('sel', x === b); };
+  const rt = $('#ad-route', body);
+  if (rt) rt.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; for (const x of rt.children) x.classList.toggle('sel', x === b); };
   const au = $('#ad-auto', body);
   if (au) au.onclick = () => { const on = au.getAttribute('aria-checked') !== 'true'; au.setAttribute('aria-checked', String(on)); net.send({ t: 'auto_update', on }); };
   const tgr = $('#ad-rooms', body);
   if (tgr) tgr.onclick = () => tgr.setAttribute('aria-checked', String(tgr.getAttribute('aria-checked') !== 'true'));
   const sv = $('#ad-save', body);
   if (sv) sv.onclick = () => {
-    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', invitePerm: $('#ad-invp .sel')?.dataset.v });
+    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', invitePerm: $('#ad-invp .sel')?.dataset.v, route: $('#ad-route .sel')?.dataset.v });
     toast('Настройки сервера сохранены', 'ok');
   };
   const inv = $('#ad-inv', body);
@@ -4691,7 +4769,7 @@ async function boot() {
   S.test = await zv.test.cfg();
   S.cfg.audio = { ...AUDIO_DEFAULTS, ...(S.cfg.audio || {}) };
   S.cfg.lastRead = S.cfg.lastRead || {};
-  voice.relayOnly = !!S.test?.relay || S.cfg.audio.route === 'relay';
+  voice.relayOnly = wantRelay();
   if (S.test) voice.debug = true;
   if (S.test?.audio) S.cfg.audio = { ...S.cfg.audio, ...S.test.audio };
   await mic.setOpts(S.cfg.audio);

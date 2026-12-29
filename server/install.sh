@@ -140,13 +140,13 @@ cat > /etc/turnserver.conf <<EOF
 listening-port=3478
 external-ip=$IP
 min-port=49160
-max-port=49400
+max-port=50159
 fingerprint
 use-auth-secret
 static-auth-secret=$ZV_TURN_SECRET
 realm=zvonok
-total-quota=60
-user-quota=12
+total-quota=900
+user-quota=160
 stale-nonce=600
 no-tls
 no-dtls
@@ -177,7 +177,7 @@ sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn 2
 # файрвол: SSH, приложение, ретранслятор
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null
-for r in 22/tcp 80/tcp 443/tcp 3478/tcp 3478/udp 49160:49400/udp; do ufw allow "$r" >/dev/null; done
+for r in 22/tcp 80/tcp 443/tcp 3478/tcp 3478/udp 49160:50159/udp; do ufw allow "$r" >/dev/null; done
 ufw --force enable >/dev/null
 
 # настоящий сертификат для имени IP.sslip.io — нужен Android-версии (порт 80 только для проверки Let's Encrypt)

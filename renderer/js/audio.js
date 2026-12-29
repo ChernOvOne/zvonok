@@ -1,17 +1,19 @@
-// Микрофон: устройство → моно → шумодав → громкость → мягкий ограничитель пиков → шумовой порог → отправка.
-// Компрессора нет: динамика голоса сохраняется. Микрофон открыт, только пока он кому-то нужен (голос или настройки).
+// Микрофон: устройство → моно → шумодав → громкость и выравнивание → мягкий ограничитель пиков → шумовой порог → отправка.
+// Выравнивание медленное (секунды): тихий микрофон подтягивается к обычной громкости, динамика внутри фразы сохраняется. Микрофон открыт, только пока он кому-то нужен (голос или настройки).
 import { SpeexWorkletNode, RnnoiseWorkletNode, GtcrnWorkletNode, loadSpeex, loadRnnoise, loadGtcrn } from '../vendor/ns/index.js';
 
 export const AUDIO_DEFAULTS = {
   inputId: 'default', outputId: 'default',
   gain: 1, master: 1,
   mode: 'vad', threshold: -52,
-  ns: 'rnnoise', echo: true, agc: false,
+  ns: 'rnnoise', echo: true, agc: false, autoLevel: true,
   bitrate: 96, sounds: true, pttRelease: 200,
 };
 
 const ANDROID = /Android/i.test(navigator.userAgent);
 const NS_BASE = new URL('../vendor/ns/', import.meta.url).href;
+// выравнивание громкости голоса: громкие места речи приводятся к AUTO_TARGET дБ
+const AUTO_TARGET = -15, AUTO_MAX = 24, AUTO_MIN = -10;
 
 // линейно до 0.89 (−1 дБ), выше — плавное скругление: обычную речь не трогает, срезает только клиппинг
 function softClipCurve() {
@@ -41,6 +43,10 @@ export class Mic {
     this.silentSince = 0;
     this.problem = null;
     this.loaded = {};
+    this.autoDb = 0;        // текущее автоусиление, дБ
+    this.speechDb = null;   // уровень громких мест речи до автоусиления
+    this.autoVoiced = 0;    // сколько кадров речи уже услышали (в начале подстраиваемся быстро)
+    this.sent = -100;       // дБ того, что уходит собеседникам
   }
   on(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, new Set()); this.listeners.get(t).add(fn); }
   emit(t, d) { for (const fn of this.listeners.get(t) || []) fn(d); }
@@ -51,6 +57,7 @@ export class Mic {
     this.mono = ctx.createGain();
     this.mono.channelCount = 1; this.mono.channelCountMode = 'explicit'; this.mono.channelInterpretation = 'speakers';
     this.rawAn = ctx.createAnalyser(); this.rawAn.fftSize = 1024;
+    this.preAn = ctx.createAnalyser(); this.preAn.fftSize = 1024;   // голос после шумодава, до громкости
     this.inGain = ctx.createGain(); this.inGain.gain.value = this.opts.gain;
     this.clip = ctx.createWaveShaper(); this.clip.curve = softClipCurve(); this.clip.oversample = '2x';
     this.an = ctx.createAnalyser(); this.an.fftSize = 1024;
@@ -104,6 +111,7 @@ export class Mic {
     this.source = this.ctx.createMediaStreamSource(stream);
     this.source.connect(this.mono);
     this.silentSince = 0;
+    this.speechDb = null; this.autoVoiced = 0;   // другое устройство — уровень меряем заново
     this._setProblem(null);
     await this._wireNs();
   }
@@ -121,6 +129,8 @@ export class Mic {
     }
     this.mono.connect(this.nsNode || this.inGain);
     if (this.nsNode) this.nsNode.connect(this.inGain);
+    try { this.preSrc?.disconnect(this.preAn); } catch { /* */ }
+    this.preSrc = this.nsNode || this.mono; this.preSrc.connect(this.preAn);
   }
   async _makeNs(kind) {
     if (!this.loaded[kind]) {
@@ -138,13 +148,19 @@ export class Mic {
   async setOpts(patch) {
     const prev = this.opts;
     this.opts = { ...prev, ...patch };
-    if (this.inGain) this.inGain.gain.setTargetAtTime(this.opts.gain, this.ctx.currentTime, 0.02);
+    if (this.inGain) this._applyGain();
     const reopen = ['inputId', 'echo', 'agc'].some((k) => k in patch && patch[k] !== prev[k]);
     if (this.users.size && reopen) { try { await this._openDevice(); } catch { /* статус уже выставлен */ } }
     else if (this.stream && 'ns' in patch && patch.ns !== prev.ns) await this._wireNs();
     if (this.testEl && 'outputId' in patch) this.testEl.setSinkId?.(this.opts.outputId === 'default' ? '' : this.opts.outputId)?.catch(() => {});
   }
 
+  _applyGain() {
+    const g = this.opts.gain * 10 ** ((this.opts.autoLevel ? this.autoDb : 0) / 20);
+    if (Math.abs(g - (this._g ?? -1)) < 1e-3) return;
+    this._g = g;
+    this.inGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.03);
+  }
   setMuted(m) { this.muted = m; }
   setPtt(down) {
     this.pttDown = down;
@@ -161,9 +177,11 @@ export class Mic {
   _tick() {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = performance.now();
-    const db = this._db(this.an);
+    const out = this._db(this.an);
     const raw = this._db(this.rawAn);
-    this.level = db; this.rawLevel = raw;
+    // уровень голоса с ручной громкостью, но без автовыравнивания: по нему работают порог и шкала в настройках
+    const db = this._db(this.preAn) + 20 * Math.log10(Math.max(1e-4, this.opts.gain));
+    this.level = db; this.rawLevel = raw; this.sent = out;
 
     // проблема: с устройства идёт цифровая тишина (выключен в Windows, отошёл кабель)
     if (this.stream) {
@@ -187,6 +205,18 @@ export class Mic {
       this.gate.gain.setTargetAtTime(open ? 1 : 0, this.ctx.currentTime, open ? 0.004 : 0.06);
     }
     const voiced = open && db > Math.max(this.opts.threshold, -60);
+    // выравнивание: следим за громкими местами речи и медленно подводим их к целевому уровню
+    if (this.opts.autoLevel) {
+      if (voiced) {
+        this.speechDb = this.speechDb == null ? db : this.speechDb + (db - this.speechDb) * (db > this.speechDb ? 0.3 : 0.015);
+        this.autoVoiced++;
+      }
+      const want = this.speechDb == null ? 0 : Math.min(AUTO_MAX, Math.max(AUTO_MIN, AUTO_TARGET - this.speechDb));
+      // первые секунды речи подстраиваемся быстро, дальше — вверх 3 дБ/с, вниз 20 дБ/с
+      const step = this.autoVoiced < 75 ? 0.5 : want > this.autoDb ? 0.06 : 0.4;
+      this.autoDb += Math.max(-step, Math.min(step, want - this.autoDb));
+    } else this.autoDb = 0;
+    this._applyGain();
     if (voiced) this.lastSpeak = now;
     const speaking = open && now - this.lastSpeak < 250;
     if (speaking !== this.speaking) { this.speaking = speaking; this.emit('speaking', speaking); }

@@ -1,14 +1,15 @@
 ﻿# Сквозной тест: локальный сервер + два окна приложения с виртуальными микрофонами.
 #   powershell -File tools/e2e.ps1 [-Invite <код>] [-Relay] [-Seconds 16]
 # Без -Invite поднимает локальный сервер без TLS. Отчёты и скриншоты — в $env:TEMP\zv-e2e.
-param([string]$Size = '', [string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group, [string]$Lang = '', [string]$Search = '', [string]$Features = '')
+# Два теста сразу: разные -Port и -Name. -RootA <папка> — первое окно из другой копии кода (проверка со старой версией).
+param([string]$Size = '', [string]$Invite = '', [switch]$Relay, [int]$Seconds = 16, [string]$Settings = '', [string]$Exe = '', [string]$Share = '', [switch]$Dm, [switch]$Call, [switch]$Video, [string]$CallTo = '', [switch]$Multi, [switch]$Owner, [switch]$SrvMenu, [string]$Dialog = '', [switch]$Showcase, [switch]$Group, [string]$Lang = '', [string]$Search = '', [string]$Features = '', [string]$MicFile = '', [string]$Audio = '', [string]$Scroll = '', [int]$Port = 8790, [string]$Name = 'zv-e2e', [string]$RootA = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $env:TEMP 'zv-e2e'
+$out = Join-Path $env:TEMP $Name
 Remove-Item $out -Recurse -Force -EA 0; New-Item -ItemType Directory $out -Force | Out-Null
 $srv = $null
 if (-not $Invite) {
-  $env:ZV_PORT = '8790'; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"; $env:ZV_OWNER_KEY = 'owner-key-test-123456'
+  $env:ZV_PORT = "$Port"; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"; $env:ZV_OWNER_KEY = 'owner-key-test-123456'
   $srv = Start-Process node -ArgumentList "`"$root\server\server.js`"" -PassThru -NoNewWindow -RedirectStandardOutput "$out\server.log" -RedirectStandardError "$out\server.err"
   if ($Multi) {
     $env:ZV_PORT = '8792'; $env:ZV_DATA = "$out\data2"; $env:ZV_GROUP_PASS = 'test-pass-456'
@@ -17,7 +18,7 @@ if (-not $Invite) {
     $Second = 'ZV1.' + ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j2)).TrimEnd('=').Replace('+', '-').Replace('/', '_'))
   }
   Start-Sleep 1.5
-  $json = if ($Owner) { '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123","a":"owner-key-test-123456"}' } else { '{"h":"127.0.0.1","p":8790,"s":0,"f":"","k":"test-pass-123"}' }
+  $json = if ($Owner) { '{"h":"127.0.0.1","p":' + $Port + ',"s":0,"f":"","k":"test-pass-123","a":"owner-key-test-123456"}' } else { '{"h":"127.0.0.1","p":' + $Port + ',"s":0,"f":"","k":"test-pass-123"}' }
   $Invite = 'ZV1.' + ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)).TrimEnd('=').Replace('+', '-').Replace('/', '_'))
 }
 $electron = if ($Exe) { $Exe } else { Join-Path $root 'node_modules\electron\dist\electron.exe' }
@@ -37,6 +38,9 @@ foreach ($u in @(@{ n = $nA; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Прив
   if ($Group -and $u.id -eq 'testAAAAAA01') { $t.groupCall = $nB; $t.join = $false }
   if ($Group -and $u.id -eq 'testBBBBBB01') { $t.answer = $true; $t.join = $false }
   if ($Video) { $t.video = $true }
+  if ($Scroll) { $t.scroll = $Scroll }
+  if ($MicFile) { $t.micFile = $MicFile }
+  if ($Audio) { $t.audio = ($Audio | ConvertFrom-Json) }
   if ($CallTo -and $u.id -eq 'testAAAAAA01') { $t.dm = $CallTo; $t.call = $true; $t.join = $false }
   if ($Share -and $u.id -eq 'testBBBBBB01') { $t.watch = $true }
   if ($Settings -and $u.id -eq 'testAAAAAA01') { $t.settings = $Settings }
@@ -44,14 +48,14 @@ foreach ($u in @(@{ n = $nA; id = 'testAAAAAA01'; c = '#46d17e'; msg = 'Прив
   if ($Search -and $u.id -eq 'testAAAAAA01') { $t.search = $Search }
   if ($SrvMenu -and $u.id -eq 'testAAAAAA01') { $t.srvMenu = $true }
   if ($Dialog -and $u.id -eq 'testAAAAAA01') { $t.dialog = $Dialog }
-  if ($Features) { $t.features = $Features }
+  if ($Features) { $t.features = $Features; $t.boss = ($u.id -eq $(if ($RootA) { 'testBBBBBB01' } else { 'testAAAAAA01' })) }
   if ($Size) { $t.size = @([int]($Size -split 'x')[0], [int]($Size -split 'x')[1]) }
   if ($Features -eq 'ytclip') { $t.fakeMedia = $false }
   if ($Showcase) { $t.showcase = $(if ($u.id -eq 'testAAAAAA01') { 'a' } else { 'b' }) }
   if ($Settings -eq 'picker' -and $u.id -eq 'testAAAAAA01') { $t.Remove('settings'); $t.picker = $true }
   $env:ZV_TEST = ($t | ConvertTo-Json -Compress)
   $env:ZV_USERDATA = "$out\profile-$($u.id)"
-  $procs += Start-Process $electron -ArgumentList $appArg -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($u.id).log" -RedirectStandardError "$out\$($u.id).err"
+  $procs += Start-Process $electron -ArgumentList $(if ($RootA -and $u.id -eq 'testAAAAAA01') { "`"$RootA`"" } else { $appArg }) -PassThru -NoNewWindow -RedirectStandardOutput "$out\$($u.id).log" -RedirectStandardError "$out\$($u.id).err"
   Start-Sleep 1
 }
 Remove-Item Env:ZV_TEST, Env:ZV_USERDATA -EA 0
