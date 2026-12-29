@@ -258,6 +258,7 @@ export function createView(A) {
     const it = [...b.children].map((e) => { const cam = e.classList.contains('has-cam'), k = S.focusCam && e.dataset.k === S.focusCam ? 2.4 : S.tileK?.[e.dataset.k] || 1; return [e, cam ? S.camAr?.[e.dataset.k] || 16 / 9 : 1.1, k]; });
     const run = (H, set) => { let x = 0, rh = 0, y = 0; for (const [e, ar, k] of it) { let th = H * k, tw = th * ar; if (tw > w) { th *= w / tw; tw = w; } if (th > h) { tw *= h / th; th = h; } if (x && x + g + tw > w + .5) { y += rh + g; x = 0; rh = 0; } x += (x ? g : 0) + tw; rh = Math.max(rh, th); if (set) { e.style.width = Math.floor(tw - .5) + 'px'; e.style.height = Math.floor(th) + 'px'; } } return y + rh; };
     let lo = 24, hi = h; if (run(hi) > h) for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (run(m) > h) hi = m; else lo = m; } else lo = hi; run(lo, 1);
+    const px = rem() / 16; let mn = 1e4; for (const e of b.children) { const w_ = e.offsetWidth; mn = Math.min(mn, w_); e.classList.toggle('nw_', w_ < 124 * px); } b.classList.toggle('sm', mn < 200 * px); b.classList.remove('xs');
   }
   function fit() { // самый крупный размер плиток, при котором все помещаются
     const b = $('#stage .tiles'); if (!b || !G.big) return; const px = rem() / 16, g = 8 * px, cam = G.anyCam, scr = G.mode === 'scr', n = b.children.length;
@@ -426,7 +427,7 @@ export function createView(A) {
     return [cl + (h > 330 && w > 330 ? ' big' : ''), 'open:' + k, `${bg}<header>${hd}${w > 236 ? t : ''}${un}</header>${mid}<footer>${L && w <= 236 ? `<span class="lm">${t}</span>` : L && ms.length ? msgLine(ms.at(-1)) : `<span class="lm el">${L ? '' : idle}</span>`}${jn(w < 236)}</footer>${eo}`];
   }
   function hello() {
-    if (S.voiceRoom) return `Вы в комнате «${esc(A.room(S.voiceRoom)?.name || '')}»`;
+    if (S.voiceRoom) { const r = A.room(S.voiceRoom), n = esc(r?.name || ''); return !r?.dm ? `Вы в комнате «${n}»` : r.group ? `Вы в группе «${n}»` : `На связи ${n}`; }
     const a = S.rooms.flatMap((r) => ins(r.id)).map((w) => esc(uo(w).name)), n = a.length, z = G.nar ? 1 : 2;
     return !n ? 'Сейчас тихо' : n === 1 ? `${a[0]} ждёт собеседника` : n === 2 ? `${a[0]} и ${a[1]} говорят` : G.nar ? `${n} говорят` : `${a.slice(0, z).join(', ')} и ещё ${n - z} говорят`;
   }

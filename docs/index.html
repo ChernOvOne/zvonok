@@ -160,7 +160,7 @@
       <p class="meta" id="ver">Бесплатно, с открытым кодом. Обновляется само.</p>
       <p class="meta">Русский · English · Deutsch</p>
     </div>
-    <img class="shot" id="shot" src="shot.png" alt="Окно Созвона: комнаты, видеозвонок и чат" width="1240" height="800">
+    <img class="shot" id="shot" src="shot.webp" alt="Окно Созвона: комнаты, видеозвонок и чат" width="1240" height="800">
   </section>
 
   <section id="features">
@@ -235,7 +235,7 @@
   var m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(location.hash || '');
   if (!m) {
     document.getElementById('plain').hidden = false;
-    if (window.ZV_SITE_LANG && window.ZV_SITE_LANG !== 'ru') document.getElementById('shot').src = 'shot-' + window.ZV_SITE_LANG + '.png';
+    if (window.ZV_SITE_LANG && window.ZV_SITE_LANG !== 'ru') document.getElementById('shot').src = 'shot-' + window.ZV_SITE_LANG + '.webp';
     var win = document.getElementById('dl-win'), apk = document.getElementById('dl-apk');
     (android ? apk : win).classList.add('primary');
     fetch('https://api.github.com/repos/ChernOvOne/zvonok/releases/latest').then(function (r) { return r.json(); }).then(function (j) {

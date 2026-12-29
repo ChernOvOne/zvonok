@@ -1014,3 +1014,10 @@ body[data-nar] .hh .btn:not(:has(svg)) { padding: 0 .75rem; } body[data-nar] .hh
 .tiles.sm .watch span { display: none; } .tiles.sm .watch { min-height: 2rem; padding: 0 .55rem; } .tiles.sm .tile:has(> .watch) .nm { max-width: calc(100% - 3.6rem); } .tiles.sm .tile .role { display: none; }
 [data-look="day"] .role.r-owner { color: #a34708; background: rgb(200 95 18 / .14); } [data-look="day"] .role.r-admin { color: #17609f; } [data-look="day"] .role.r-mod { color: #126a38; }
 [data-look="day"] .tile .role.r-owner { color: #ffb27a; background: rgb(240 137 59 / .22); } [data-look="day"] .tile .role.r-admin { color: #8fc6ff; } [data-look="day"] .tile .role.r-mod { color: #7fe3a8; }
+#modal:not([hidden]) ~ .toasts { bottom: auto !important; top: 1rem; z-index: 90; }
+@media (min-width: 700px) { .welcome .card { width: 36rem; max-width: calc(100vw - 2rem); padding-block: 1.4rem; } .welcome .w-av { grid-template-columns: repeat(12, 1fr); } .welcome h2 { font-size: 1.4rem; } .welcome .dlg-err:empty { min-height: 0; } }
+.welcome textarea.txt { padding-block: .6rem; resize: none; }
+.tiles:not(.sm, .xs) .tile:has(> .watch) .nm { max-width: calc(100% - 8.2rem); } .tile:has(> .watch) .role { display: none; }
+.tile.nw_ .cam-btns { flex-direction: column; right: .3rem; top: .3rem; } .tile.nw_ .nm { max-width: calc(100% - .8rem); } .tile.nw_ .nm .bars { display: none; }
+body[data-nar] .hc.one h2 { font-size: .9375rem; } body[data-nar] .hc.one { padding: 0 .8rem; }
+body[data-nar][data-edit] .hh { flex-wrap: wrap; row-gap: .5rem; } body[data-nar][data-edit] .hh > .el { flex: 1 0 100%; } body[data-nar][data-edit] .hh > .hb { width: 100%; } body[data-nar][data-edit] .hh > .hb > .btn { flex: 1; }

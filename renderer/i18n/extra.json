@@ -745,7 +745,9 @@
   "Плашка слева вверху показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.": "The banner at the top left shows the current server. Tap it to see all servers and unread messages on each, switch, rename a server for yourself or remove it from the list.",
   "Расстановку делают админы и модераторы, её видят все. Вернуть первоначальную: «Готовые расстановки» → «Как было с самого начала».": "Admins and moderators arrange the rooms and everyone sees it. To go back: “Ready-made layouts” → “Original layout”.",
   "Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.": "The background of a direct chat is changed in the chat’s “⋯” menu, the other person sees it too.",
-  "Общая": "Общая"
+  "Общая": "Общая",
+  "Вы в группе «{0}»": "You’re in the group “{0}”",
+  "На связи {0}": "On the line: {0}"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1493,6 +1495,8 @@
   "Плашка слева вверху показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.": "Die Leiste oben links zeigt den aktuellen Server. Tippe darauf — du siehst alle Server und ungelesene Nachrichten auf jedem und kannst wechseln, einen Server für dich umbenennen oder aus der Liste entfernen.",
   "Расстановку делают админы и модераторы, её видят все. Вернуть первоначальную: «Готовые расстановки» → «Как было с самого начала».": "Admins und Moderatoren ordnen die Räume an, alle sehen es. Zurücksetzen: „Fertige Anordnungen“ → „Ursprüngliche Anordnung“.",
   "Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.": "Den Hintergrund eines Direktchats änderst du im Menü „⋯“ des Chats, dein Gegenüber sieht ihn auch.",
-  "Общая": "Общая"
+  "Общая": "Общая",
+  "Вы в группе «{0}»": "Du bist in der Gruppe „{0}“",
+  "На связи {0}": "In der Leitung: {0}"
  }
 }
