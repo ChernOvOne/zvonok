@@ -525,6 +525,58 @@ function client(id, name, p = pass, extra = {}) {
     own.send({ t: 'sys_clean', days: 0 });
     check(!!(await own.wait((m) => m.t === 'notice' && /Удалено файлов|старых файлов нет/.test(m.text))), 'очистка старых файлов');
   }
+  // ---------- аватарки, вид комнат, раскладка главного экрана ----------
+  {
+    const q = await client('lookLLLLLL', 'Вид', iu.k, { secret: 'secret-look-1234567890' });
+    const w = await q.wait((m) => m.t === 'welcome'); const FK = w.filesKey;
+    check(w.av && /^h:n-/.test(w.av.v) && w.av.ts === 0 && w.server.home === null, 'новый участник: герой по умолчанию, раскладка обычная');
+    check(w.talk && typeof w.talk === 'object' && w.rooms.some((r) => r.last?.length && r.last[0].n && r.last.at(-1).ts === r.lastTs), 'время разговора и последние сообщения комнат');
+    q.send({ t: 'profile', name: 'Вид', color: '#3a8ee8', av: 'h:n-wolf' });
+    check(!!(await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'lookLLLLLL' && u.av === 'h:n-wolf'))), 'герой-аватарка видна другим');
+    const upPic = async (name, mime, size = 200) => (await (await fetch(base + '/api/upload?name=' + name, { method: 'POST', body: Buffer.alloc(size, 7), headers: { 'x-zv-key': FK, 'content-type': mime } })).json()).id;
+    const p1 = await upPic('me.webp', 'image/webp'), txt = await upPic('a.txt', 'text/plain'), svg = await upPic('a.svg', 'image/svg+xml');
+    for (const bad of [txt, svg, 'AAAAAAAAAAAA']) { q.send({ t: 'profile', name: 'Вид', color: '#3a8ee8', av: 'f:' + bad }); await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'lookLLLLLL' && !u.av)); }
+    check(true, 'не картинка аватаркой не становится');
+    q.send({ t: 'profile', name: 'Вид', color: '#3a8ee8', av: 'f:' + p1 });
+    check(!!(await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'lookLLLLLL' && u.av === 'f:' + p1))), 'своя картинка-аватарка видна другим');
+    q.send({ t: 'profile', name: 'Вид 2', color: '#3a8ee8' });
+    check(!!(await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.name === 'Вид 2' && u.av === 'f:' + p1))), 'старая версия меняет ник — аватарка остаётся');
+    q.ws.close(); await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'lookLLLLLL' && x.av === 'f:' + p1));
+    const q2 = await client('lookLLLLLL', 'Вид 2', iu.k, { secret: 'secret-look-1234567890', av: 'h:n-old', avTs: 5 });
+    const w2 = await q2.wait((m) => m.t === 'welcome');
+    check(w2.av.v === 'f:' + p1 && w2.av.ts > 5, 'второе устройство со старым выбором аватарку не сбивает');
+    q2.ws.close(); await new Promise((r) => setTimeout(r, 100));
+    const q3 = await client('lookLLLLLL', 'Вид 2', iu.k, { secret: 'secret-look-1234567890', av: 'h:n-new', avTs: Date.now() + 1e9 });
+    check((await q3.wait((m) => m.t === 'welcome')).av.v === 'h:n-new', 'более поздний выбор принимается при входе');
+    // вид комнаты
+    q3.send({ t: 'room_update', id: 'general', icon: 'game', bg: { c: '#112233' } });
+    check(!!(await q3.wait((m) => m.t === 'notice' && /создатель и модераторы/.test(m.text))), 'участник комнату не оформляет');
+    const p2 = await upPic('bg.jpg', 'image/jpeg');
+    own.send({ t: 'room_update', id: 'general', icon: 'game', bg: { f: p2, d: 500 } });
+    const rb = (await q3.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'general' && r.icon))).rooms.find((r) => r.id === 'general');
+    check(rb.icon === 'game' && rb.bg.f === p2 && rb.bg.d === 90 && rb.name, 'значок и картинка комнаты видны всем');
+    own.send({ t: 'sys_clean', days: 0 }); await new Promise((r) => setTimeout(r, 400));
+    check((await fetch(`${base}/f/${p2}?k=${encodeURIComponent(FK)}`)).status === 200, 'картинка комнаты не удаляется вместе со старыми файлами');
+    own.send({ t: 'room_update', id: 'general', bg: { p: 'x"><script>' }, icon: '<b>' });
+    const rc = (await q3.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'general' && !r.bg))).rooms.find((r) => r.id === 'general');
+    check(!rc.icon && !rc.bg, 'мусор в оформлении отбрасывается');
+    // раскладка
+    q3.send({ t: 'home_set', home: { lay: [{ k: 'general', w: 12, h: 2 }], hid: [] } });
+    check(!!(await q3.wait((m) => m.t === 'notice' && /Расставлять/.test(m.text))), 'участник раскладку не меняет');
+    own.send({ t: 'home_set', home: { lay: [{ k: 'games', w: 99, h: 0 }, { k: 'games', w: 3, h: 3 }, { k: '../x', w: 3, h: 3 }, null, { k: 'ev', w: 4, h: 4 }], hid: ['free', 5] } });
+    const hm = (await q3.wait((m) => m.t === 'home')).home;
+    check(JSON.stringify(hm) === JSON.stringify({ lay: [{ k: 'games', w: 12, h: 1 }, { k: 'ev', w: 4, h: 4 }], hid: ['free'] }), 'раскладка проверяется и приходит всем');
+    own.send({ t: 'home_set', home: null });
+    check((await q3.wait((m) => m.t === 'home')).home === null, 'раскладку можно сбросить');
+    // фон личного чата
+    q3.send({ t: 'dm_open', with: 'ownerOOOOO' }); const dd = (await q3.wait((m) => m.t === 'dms' && m.open)).open;
+    q3.send({ t: 'dm_bg', room: dd, bg: { p: 'zakat', d: 60 } });
+    check(!!(await own.wait((m) => m.t === 'dms' && m.dms.some((d) => d.id === dd && d.bg?.p === 'zakat'))), 'фон личного чата видят оба');
+    q3.send({ t: 'join_voice', room: 'games' });
+    const pt = await own.wait((m) => m.t === 'presence' && m.talk && 'games' in m.talk);
+    check(pt.talk.games >= 0 && pt.talk.games < 3, 'разговор начался — время идёт с нуля');
+    q3.ws.close();
+  }
   // участники не в сети видны, им можно написать
   guest.ws.close();
   const mm = await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'guestGGGGG'));

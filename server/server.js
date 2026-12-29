@@ -12,7 +12,7 @@ const { WebSocketServer } = require('ws');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -113,6 +113,54 @@ function safeEqual(a, b) {
 const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, max);
 const cleanName = (s) => cleanText(s, 32).replace(/\s+/g, ' ').trim() || 'Без имени';
 const cleanColor = (s) => (/^#[0-9a-fA-F]{6}$/.test(s) ? s : '#e8833a');
+// аватарка: «h:имя» — герой из набора приложения, «f:файл» — своя картинка, загруженная на сервер, «c» — просто буквы на цвете
+const AV_FILE = /^image\/(png|jpeg|webp)$/, HEX = /^#[0-9a-fA-F]{6}$/;
+const picOk = (id, max) => { const f = files.get(id); return !!f && AV_FILE.test(f.mime) && f.size <= max && !f.backup; };
+const cleanAv = (s) => (typeof s !== 'string' ? '' : s === 'c' || /^h:[a-z0-9-]{1,24}$/.test(s) ? s : /^f:[A-Za-z0-9_-]{12}$/.test(s) && picOk(s.slice(2), 1048576) ? s : '');
+// картинка нужна аватарке, комнате или эмодзи — не удалять её вместе со старыми файлами
+const picUsed = (id) => Object.values(SET.names).some((n) => n.av === 'f:' + id) || rooms.some((r) => r.bg?.f === id) || Object.values(dms).some((d) => d.bg?.f === id) || ['emoji', 'sounds'].some((k) => Object.values(SET[k] || {}).some((a) => a.file === id));
+function picKeep(id, on) {
+  const f = id && files.get(id); if (!f || (!on && picUsed(id)) || !!f.keep === on) return;
+  f.keep = on; if (!on) f.ts = Date.now();
+  fsp.writeFile(path.join(DIR_FILES, f.id + '.json'), JSON.stringify(f)).catch(() => {});
+}
+// у кого аватарки ещё нет, получает героя: того, который на сервере встречается реже всех
+const HEROES = 'ghost cliff breach jump deep north zone duel hatch welder ace dragon frost thunder rage archer demon bones viking captain raven roof rider hacker marine mech robot wolf fox catnaut panda maple'.split(' ');
+function giveHero(id) {
+  const n = SET.names[id]; if (!n || typeof n.av === 'string') return;
+  const cnt = Object.fromEntries(HEROES.map((h) => [h, 0])); for (const x of Object.values(SET.names)) { const h = /^h:n-(.+)$/.exec(x.av || ''); if (h && h[1] in cnt) cnt[h[1]]++; }
+  const min = Math.min(...Object.values(cnt)), l = HEROES.filter((h) => cnt[h] === min);
+  n.av = 'h:n-' + l[parseInt(crypto.createHash('sha256').update(id).digest('hex').slice(0, 8), 16) % l.length];
+}
+for (const id of Object.keys(SET.names || {})) giveHero(id);
+/** Сменить аватарку. Новее та, что выбрана позже: у человека может быть несколько устройств. */
+function setAv(id, m, live) {
+  const n = SET.names[id]; if (!n || typeof m.av !== 'string') return;
+  const ts = live ? Date.now() : Math.min(Date.now(), Math.max(0, Math.floor(+m.avTs) || 0)); // сменили прямо сейчас — часы устройства не важны
+  if (ts <= (n.avTs || 0) && !(m.av.startsWith('f:') && !n.av)) return;
+  const was = n.av, av = cleanAv(m.av);
+  n.av = av; n.avTs = ts;
+  if (av.startsWith('f:')) picKeep(av.slice(2), true);
+  if (was && was !== av && was.startsWith('f:')) picKeep(was.slice(2), false);
+}
+// вид комнаты: значок и фон (цвет, готовая картинка или своя) — оформляет админ, видят все
+const cleanIcon = (s) => (/^[a-zA-Z]{2,12}$/.test(s || '') ? s : '');
+function cleanBg(b) {
+  if (!b || typeof b !== 'object') return null;
+  const d = Math.max(0, Math.min(90, Math.round(+b.d) || 0));
+  if (HEX.test(b.c || '')) return { c: b.c, d };
+  if (/^[a-z0-9-]{2,24}$/.test(b.p || '')) return { p: b.p, d };
+  if (/^[A-Za-z0-9_-]{12}$/.test(b.f || '') && picOk(b.f, 3 * 1048576)) return { f: b.f, d };
+  return null;
+}
+// раскладка главного экрана: порядок, ширина и высота карточек — одна на весь сервер
+function cleanHome(h) {
+  if (!h || typeof h !== 'object' || !Array.isArray(h.lay)) return null;
+  const key = (k) => typeof k === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(k); const seenK = new Set(); const lay = [];
+  const num = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v) || a));
+  for (const x of h.lay.slice(0, 200)) if (x && key(x.k) && !seenK.has(x.k)) { seenK.add(x.k); lay.push({ k: x.k, w: num(x.w, 2, 12), h: num(x.h, 1, 12) }); }
+  return { lay, hid: [...new Set((Array.isArray(h.hid) ? h.hid : []).filter(key))].slice(0, 200) };
+}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ---------- комнаты ----------
@@ -172,14 +220,14 @@ function dmsPayload(u) {
       out.push({
         id, group: true, name: d.name, color: d.color, by: d.by, with: { id: '', name: d.name, color: d.color },
         members: d.who.map((x) => ({ id: x, ...(d.names[x] || knownName(x) || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(x) ? 0 : (seen[x] || 0) })),
-        lastTs: last ? last.ts : d.ts, otherRead: 0, otherDelivered: 0,
+        lastTs: last ? last.ts : d.ts, last: last ? [brief(last)] : undefined, bg: d.bg || undefined, otherRead: 0, otherDelivered: 0,
       });
       continue;
     }
     const other = d.who.find((x) => x !== u.id) || u.id;
     out.push({
       id, with: { id: other, ...(d.names[other] || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(other) ? 0 : (seen[other] || 0) },
-      lastTs: last ? last.ts : d.ts,
+      lastTs: last ? last.ts : d.ts, last: last ? [brief(last)] : undefined, bg: d.bg || undefined,
       otherRead: (d.read || {})[other] || 0, otherDelivered: (d.delivered || {})[other] || 0,
     });
   }
@@ -239,6 +287,7 @@ function releaseFile(id) {
   removeFile(id);
 }
 async function removeFile(id) {
+  if (picUsed(id)) return; // этой же картинкой пользуется аватарка, комната или эмодзи
   files.delete(id);
   await fsp.rm(path.join(DIR_FILES, id), { force: true });
   await fsp.rm(path.join(DIR_FILES, id + '.json'), { force: true });
@@ -419,7 +468,7 @@ function broadcast(obj, except) {
   const s = JSON.stringify(obj);
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
-const pub = (u) => ({ id: u.id, name: u.name, color: u.color, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
+const pub = (u) => ({ id: u.id, name: u.name, color: u.color, av: SET.names[u.id]?.av || undefined, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
   mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc) });
 const MODES = new Set(['away', 'dnd']);
 const NAME_RE = /^[a-z0-9_]{2,24}$/;
@@ -448,22 +497,32 @@ const PROBLEMS = new Set(['nomic', 'silent', 'net']);
 const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀']);
 const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : !(SET.roomBans[r.id] || []).includes(u.id) && (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
 const presence = () => [...users.values()].map(pub);
-const broadcastPresence = () => broadcast({ t: 'presence', users: presence() });
+// сколько идёт разговор в каждой комнате, в секундах: часы у людей бывают неверные, поэтому время не присылаем
+const talkAt = new Map();
+function talks() {
+  const on = new Set([...users.values()].map((u) => u.voice).filter(Boolean)), now = Date.now(), out = {};
+  for (const id of talkAt.keys()) if (!on.has(id)) talkAt.delete(id);
+  for (const id of on) { if (!talkAt.has(id)) talkAt.set(id, now); if (!id.startsWith('dm_')) out[id] = Math.floor((now - talkAt.get(id)) / 1000); }
+  return out;
+}
+const broadcastPresence = () => broadcast({ t: 'presence', users: presence(), talk: talks() });
 // все участники сервера, в том числе не в сети: чтобы им можно было написать (как в Discord)
 const MEMBER_DAYS = 90;
 function members() {
   const since = Date.now() - MEMBER_DAYS * 864e5;
   return Object.entries(SET.names)
     .filter(([id, n]) => !SET.bans[id] && Math.max(seen[id] || 0, n.ts || 0) > since)
-    .map(([id, n]) => ({ id, name: n.name, color: n.color, role: SET.roles[id] || null, lastSeen: seen[id] || n.ts || 0, stext: SET.status[id]?.text || '' }))
+    .map(([id, n]) => ({ id, name: n.name, color: n.color, av: n.av || undefined, role: SET.roles[id] || null, lastSeen: seen[id] || n.ts || 0, stext: SET.status[id]?.text || '' }))
     .sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 500);
 }
 const broadcastMembers = () => broadcast({ t: 'members', members: members() });
+// последние сообщения коротко: карточки и списки показывают их, не загружая всю историю
+const brief = (m) => { const f = m.files?.[0]; return { id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.text || m.poll?.q || (f && !m.voice ? f.name : '') || '').slice(0, 140), k: m.text ? '' : m.poll ? 'poll' : m.voice ? 'voice' : f ? (/^image\//.test(f.mime || '') ? 'photo' : /^video\//.test(f.mime || '') ? 'video' : 'file') : '' }; };
 const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
   const bans = SET.roomBans[r.id] || [];
-  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0,
+  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, last: h.length ? h.slice(-4).map(brief) : undefined,
     banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
@@ -503,7 +562,7 @@ function handle(user, m, conn) {
     case 'ping': return send(conn.ws, { t: 'pong', n: m.n });
     case 'profile': {
       user.name = cleanName(m.name); user.color = cleanColor(m.color);
-      SET.names[user.id] = { ...(SET.names[user.id] || {}), name: user.name, color: user.color }; saveSet();
+      SET.names[user.id] = { ...(SET.names[user.id] || {}), name: user.name, color: user.color }; setAv(user.id, m, true); saveSet();
       return broadcastPresence();
     }
     case 'unlock': {
@@ -890,6 +949,13 @@ function handle(user, m, conn) {
       if (name) r.name = name;
       if ('topic' in m) r.topic = cleanText(m.topic, 200).trim();
       if ('cat' in m) { const c = cleanText(m.cat, 40).trim(); if (c) r.cat = c; else delete r.cat; }
+      if ('icon' in m) { const i = cleanIcon(m.icon); if (i) r.icon = i; else delete r.icon; }
+      if ('bg' in m) {
+        const was = r.bg?.f, b = cleanBg(m.bg);
+        if (b) r.bg = b; else delete r.bg;
+        if (b?.f) picKeep(b.f, true);
+        if (was && was !== b?.f) picKeep(was, false);
+      }
       if (m.move === -1 || m.move === 1) {
         const i = rooms.indexOf(r), j = i + m.move;
         if (j >= 0 && j < rooms.length) { rooms[i] = rooms[j]; rooms[j] = r; }
@@ -911,10 +977,29 @@ function handle(user, m, conn) {
       if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Удалить комнату могут её создатель и модераторы' });
       if ([...users.values()].some((u) => u.voice === r.id)) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор, удалить нельзя' });
       rooms = rooms.filter((x) => x !== r); saveRooms();
+      if (r.bg?.f) picKeep(r.bg.f, false);
       for (const msg of hist(r.id)) for (const f of msg.files || []) removeFile(f.id);
       history.delete(r.id); dirty.delete(r.id);
       fs.rm(path.join(DIR_HIST, r.id + '.json'), { force: true }, () => {});
       return broadcastRooms();
+    }
+    case 'dm_bg': {
+      // фон личного чата или группы: меняет любой участник, видят все участники
+      const d = dms[m.room]; if (!d || !d.who.includes(user.id)) return;
+      const was = d.bg?.f, b = cleanBg(m.bg);
+      if (b) d.bg = b; else delete d.bg;
+      if (b?.f) picKeep(b.f, true);
+      if (was && was !== b?.f) picKeep(was, false);
+      saveDms();
+      for (const id of d.who) { const o = users.get(id); if (o) send(o.ws, { t: 'dms', dms: dmsPayload(o) }); }
+      return;
+    }
+    case 'home_set': {
+      if (hasOwner() && !can(user, 'rooms')) return send(user.ws, { t: 'notice', text: 'Расставлять комнаты могут админы и модераторы' });
+      const h = cleanHome(m.home);
+      if (h) SET.home = h; else delete SET.home;
+      saveSet();
+      return broadcast({ t: 'home', home: SET.home || null });
     }
     // ---------- админка ----------
     case 'admin_get': {
@@ -1141,7 +1226,7 @@ function handle(user, m, conn) {
 }
 
 const kicks = new Map(); // id -> до какого времени нельзя войти
-const serverInfo = () => ({ t: 'server_info', roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
+const serverInfo = () => ({ t: 'server_info', home: SET.home || null, roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
 // одно подключение на человека снаружи, внутри — все его устройства
 function muxWs(user) {
   return {
@@ -1356,7 +1441,9 @@ wss.on('connection', (ws, req) => {
         if (viaInvite.room) SET.access[m.id] = [...new Set([...(SET.access[m.id] || []), viaInvite.room])];
       }
       const newMember = !SET.names[m.id];
-      SET.names[m.id] = { name: cleanName(m.name), color: cleanColor(m.color), ip, ts: Date.now() };
+      SET.names[m.id] = { ...(SET.names[m.id] || {}), name: cleanName(m.name), color: cleanColor(m.color), ip, ts: Date.now() };
+      if (SET.names[m.id].av && !cleanAv(SET.names[m.id].av)) SET.names[m.id].av = ''; // картинка пропала — пусть пришлёт заново
+      setAv(m.id, m); giveHero(m.id);
       saveSet();
       if (newMember) setTimeout(broadcastMembers, 50);
       conn = { ws, ip };
@@ -1371,9 +1458,9 @@ wss.on('connection', (ws, req) => {
       user.conns.add(conn);
       for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
-        t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(),
+        t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(), talk: talks(),
         members: members(), events: eventsPayload(), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
-        server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user),
+        server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 },
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
       broadcastPresence();
