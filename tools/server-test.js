@@ -560,6 +560,14 @@ function client(id, name, p = pass, extra = {}) {
     own.send({ t: 'room_update', id: 'general', bg: { p: 'x"><script>' }, icon: '<b>' });
     const rc = (await q3.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'general' && !r.bg))).rooms.find((r) => r.id === 'general');
     check(!rc.icon && !rc.bg, 'мусор в оформлении отбрасывается');
+    own.send({ t: 'room_update', id: 'general', bg: { n: 1, c: '#112233' } });
+    const rn = (await q3.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === 'general' && r.bg))).rooms.find((r) => r.id === 'general');
+    check(JSON.stringify(rn.bg) === '{"n":1}', 'комнату можно оставить без картинки');
+    const p3 = await upPic('photo.jpg', 'image/jpeg');
+    own.send({ t: 'msg', room: 'general', text: 'фото', files: [p3] }); await q3.wait((m) => m.t === 'msg' && m.m.files?.[0]?.id === p3);
+    const q4 = await client('lookMMMMMM', 'Вид 4', iu.k, { secret: 'secret-look-9876543210' });
+    const g4 = (await q4.wait((m) => m.t === 'welcome')).rooms.find((r) => r.id === 'general');
+    check(g4.pics?.[0]?.f === p3 && g4.pics[0].m && g4.pics.length <= 3, 'последние фото комнаты приходят при входе'); q4.ws.close();
     // раскладка
     q3.send({ t: 'home_set', home: { lay: [{ k: 'general', w: 12, h: 2 }], hid: [] } });
     check(!!(await q3.wait((m) => m.t === 'notice' && /Расставлять/.test(m.text))), 'участник раскладку не меняет');

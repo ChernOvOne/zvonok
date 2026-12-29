@@ -147,6 +147,7 @@ function setAv(id, m, live) {
 const cleanIcon = (s) => (/^[a-zA-Z]{2,12}$/.test(s || '') ? s : '');
 function cleanBg(b) {
   if (!b || typeof b !== 'object') return null;
+  if (b.n) return { n: 1 }; // нарочно без картинки (иначе приложение подберёт свою)
   const d = Math.max(0, Math.min(90, Math.round(+b.d) || 0));
   if (HEX.test(b.c || '')) return { c: b.c, d };
   if (/^[a-z0-9-]{2,24}$/.test(b.p || '')) return { p: b.p, d };
@@ -518,11 +519,17 @@ function members() {
 const broadcastMembers = () => broadcast({ t: 'members', members: members() });
 // последние сообщения коротко: карточки и списки показывают их, не загружая всю историю
 const brief = (m) => { const f = m.files?.[0]; return { id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.text || m.poll?.q || (f && !m.voice ? f.name : '') || '').slice(0, 140), k: m.text ? '' : m.poll ? 'poll' : m.voice ? 'voice' : f ? (/^image\//.test(f.mime || '') ? 'photo' : /^video\//.test(f.mime || '') ? 'video' : 'file') : '' }; };
+// последние фото комнаты: из них складывается карточка «Пока вас не было»
+function picsOf(h) {
+  const o = [];
+  for (let i = h.length - 1; i >= 0 && i > h.length - 300 && o.length < 3; i--) for (const f of h[i].files || []) if (o.length < 3 && AV_FILE.test(f.mime || '') && files.has(f.id)) o.push({ f: f.id, m: h[i].id, ts: h[i].ts });
+  return o.length ? o : undefined;
+}
 const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
   const bans = SET.roomBans[r.id] || [];
-  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, last: h.length ? h.slice(-4).map(brief) : undefined,
+  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, last: h.length ? h.slice(-4).map(brief) : undefined, pics: picsOf(h),
     banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
