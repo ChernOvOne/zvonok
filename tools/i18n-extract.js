@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const FILES = [
-  'renderer/js/app.js', 'renderer/js/util.js', 'renderer/js/voice.js', 'renderer/js/audio.js', 'renderer/js/net.js',
+  'renderer/js/app.js', 'renderer/js/view.js', 'renderer/js/util.js', 'renderer/js/voice.js', 'renderer/js/audio.js', 'renderer/js/net.js',
   'renderer/js/sounds.js', 'renderer/index.html', 'mobile/src/zv-android.js', 'server/server.js', 'main.js',
 ];
 const CYR = /[А-Яа-яЁё]/;

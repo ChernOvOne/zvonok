@@ -870,7 +870,7 @@ function feedHtml(id) {
   if (c.more) html += `<button type="button" class="feed-more" id="more">Загрузить ранние сообщения</button>`;
   else if (c.loaded && r?.group) html += `<div class="feed-top"><b>${esc(r.name)}</b>Начало группы. Её видят только участники: ${esc(r.members.map((x) => x.id === S.me.id ? 'вы' : (user(x.id)?.name || x.name)).join(', '))}. Кнопка «Позвонить всем» звонит каждому сразу.</div>`;
   else if (c.loaded && r?.dm) html += `<div class="feed-top"><b>${esc(r.name)}</b>Начало вашей личной переписки. Её видите только вы двое — можно слать файлы, фото и голосовые.</div>`;
-  else if (c.loaded) html += `<div class="feed-top"><b>${esc(r?.name || '')}</b>Здесь начинается история комнаты. Пишите, кидайте фото и файлы до ${Math.round(S.maxFile / 1048576)} МБ.</div>`;
+  else if (c.loaded) html += `<div class="feed-top"><b data-nt>${esc(r?.name || '')}</b>Здесь начинается история комнаты. Пишите, кидайте фото и файлы до ${Math.round(S.maxFile / 1048576)} МБ.</div>`;
   let prev = null;
   const hid = hiddenSet(id);
   for (const m of c.list) {
@@ -1678,7 +1678,7 @@ function serverTab(body) {
       <span class="hint">Вы ставили этот сервер? Введите пароль владельца — Созвон запомнит, что вы админ.</span>
       <div><button type="button" class="btn small" id="claim">${icon('unlock', 14)}Войти как владелец</button></div></div>`}
     <div class="group"><span class="lbl">Другие серверы</span>
-      <span class="hint">Добавить сервер, переключиться или убрать его из списка — в плашке с названием сервера над комнатами.</span></div>`;
+      <span class="hint">Добавить сервер, переключиться или убрать его из списка — в плашке с названием сервера слева вверху.</span></div>`;
   $('#route').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
     for (const x of $('#route').children) x.classList.toggle('sel', x === b);
@@ -2732,7 +2732,7 @@ async function rcHostStart(from) {
   let ownShare = false;
   if (!S.share || S.share.movie || !String(S.share.src || '').startsWith('screen')) {
     let screens = [];
-    try { screens = (await zv.screen.sources()).filter((x) => x.screen); } catch { /* */ }
+    try { screens = (await zv.screen.sources('screen')); } catch { /* */ }
     if (!screens.length) { voice.rcSend(from, { t: 'no' }); return toast('Не нашёл экран для показа', 'warn'); }
     const src = screens.length === 1 ? screens[0] : await rcPickScreen(screens);
     if (!src) { voice.rcSend(from, { t: 'no' }); return; }
@@ -3502,8 +3502,9 @@ const SHARE_Q = {
 async function openSharePicker() {
   if (!S.voiceRoom) { toast('Сначала войдите в комнату', 'warn'); return; }
   let sources = [];
-  try { sources = await zv.screen.sources(); } catch { /* */ }
+  try { sources = await zv.screen.sources('screen'); } catch { /* */ }
   if (!sources.length) { toast('Не удалось получить список экранов', 'warn'); return; }
+  let wins = false; // окна собираются дольше экранов — догружаются в открытый список
   const prefs = S.cfg.share || {};
   let tab = 'screen', sel = null, q = prefs.q || 'detail', withAudio = !!prefs.audio;
   const ownAudioSafe = !!navigator.mediaDevices.getSupportedConstraints().restrictOwnAudio;
@@ -3520,8 +3521,9 @@ async function openSharePicker() {
     const list = sources.filter((s) => s.screen === (tab === 'screen'));
     $('#sp-grid').innerHTML = list.length ? list.map((s, i) => `<button type="button" class="sp-item${s.id === sel ? ' sel' : ''}" data-id="${esc(s.id)}">
       <img src="${s.thumb}" alt=""><span>${s.icon ? `<img class="ic" src="${s.icon}" alt="">` : ''}${esc(s.screen ? (sources.filter((x) => x.screen).length > 1 ? `Экран ${i + 1}` : 'Весь экран') : s.name)}</span></button>`).join('')
-      : '<span class="hint">Открытых окон не нашлось</span>';
+      : `<span class="hint">${wins ? 'Открытых окон не нашлось' : 'Собираю список окон…'}</span>`;
   };
+  zv.screen.sources('window').catch(() => []).then((l) => { wins = true; sources.push(...l); if (tab === 'window' && $('#sp-grid')) grid(); });
   sel = sources.find((s) => s.screen)?.id || null;
   grid(); $('#sp-go').disabled = !sel;
   $('#sp-tab').onclick = (e) => {
@@ -3627,6 +3629,7 @@ function closeWatch() {
   S.watch = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   const el = $('#screen'); el.hidden = true; el.innerHTML = '';
+  view?.soon();
 }
 function updateScreenInfo() {
   if (!S.watch) return;
@@ -3893,7 +3896,7 @@ async function runTest(T) {
   }
   if (T.share) {
     await sleep(2500);
-    const src = (await zv.screen.sources()).find((s) => s.screen);
+    const src = (await zv.screen.sources('screen'))[0];
     if (src) await startShare(src.id, false, T.share);
   }
   if (T.answer) {
@@ -4331,7 +4334,7 @@ function groupMenu(anchor, r) {
 // ---------- помощь ----------
 const FAQ = [
   ['Как сделать свой сервер', `<p>Нужен VPS — арендованный сервер: Ubuntu 22.04 или 24.04, 1 ядро, 1 ГБ памяти и обязательно <b>белый IPv4-адрес</b>. Подойдёт самый дешёвый тариф почти у любого хостера, обычно 150–400 ₽ в месяц. Хостер пришлёт IP-адрес и пароль от пользователя root.</p>
-    <p><b>Из приложения</b> (на компьютере): плашка сервера над комнатами → «Добавить сервер» → «Свой сервер». Введите IP и пароль — Созвон сам зайдёт на сервер и всё поставит за 3–5 минут. Пароль никуда не сохраняется. Вы сразу станете владельцем.</p>
+    <p><b>Из приложения</b> (на компьютере): плашка сервера слева вверху → «Добавить сервер» → «Свой сервер». Введите IP и пароль — Созвон сам зайдёт на сервер и всё поставит за 3–5 минут. Пароль никуда не сохраняется. Вы сразу станете владельцем.</p>
     <p><b>Или командой</b>: зайдите на сервер по SSH и выполните<br><code>curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | sudo bash</code><br>В конце будет ссылка-приглашение для друзей, ссылка и пароль владельца.</p>
     <p>Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–49400/udp.</p>`],
   ['Как пригласить друзей', `<p>Плашка сервера → «Пригласить людей», или в меню комнаты «Пригласить в комнату». Выберите срок и сколько человек смогут войти — получится ссылка и QR-код.</p>
@@ -4339,7 +4342,7 @@ const FAQ = [
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
-  ['Несколько серверов', `<p>Плашка над комнатами показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.</p>
+  ['Несколько серверов', `<p>Плашка слева вверху показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
     <p>Переустановили Созвон? «Настройки → Сервер и приглашение → Войти как владелец» и пароль владельца. Пароль показывается в конце установки сервера; свой, запоминающийся, можно задать в «Управлении сервером».</p>
@@ -4352,6 +4355,12 @@ const FAQ = [
     <p>Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер». Владелец может включить это сразу для всех: «Управление сервером → Как идёт связь у всех по умолчанию».</p>`],
   ['Видео и звонки', `<p>Личный звонок — кнопка «Позвонить» в чате с человеком. Своя камера показывается окошком в углу: его можно перетащить, щелчок меняет вас местами. Кнопка со стрелками разворачивает звонок на всё окно.</p>
     <p>В голосовых комнатах камеры можно перетаскивать, тянуть за уголок, чтобы сделать больше, и «Крупно» — один человек на всю ширину.</p>`],
+  ['Вид, темы и аватарки', `<p>Настройки → «Внешний вид». Пять расположений: <b>Карточки</b> — все комнаты на одном экране, <b>Обычный</b> — список слева, <b>Вкладки</b> — комнаты сверху, <b>Лобби</b> — люди крупно, <b>Остров</b> — разговор на всё окно. Там же темы, размер текста и картинки комнат: их можно приглушить или выключить.</p>
+    <p>Аватарка — в разделе «Профиль». Выберите героя или загрузите свою картинку, её увидят все.</p>
+    <p>Окно можно уменьшить до любого размера. В самом маленьком остаются только люди и кнопки.</p>`],
+  ['Как оформить комнаты', `<p>На главном экране вида «Карточки» нажмите «Оформить». Карточки можно перетаскивать, а за край — растягивать, остальные подстроятся сами. Кисточка на карточке меняет название, картинку, цвет и значок комнаты.</p>
+    <p>Расстановку делают админы и модераторы, её видят все. Вернуть первоначальную: «Готовые расстановки» → «Как было с самого начала».</p>
+    <p>Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.</p>`],
   ['Обновления', `<p>На компьютере Созвон обновляется сам — если вы разговариваете, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
   ['Где хранятся сообщения и насколько это безопасно', `<p>Всё хранится только на вашем сервере: сообщения, файлы и голосовые. Соединение с сервером зашифровано, голос и видео — тоже (WebRTC, DTLS-SRTP). Файлы удаляются через 30 дней (владелец может изменить).</p>
     <p>Ссылка-приглашение и код профиля — это ключи. Не выкладывайте их в открытый доступ.</p>`],
@@ -4660,7 +4669,7 @@ const allPeople = () => {
 view = createView({
   S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
   openModal, closeModal, openMenu, openSettings, openLightbox, listDevices,
-  selectRoom, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
+  selectRoom, openWatch, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
   newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,
   userPop, statusMenu, isFav, toggleFav, roleTag, canInvite, canManage, myCan, gameAuto, whisperBar, rcHostBar, renderPeople,
   serverMenu, srvHead, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,

@@ -567,9 +567,9 @@ function wireIpc() {
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
   // из буфера отдаём только код приглашения, остальное окну не нужно
   ipcMain.handle('clip:invite', () => (/ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(clipboard.readText() || '') || [null])[0]);
-  ipcMain.handle('screen:sources', async () => {
+  ipcMain.handle('screen:sources', async (_e, type) => {
     const own = win ? win.getMediaSourceId() : '';
-    const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: true });
+    const all = await desktopCapturer.getSources({ types: type === 'screen' || type === 'window' ? [type] : ['screen', 'window'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: type !== 'screen' });
     return all.filter((s) => s.id !== own && !s.thumbnail.isEmpty()).map((s) => ({
       id: s.id, name: s.name, screen: s.id.startsWith('screen:'),
       thumb: s.thumbnail.toDataURL(), icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '',

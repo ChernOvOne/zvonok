@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -16,8 +17,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.media.RingtoneManager;
 import android.os.Build;
+import android.view.Window;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -98,6 +102,21 @@ public class ZvNativePlugin extends Plugin {
     @PluginMethod
     public void minimize(PluginCall pc) {
         getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true));
+        pc.resolve();
+    }
+
+    /** Полосы системы (часы сверху, жест снизу) в цвет темы. */
+    @PluginMethod
+    public void bars(PluginCall pc) {
+        final int col;
+        try { col = Color.parseColor(pc.getString("color", "#0b0c0f")); } catch (Exception e) { pc.reject("color"); return; }
+        final boolean light = Boolean.TRUE.equals(pc.getBoolean("light", false));
+        getActivity().runOnUiThread(() -> {
+            Window w = getActivity().getWindow();
+            w.setStatusBarColor(col); w.setNavigationBarColor(col); w.getDecorView().setBackgroundColor(col);
+            WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
+            c.setAppearanceLightStatusBars(light); c.setAppearanceLightNavigationBars(light);
+        });
         pc.resolve();
     }
 

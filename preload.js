@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('zv', {
   },
   onInvite: (cb) => on('invite', cb),
   screen: {
-    sources: () => ipcRenderer.invoke('screen:sources'),
+    sources: (type) => ipcRenderer.invoke('screen:sources', type),
     pick: (id, audio) => ipcRenderer.invoke('screen:pick', { id, audio }),
     self: () => ipcRenderer.invoke('screen:self'),
   },

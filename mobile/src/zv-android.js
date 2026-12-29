@@ -127,6 +127,7 @@
     ringEnd: () => Nat.cancelCall().catch(noop),
     eventReminders,
     audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
+    theme: (t) => { Nat.bars({ color: t.color, light: !!t.light }).catch(noop); },
     onBack: (fn) => { backFn = fn; },
   };
   // тексты системных уведомлений — на языке интерфейса
