@@ -17,7 +17,7 @@ const zlib = require('zlib');
 
 const spareLib = require('./spare');
 
-const VERSION = '0.14.1';
+const VERSION = '0.15.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -137,7 +137,7 @@ const AV_FILE = /^image\/(png|jpeg|webp)$/, HEX = /^#[0-9a-fA-F]{6}$/;
 const picOk = (id, max) => { const f = files.get(id); return !!f && AV_FILE.test(f.mime) && f.size <= max && !f.backup; };
 const cleanAv = (s) => (typeof s !== 'string' ? '' : s === 'c' || /^h:[a-z0-9-]{1,24}$/.test(s) ? s : /^f:[A-Za-z0-9_-]{12}$/.test(s) && picOk(s.slice(2), 1048576) ? s : '');
 // картинка нужна аватарке, комнате или эмодзи — не удалять её вместе со старыми файлами
-const picUsed = (id) => Object.values(SET.names).some((n) => n.av === 'f:' + id) || rooms.some((r) => r.bg?.f === id) || Object.values(dms).some((d) => d.bg?.f === id) || ['emoji', 'sounds'].some((k) => Object.values(SET[k] || {}).some((a) => a.file === id));
+const picUsed = (id) => Object.values(SET.names).some((n) => n.av === 'f:' + id || n.hi === 'f:' + id) || rooms.some((r) => r.bg?.f === id) || Object.values(dms).some((d) => d.bg?.f === id) || ['emoji', 'sounds'].some((k) => Object.values(SET[k] || {}).some((a) => a.file === id));
 function picKeep(id, on) {
   const f = id && files.get(id); if (!f || (!on && picUsed(id)) || !!f.keep === on) return;
   f.keep = on; if (!on) f.ts = Date.now();
@@ -161,6 +161,15 @@ function setAv(id, m, live) {
   n.av = av; n.avTs = ts;
   if (av.startsWith('f:')) picKeep(av.slice(2), true);
   if (was && was !== av && was.startsWith('f:')) picKeep(was.slice(2), false);
+}
+// звук при входе в разговор: «l:набор:событие» из приложения или «f:файл» — свой, короткий WAV до 400 КБ
+const hiOk = (id) => { const f = files.get(id); return !!f && /^audio\/(x-)?wav$/.test(f.mime) && f.size <= 400000 && !f.backup; };
+const cleanHi = (s) => (/^l:[a-z]{1,8}:[A-Za-z]{2,16}$/.test(s) ? s : /^f:[A-Za-z0-9_-]{12}$/.test(s) && hiOk(s.slice(2)) ? s : '');
+function setHi(id, v) {
+  const n = SET.names[id]; if (!n || typeof v !== 'string') return;
+  const was = n.hi, hi = cleanHi(v); n.hi = hi || undefined; n.hiTs = Date.now();
+  if (hi.startsWith('f:')) picKeep(hi.slice(2), true);
+  if (was && was !== hi && was.startsWith('f:')) picKeep(was.slice(2), false);
 }
 // вид комнаты: значок и фон (цвет, готовая картинка или своя) — оформляет админ, видят все
 const cleanIcon = (s) => (/^[a-zA-Z]{2,12}$/.test(s || '') ? s : '');
@@ -503,7 +512,7 @@ function broadcast(obj, except) {
   const s = JSON.stringify(obj);
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
-const pub = (u) => ({ id: u.id, name: u.name, color: u.color, av: SET.names[u.id]?.av || undefined, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
+const pub = (u) => ({ id: u.id, name: u.name, color: u.color, av: SET.names[u.id]?.av || undefined, hi: SET.names[u.id]?.hi || undefined, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
   mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc), mom: !!(u.voice && u.mom) || undefined, noink: !!(u.voice && u.screen && u.noink) || undefined });
 const MODES = new Set(['away', 'dnd']);
 const NAME_RE = /^[a-z0-9_]{2,24}$/;
@@ -800,7 +809,7 @@ function handle(user, m, conn) {
     case 'ping': return send(conn.ws, { t: 'pong', n: m.n });
     case 'profile': {
       user.name = cleanName(m.name); user.color = cleanColor(m.color);
-      SET.names[user.id] = { ...(SET.names[user.id] || {}), name: user.name, color: user.color }; setAv(user.id, m, true); saveSet();
+      SET.names[user.id] = { ...(SET.names[user.id] || {}), name: user.name, color: user.color }; setAv(user.id, m, true); setHi(user.id, m.hi); saveSet();
       return broadcastPresence();
     }
     case 'unlock': {
@@ -1758,7 +1767,7 @@ wss.on('connection', (ws, req) => {
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(), talk: talks(),
         members: members(), events: eventsPayload(), gathers: gathersFor(user), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
-        server: serverInfo(), via: via || undefined, role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 },
+        server: serverInfo(), via: via || undefined, role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 }, hi: { v: SET.names[user.id].hi || '', ts: SET.names[user.id].hiTs || 0 },
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
       if (REPLICA && process.send) process.send({ used: true });

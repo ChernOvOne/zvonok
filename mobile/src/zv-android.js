@@ -175,6 +175,14 @@
     inCall: (on) => Nat.setState({ call: !!on }).catch(noop),
     ring: (name, video) => { if (document.hidden) Nat.incomingCall({ name, video: !!video }).catch(noop); },
     ringEnd: () => Nat.cancelCall().catch(noop),
+    // мелодию звонка играет система: громкость звонка, беззвучный режим, «Не беспокоить»
+    ringNative: {
+      play: async ({ buf, file, sys, vol }) => {
+        let b64; if (buf) b64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(new Blob([buf])); });
+        return Nat.ringPlay({ vol, ...(b64 ? { b64 } : file ? { file } : { sys: !!sys }) }).catch(noop);
+      },
+      stop: () => Nat.ringStop().catch(noop),
+    },
     eventReminders,
     audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
     theme: (t) => { Nat.bars({ color: t.color, light: !!t.light }).catch(noop); },

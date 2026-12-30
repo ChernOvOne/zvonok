@@ -552,10 +552,18 @@ function client(id, name, p = pass, extra = {}) {
     check(!!(await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'lookLLLLLL' && u.av === 'f:' + p1))), 'своя картинка-аватарка видна другим');
     q.send({ t: 'profile', name: 'Вид 2', color: '#3a8ee8' });
     check(!!(await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.name === 'Вид 2' && u.av === 'f:' + p1))), 'старая версия меняет ник — аватарка остаётся');
+    // звук при входе: из набора, свой WAV, мусор не проходит
+    const hiIs = (v) => own.wait((m) => m.t === 'presence' && m.users.some((u) => u.id === 'lookLLLLLL' && (u.hi || '') === v)), setHi = (hi) => q.send({ t: 'profile', name: 'Вид 2', color: '#3a8ee8', hi });
+    const upW = async (n, mime) => (await (await fetch(`${base}/api/upload?name=hi.wav`, { method: 'POST', headers: { 'x-zv-key': FK, 'content-type': mime }, body: Buffer.alloc(n, 1) })).json()).id;
+    setHi('l:glass:join'); check(!!(await hiIs('l:glass:join')), 'звук при входе из набора виден другим');
+    const hw = await upW(9000, 'audio/wav'), hb = await upW(500000, 'audio/wav'), hMp = await upW(9000, 'audio/mpeg'); setHi('f:' + hw); check(!!(await hiIs('f:' + hw)), 'свой звук при входе виден другим');
+    for (const badHi of ['f:' + hb, 'f:' + hMp, 'f:' + p1, 'l:../../x', '<b>']) { setHi('l:cut:join'); await hiIs('l:cut:join'); setHi(badHi); if (!(await hiIs(''))) check(false, 'мусор вместо звука: ' + badHi); }
+    setHi('f:' + hw); await hiIs('f:' + hw); q.send({ t: 'profile', name: 'Вид 2', color: '#3a8ee8' }); await own.wait((m) => m.t === 'presence');
     q.ws.close(); await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'lookLLLLLL' && x.av === 'f:' + p1));
     const q2 = await client('lookLLLLLL', 'Вид 2', iu.k, { secret: 'secret-look-1234567890', av: 'h:n-old', avTs: 5 });
     const w2 = await q2.wait((m) => m.t === 'welcome');
     check(w2.av.v === 'f:' + p1 && w2.av.ts > 5, 'второе устройство со старым выбором аватарку не сбивает');
+    check(w2.hi.v === 'f:' + hw && w2.hi.ts > 0, 'второе устройство узнаёт звук при входе, смена ника его не сбрасывает');
     q2.ws.close(); await new Promise((r) => setTimeout(r, 100));
     const q3 = await client('lookLLLLLL', 'Вид 2', iu.k, { secret: 'secret-look-1234567890', av: 'h:n-new', avTs: Date.now() + 1e9 });
     check((await q3.wait((m) => m.t === 'welcome')).av.v === 'h:n-new', 'более поздний выбор принимается при входе');

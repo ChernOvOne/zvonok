@@ -156,7 +156,7 @@ export function createPlus(A) {
     const w = m.who && find(m.who.g);
     if (w && !e && w.by.id === S.me.id && m.who.id !== S.me.id && !r) toast(m.who.s === 'go' ? `${m.who.name}: иду` : m.who.s === 'late' ? `${m.who.name}: через 15 минут` : `${m.who.name}: пас`, m.who.s === 'no' ? 'info' : 'ok');
     if (r && r.ans[S.me.id] && r.ans[S.me.id].s !== 'no') {
-      if (!A.dnd()) { sounds.board('tada', 0.4); zv.attention?.(); }
+      if (!A.dnd()) { sounds.ready(); zv.attention?.(); }
       G_HID.delete(r.id);
       if (S.voiceRoom === r.room) return toast(`Все в сборе: ${r.game}`, 'ok');
       if (!S.focused && !quiet()) notifyAct('g:' + r.id, `${pre}Все в сборе: ${r.game}`, 'Нажмите, чтобы зайти в комнату', ['Зайти'], () => go(r));

@@ -3,6 +3,7 @@ import { Net } from './net.js';
 import { Mic, AUDIO_DEFAULTS, listDevices } from './audio.js';
 import { Voice } from './voice.js';
 import { Sounds } from './sounds.js';
+import { createSfx } from './sfx.js';
 import { icon } from './icons.js';
 import * as U from './util.js';
 import { createView } from './view.js';
@@ -31,6 +32,7 @@ const S = {
   role: null, info: null, bg: new Map(), afterWelcome: null, admin: null, adminBody: null,
 };
 
+let sfx = null; // настройка звуков и мелодий (js/sfx.js)
 let plus = null; // упоминания, сборы в игру, «Момент», рисование (js/plus.js)
 let view = null; // всё видимое: расположение, темы, карточки, нижняя полоса (js/view.js)
 
@@ -124,6 +126,7 @@ async function sendAv(e, n, base, key) {
 }
 const dataBlob = (u) => { const [h, b] = u.split(','), s = atob(b), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return new Blob([a], { type: /data:([^;]+)/.exec(h)[1] }); };
 /** Сменили аватарку: себе сразу, всем серверам — по очереди. */
+const links = () => [[curEntry(), net, S.filesKey], ...[...S.bg].map(([id, b]) => [entryById(id), b.net, b.filesKey])].filter(([e, n]) => e && n);
 function setAvatar(av, pic) {
   S.me = { ...S.me, av, avTs: Math.max(Date.now(), (S.me.avTs || 0) + 1), ...(pic ? { pic } : {}) };
   saveCfg({ profile: S.me });
@@ -435,7 +438,7 @@ async function joinVoice(id, { video = false } = {}) {
   net.send({ t: 'join_voice', room: id, muted: S.muted, deaf: S.deaf, video });
   S.lastState = '';
   sendState();
-  sounds.join();
+  sounds.join(); sounds.warm();
   S.joining = false;
   zv.inCall?.(true);
   // телефон: голосовой звонок в личке — к уху, видео и комнаты — на громкую (как в Telegram)
@@ -771,7 +774,7 @@ async function startCam() {
   track.contentHint = 'motion';
   track.onended = () => stopCam();
   S.cam = stream;
-  voice.setCam(track);
+  voice.setCam(track); sounds.camOn();
   sendState(); renderAll();
 }
 function stopCam(silent) {
@@ -780,7 +783,7 @@ function stopCam(silent) {
   S.cam = null;
   voice.setCam(null);
   sendState();
-  if (!silent) renderAll();
+  if (!silent) { sounds.camOff(); renderAll(); }
 }
 
 function renderPeople() {
@@ -1192,7 +1195,7 @@ function showRing(m, srv) {
   hideRing();
   S.ring = { room: m.room, from: m.from, srv };
   const sname = srv ? srvName(entryById(srv)) : '';
-  if (!dnd()) sounds.ringtone(true);
+  if (!dnd()) sounds.ringtone(true, sfx.ringFor(m), !!S.voiceRoom);
   zv.ring?.(m.group ? `${m.group.name}: ${m.from.name}` : m.from.name, m.video);
   zv.showWindow(); zv.attention();
   const el = document.createElement('div');
@@ -1428,13 +1431,15 @@ function userPop(anchor, id) {
     <div class="pop-vol"><div class="pop-row"><span>Громкость для вас</span><output id="pv-out">${pct}%</output></div>
     <input type="range" id="pv" min="0" max="${top}" step="5" value="${pct}" style="--p:${pct * 100 / top}%" aria-label="Громкость ${esc(u.name)}">
     <div class="pop-row"><span>Заглушить для себя</span><button type="button" class="toggle" id="pv-mute" role="switch" aria-checked="${v.mute ? 'true' : 'false'}"></button></div>
-    <button type="button" class="btn small" id="pv-reset">Сбросить</button></div>
+    <button type="button" class="btn small" id="pv-reset">Сбросить</button>
+    <div class="pop-row snr"><span>Мелодия звонка</span><button type="button" class="btn small" id="pv-ring"><span class="snv">${sfx.whoName(id)}</span>${icon('chevron', 14)}</button></div></div>
     <div class="pop-mod pop-acts">${S.voiceRoom && u.voice === S.voiceRoom && u.id !== S.me.id ? `<button type="button" class="pm" id="pv-wh">${icon('ear', 14)}${S.whisper === id ? 'Перестать шептать' : 'Шепнуть'}</button>` : ''}${rcCanAsk(u) && !S.rc ? `<button type="button" class="pm" data-rc="ask" data-uid="${u.id}">${icon('mouse', 14)}Попросить управление</button>` : S.rc?.peer === u.id ? `<button type="button" class="pm danger" data-rc="end">${icon('x', 14)}Закончить управление</button>` : ''}${u.id !== S.me.id ? `<button type="button" class="pm" id="pv-fav">${icon('star', 14)}${isFav(id) ? 'Из избранного' : 'В избранное'}</button>` : ''}</div>`, { pop: true });
   const dmb = $('#pv-dm', menu); if (dmb) dmb.onclick = () => { closeMenu(); openDm(id); };
   const cb = $('#pv-call', menu); if (cb) cb.onclick = async () => { closeMenu(); const rid = await ensureDm(id); if (rid) { await selectRoom(rid); joinVoice(rid); } };
   const wh = $('#pv-wh', menu); if (wh) wh.onclick = () => { closeMenu(); whisperTo(id); };
   const mi = modItems(u); if (mi.length) { const box = document.createElement('div'); box.className = 'pop-mod'; box.innerHTML = '<span class="lbl">Модерация</span>' + mi.map((x, i) => `<button type="button" class="pm${x.danger ? ' danger' : ''}" data-pm="${i}">${icon(x.icon, 14)}${esc(x.label)}</button>`).join(''); menu.appendChild(box); box.onclick = (e) => { const b = e.target.closest('[data-pm]'); if (!b) return; closeMenu(); mi[+b.dataset.pm].fn(); }; }
   const fv = $('#pv-fav', menu); if (fv) fv.onclick = () => { closeMenu(); toggleFav(u); };
+  $('#pv-ring', menu).onclick = (e) => sfx.pick(e.currentTarget, 'who:' + id);
   const save = () => { S.cfg.userVol = voice.userVol; zv.cfgSet({ userVol: voice.userVol }); renderStage(); };
   $('#pv', menu).oninput = (e) => {
     const val = +e.target.value; e.target.style.setProperty('--p', `${val * 100 / top}%`); $('#pv-out', menu).textContent = `${val}%`;
@@ -1546,7 +1551,6 @@ async function voiceTab(body) {
       <div class="sw"><div>Эхоподавление<small>Нужно, если слушаете через колонки. В наушниках можно выключить — звук станет чище</small></div>${tg('echo', a.echo)}</div>
       <div class="sw"><div>Выравнивать громкость моего голоса<small>Тихий микрофон подтягивается к обычной громкости, слишком громкий — приглушается. Меняется плавно, голос не сжимает</small></div>${tg('alv', a.autoLevel !== false)}</div>
       <div class="sw"><div>Автоусиление микрофона<small>Выравнивает громкость, но сжимает динамику голоса. По умолчанию выключено</small></div>${tg('agc', a.agc)}</div>
-      <div class="sw"><div>Звуки входа, выхода и сообщений</div>${tg('snd', a.sounds)}</div>
     </div>`;
 
   const modeBody = () => {
@@ -1788,7 +1792,7 @@ async function appTab(body) {
   bindTg('ap-notify', (v) => { setApp({ notify: v }); if (v && Notification.permission === 'default') Notification.requestPermission(); });
   $('#ap-vol').onclick = () => { voice.userVol = {}; for (const p of voice.peers.values()) voice._route(p); saveCfg({ userVol: {} }); renderStage(); toast('Громкость участников сброшена', 'ok'); };
 }
-const tabs = () => [['look', 'Внешний вид', lookTab], ['profile', 'Профиль', profileTab], ['voice', 'Голос и звук', voiceTab], ['keys', 'Горячие клавиши', keysTab], ['server', 'Сервер и приглашение', serverTab],
+const tabs = () => [['look', 'Внешний вид', lookTab], ['profile', 'Профиль', profileTab], ['voice', 'Голос и звук', voiceTab], ['sounds', 'Звуки', sfx.tab], ['keys', 'Горячие клавиши', keysTab], ['server', 'Сервер и приглашение', serverTab],
   ...(hasAnyPerm() ? [['admin', 'Управление сервером', adminTab]] : []), ...(S.info?.managed && myCan('stats') ? [['sys', 'Состояние сервера', sysTab]] : []), ['app', 'Приложение', appTab], ['help', 'Помощь', helpTab]].filter(([k]) => !(MOBILE && k === 'keys'));
 function openSettings(tab = 'voice') {
   setTab = tab;
@@ -1798,14 +1802,14 @@ function openSettings(tab = 'voice') {
     <button type="button" class="icon-btn s-close" id="s-close" title="Закрыть (Esc)">${icon('x', 18)}</button></div>
   </div>`, {
     onClose: () => {
-      cancelAnimationFrame(meterRaf);
+      cancelAnimationFrame(meterRaf); sfx.hush();
       mic.stopTest();
       mic.unuse('settings');
       zv.hotkeys.cancel();
     },
   });
   const show = (k) => {
-    setTab = k;
+    setTab = k; sfx.hush();
     cancelAnimationFrame(meterRaf);
     mic.stopTest();
     if (k !== 'voice') mic.unuse('settings');
@@ -1897,7 +1901,12 @@ net.on('status', (s) => {
   if (s === 'unreachable' && S.onboarding) finishWelcome(false, 'Сервер не отвечает. Проверьте интернет и что код скопирован целиком');
   if (s === 'id_taken' && S.onboarding) finishWelcome(false, 'Этот профиль на сервере уже занят. Вставьте свежий код профиля');
   if (s === 'banned' && S.onboarding) finishWelcome(false, 'Вас заблокировали на этом сервере');
-  if (s !== 'online' && S.voiceRoom) renderVpanel();
+  if (s !== 'online' && S.voiceRoom) {
+    renderVpanel();
+    // короткий обрыв не тревожим: звук только если связи нет уже 3 секунды
+    S.lostT ||= setTimeout(() => { if (S.voiceRoom && net.state !== 'online') sounds.error(); }, 3000);
+  }
+  if (s === 'online') { clearTimeout(S.lostT); S.lostT = 0; }
 });
 let stuckAt = 0;
 net.on('stuck', () => {
@@ -1950,7 +1959,7 @@ net.on('welcome', (m) => {
   if (S.test && !S.testStarted) { S.testStarted = true; runTest(S.test); }
   if (!S.test) zv.updates.config(net.base, S.filesKey);
   if (S.afterWelcome) { const f = S.afterWelcome; S.afterWelcome = null; f(); }
-  syncAv(m.av, ce, net, net.base, m.filesKey);
+  syncAv(m.av, ce, net, net.base, m.filesKey); sfx.syncHi(m.hi, ce, net, net.base, m.filesKey);
 });
 net.on('home', (m) => { if (S.info) S.info.home = m.home; view.soon(); });
 // последние слова комнаты — для карточек и списка; сервер присылает их при входе, дальше ведём сами
@@ -2033,7 +2042,8 @@ net.on('presence', (m) => {
     for (const u of S.users) {
       if (u.id === S.me.id) continue;
       const was = prev.get(u.id);
-      if (u.voice === S.voiceRoom && was?.voice !== S.voiceRoom) sounds.otherJoin();
+      if (u.voice === S.voiceRoom && was?.voice !== S.voiceRoom) sfx.friendIn(u);
+      else if (u.voice === S.voiceRoom && u.screen && was && !was.screen && !S.deaf) sounds.otherShare();
     }
     for (const [id, was] of prev) {
       if (id === S.me.id || was.voice !== S.voiceRoom) continue;
@@ -2373,7 +2383,7 @@ function evAlert(e, soon) {
   const k = evKey(e, soon); if (evSeen.has(k)) return; evMark(k);
   const r = e.room && room(e.room);
   const text = evText(e, soon);
-  if (!dnd()) { sounds.board('bell', 0.4); zv.attention(); }
+  if (!dnd()) { sounds.remind(); zv.attention(); }
   toast(text, 'info', r ? { label: 'Войти', fn: () => { selectRoom(r.id); joinVoice(r.id); } } : null, 15000);
   // на телефоне системное уведомление уже пришло из будильника
   if (!zv.eventReminders && !S.focused && !dnd()) notify(text, r ? `Комната «${r.name}»` : fmtWhen(e.ts), () => { if (r) selectRoom(r.id); });
@@ -2580,7 +2590,7 @@ function whisperTo(id) {
 }
 net.on('whisper', (m) => {
   S.whispers = S.whispers || new Set();
-  if (m.on) { S.whispers.add(m.from); if (!dnd()) sounds.board('bell', 0.15); } else S.whispers.delete(m.from);
+  if (m.on) { S.whispers.add(m.from); if (!dnd()) sounds.whisper(); } else S.whispers.delete(m.from);
   plus.momSync();
   renderStage(); renderVpanel();
 });
@@ -3669,7 +3679,7 @@ function phoneShare() {
     if (!S.voiceRoom) { zv.phoneShare.stop(); return; }
     const video = stream.getVideoTracks()[0]; video.contentHint = o.motion ? 'motion' : 'detail';
     S.share = { stream, q, phone: true };
-    voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: o.fps, kbps: o.kbps, motion: o.motion });
+    voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: o.fps, kbps: o.kbps, motion: o.motion }); sounds.shareOn();
     sendState(); renderAll(); toast('Экран видят те, кто нажмёт «Смотреть». Откройте нужное приложение', 'ok');
   };
 }
@@ -3696,7 +3706,7 @@ async function startShare(sourceId, withAudio, qk) {
   video.onended = () => stopShare();
   S.share = { stream, q: qk, src: sourceId };
   voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: q.fps, kbps: q.kbps, motion: q.motion });
-  sendState(); renderAll();
+  sendState(); renderAll(); sounds.shareOn();
   if (qk !== 'rc') toast('Трансляция началась. Друзья увидят кнопку «Смотреть» на вашей плитке', 'ok');
 }
 function stopShare(silent) {
@@ -3707,7 +3717,7 @@ function stopShare(silent) {
   S.share = null; S.inkTold = 0; zv.draw?.off(); zv.phoneShare?.stop();
   voice.setShare(null);
   sendState();
-  if (!silent) { renderAll(); toast('Трансляция остановлена'); }
+  if (!silent) { sounds.shareOff(); renderAll(); toast('Трансляция остановлена'); }
 }
 function openWatch(uid) {
   if (S.watch === uid) return;
@@ -4226,7 +4236,7 @@ function startBg(e) {
   n.on('status', () => renderServers());
   n.on('welcome', (m) => {
     b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || []; b.filesKey = m.filesKey;
-    syncAv(m.av, e, n, n.base, m.filesKey);
+    syncAv(m.av, e, n, n.base, m.filesKey); sfx.syncHi(m.hi, e, n, n.base, m.filesKey);
     { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) n.send(st); }
     b.role = m.role || null; b.ver = m.version || ''; b.replica = !!m.server?.replica;
     if (m.server) { e.info = srvInfo(m.server); learnSpare(e, n, m.server); saveServers(); }
@@ -4473,6 +4483,7 @@ function groupMenu(anchor, r) {
   const items = [
     { label: 'Добавить участников', icon: 'plus', fn: () => groupDialog([], r.id) },
     { label: 'Переименовать', icon: 'edit', fn: () => dialog({ title: 'Название группы', field: { label: 'Название', value: r.name, max: 40 }, ok: 'Сохранить', onOk: (v) => { if (v.f1.trim()) net.send({ t: 'group_update', room: r.id, name: v.f1.trim() }); } }) },
+    { label: 'Мелодия звонка', icon: 'music', fn: () => sfx.pick(anchor, 'who:' + r.id) },
     '-',
     { label: 'Выйти из группы', icon: 'logout', danger: true, fn: () => dialog({ title: `Выйти из «${r.name}»?`, text: 'Переписка пропадёт из вашего списка. Вернуть вас сможет любой участник группы.', ok: 'Выйти', danger: true, ico: 'logout', onOk: () => { if (S.voiceRoom === r.id) leaveVoice(); net.send({ t: 'group_update', room: r.id, remove: S.me.id }); if (S.sel === r.id) selectRoom(S.rooms[0]?.id); } }) },
   ];
@@ -4495,6 +4506,9 @@ const FAQ = [
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Rumpus на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
   ['Запасной сервер', `<p>Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Rumpus заберёт с запасного всё новое и вернёт людей обратно.</p><p>Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.</p><p>Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.</p>`],
+  ['Звуки и мелодии звонка', `<p>«Настройки → Звуки»: пять готовых наборов, а каждому событию можно поставить любой звук из любого набора, свой файл или тишину. Из длинной записи нужный кусок вырезается прямо там.</p>
+    <p><b>Мелодия звонка</b> бывает общей и отдельной для друга: по ней сразу понятно, кто звонит. Поставить её можно и в карточке друга.</p>
+    <p><b>Мой звук для друзей</b>: до трёх секунд, его услышат все в комнате, когда вы заходите. Не хотите слышать чужие, выключите «Слышать звуки друзей».</p>`],
   ['Тише всех', `<p>Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.</p><p>Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.</p>`],
   ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.</p><p>Через три точки сервер можно убрать из списка. Если вы в разговоре, Rumpus сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
@@ -4805,7 +4819,7 @@ async function boot() {
   voice.master = S.cfg.audio.master;
   voice.outputId = S.cfg.audio.outputId;
   voice.userVol = S.cfg.userVol || {};
-  sounds.enabled = S.cfg.audio.sounds && !S.test;
+  sounds.enabled = S.cfg.audio.sounds; sounds.dead = !!S.test; sfx.start(); if (zv.ringNative) sounds.native = zv.ringNative;
   sounds.setSink(S.cfg.audio.outputId);
   S.muted = !!S.cfg.state?.muted; S.deaf = !!S.cfg.state?.deaf;
   voice.deaf = S.deaf;
@@ -4885,6 +4899,9 @@ const allPeople = () => {
   for (const [id, b] of S.bg) { seen = new Set(); add(b.online, true, id, seen); add(b.members, false, id, seen); }
   return out;
 };
+sfx = createSfx({
+  S, zv, MOBILE, voice, sounds, toast, room, saveCfg, saveServers, fileUrl, cmpVer, openModal, openMenu, closeMenu, openSettings, updateAudio, listDevices, allPeople, links, BOARD, tg, bindTg, rng, bindRange,
+});
 plus = createPlus({
   S, zv, MOBILE, net, mic, voice, sounds, toast, room, canUse, saveCfg, fileUrl, avatar, cmpVer, openModal, closeModal, openMenu, openSettings, dialog, upload, myCan, dnd, selectRoom, joinVoice, renderAll, updateUnread, sendState, autosize, switchServer, srvName,
   canRooms: () => !S.info?.managed || S.info?.membersRooms !== false || myCan('rooms'),

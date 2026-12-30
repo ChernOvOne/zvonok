@@ -1064,3 +1064,21 @@ body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx 
 :is([data-look="ink"], [data-look="graphite"], [data-look="plum"]) .btn:is(.pri, .primary) { background: var(--accent); color: var(--accent-ink); }
 [data-look="day"] :is(.isle, .popv.isp, .ring-card), body[data-look="day"][data-view="isle"]:not([data-nar]) .dock { --accent: #c98d58; --accent-ink: #17191d; }
 [data-look="raid"] .btn.primary, [data-look="raid"] .btn.primary:hover { background: var(--solid); box-shadow: none; }
+/* настройка звуков */
+.snl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .35rem; }
+.snr { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.snl .snr { min-height: 2.75rem; padding: .3rem .4rem; border-radius: calc(.8rem * var(--r)); background: rgb(var(--veil) / .05); }
+.snr > b { flex: 1; min-width: 0; font-weight: 500; font-size: .92em; line-height: 1.25; overflow-wrap: anywhere; }
+.snr .icon-btn { flex: none; width: 2.1rem; height: 2.1rem; }
+.snr.on [data-ls] { color: var(--accent); }
+.snr .btn.small { flex: none; max-width: 58%; min-width: 0; gap: .35rem; }
+.snv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .snv span + span::before { content: ": "; } .snp .dim, .snr .dim, .snr small { color: var(--tx3); font-weight: 400; }
+.pl, .ck { display: inline-grid; place-items: center; flex: none; width: 1rem; font-style: normal; }
+.menu.pop.snp-m { width: min(19rem, calc(100vw - 1rem)); overflow: hidden; display: flex; flex-direction: column; } .menu.snp-m[hidden] { display: none; }
+.snp { display: flex; flex-direction: column; min-height: 0; } .snp-l { overflow: hidden auto; max-height: min(26rem, 70vh); min-height: 0; display: flex; flex-direction: column; gap: 1px; }
+.snp button, .snp summary { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 2.3rem; padding: .35rem .6rem; border-radius: calc(.6rem * var(--r)); text-align: left; cursor: pointer; font-size: .92em; }
+.snp button:hover, .snp summary:hover { background: rgb(var(--veil) / .08); } .snp button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .snp button small { display: block; color: var(--tx3); line-height: 1.25; }
+.snp .pl { color: var(--tx3); } .snp button.on .pl { color: var(--accent); } .snp .ck { visibility: hidden; } .snp .sel .ck { visibility: visible; color: var(--accent); } .snp .sel > span { font-weight: 600; }
+.snp h6 { margin: .5rem .6rem .15rem; font-size: .78em; font-weight: 500; color: var(--tx3); } .snp summary { gap: .3rem; color: var(--tx2); list-style: none; } .snp summary::-webkit-details-marker { display: none; } .snp summary::after { content: ""; margin-left: auto; width: .4rem; height: .4rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); } .snp details[open] > summary::after { transform: rotate(225deg); } .snp details button { padding-left: 1.1rem; }
+.dlg.cut { width: min(34rem, 100%); } .dlg.cut canvas { width: 100%; height: 5.6rem; border-radius: calc(.7rem * var(--r)); background: rgb(var(--veil) / .05); color: var(--fg); cursor: grab; touch-action: none; } .dlg.cut .dlg-btns { flex-wrap: wrap; } .dlg.cut #cp { margin-right: auto; }
+.pop-vol .snr { margin-top: .5rem; justify-content: space-between; }

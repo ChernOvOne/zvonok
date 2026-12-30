@@ -19,6 +19,7 @@ import android.net.Network;
 import android.os.PowerManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -41,7 +42,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /** Нативные мелочи: фоновая служба, входящий звонок поверх экрана блокировки. */
 @CapacitorPlugin(name = "ZvNative")
 public class ZvNativePlugin extends Plugin {
-    static final String CH_CALL = "zv_calls";
+    static final String CH_CALL = "zv_calls2"; // без звука: мелодию играет ringPlay, её выбирают в настройках
     static final int CALL_ID = 2;
     private boolean online = false, call = false, screen = false;
     private ZvScreen shot;
@@ -120,8 +121,8 @@ public class ZvNativePlugin extends Plugin {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CH_CALL, ZvService.t("chCalls", "Входящие звонки"), NotificationManager.IMPORTANCE_HIGH);
-            ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+            ch.setSound(null, null);
+            nm.deleteNotificationChannel("zv_calls");
             ch.enableVibration(true);
             ch.setVibrationPattern(new long[] { 0, 800, 600, 800, 600, 800 });
             nm.createNotificationChannel(ch);
@@ -147,6 +148,50 @@ public class ZvNativePlugin extends Plugin {
         }
         pc.resolve();
     }
+
+    private MediaPlayer ring = null;
+    private final Runnable ringOff = this::ringEnd;
+
+    /** Мелодия звонка: файл приложения, свой звук (base64) или системная. Громкость и беззвучный режим — как у обычного звонка. */
+    @PluginMethod
+    public void ringPlay(PluginCall pc) {
+        ui.post(() -> {
+            ringEnd();
+            Context c = getContext();
+            android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+            if (am != null && am.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL) { pc.resolve(); return; }
+            String file = pc.getString("file"), b64 = pc.getString("b64");
+            for (int i = 0; i < 2 && ring == null; i++) { // не открылся выбранный звук — играем системный
+                MediaPlayer p = new MediaPlayer();
+                try {
+                    p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                    if (i == 0 && b64 != null) {
+                        java.io.File f = new java.io.File(c.getCacheDir(), "ring.wav");
+                        try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)); }
+                        p.setDataSource(f.getAbsolutePath());
+                    } else if (i == 0 && file != null && file.matches("snd/[a-z_]+\\.ogg")) {
+                        try (android.content.res.AssetFileDescriptor a = c.getAssets().openFd("public/" + file)) { p.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); }
+                    } else {
+                        android.net.Uri u = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE);
+                        if (u == null) { p.release(); break; } // в системе звонок «без звука»
+                        p.setDataSource(c, u);
+                    }
+                    float v = pc.getFloat("vol", 1f); p.setVolume(v, v);
+                    p.setLooping(true); p.prepare(); p.start(); ring = p;
+                } catch (Exception e) { android.util.Log.w("zv", "ring " + e); p.release(); }
+            }
+            ui.postDelayed(ringOff, 55000);
+            pc.resolve();
+        });
+    }
+
+    private void ringEnd() {
+        ui.removeCallbacks(ringOff);
+        if (ring != null) { try { ring.stop(); } catch (Exception e) { /* уже остановлен */ } ring.release(); ring = null; }
+    }
+
+    @PluginMethod
+    public void ringStop(PluginCall pc) { ui.post(this::ringEnd); pc.resolve(); }
 
     @PluginMethod
     public void cancelCall(PluginCall pc) {
