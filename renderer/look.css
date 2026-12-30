@@ -1056,3 +1056,5 @@ body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx 
 /* голосовое: дорожка всегда помещается, время и скорость не наезжают */
 .vwave { gap: 0; overflow: hidden; } .vwave i { flex: 1 1 0; min-width: 0; max-width: .375rem; background: none; opacity: 1; display: grid; justify-items: center; } .vwave i::before { content: ""; width: 60%; min-width: 1px; height: 100%; border-radius: .125rem; background: var(--tx3); opacity: .6; } .vwave i.on { background: none; } .vwave i.on::before { background: var(--accent); opacity: 1; }
 .vmsg .vdur { flex: none; min-width: 2.3rem; }
+/* под именем в разговоре — волны вместо подписи «в разговоре» */
+.chip small, .seat small { display: flex; align-items: center; gap: .35rem; min-height: 1.3em; min-width: 0; } .seat small { justify-content: center; } .strip:is(.sm, .gr) .chip small { display: none; }
