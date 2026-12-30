@@ -985,7 +985,9 @@
   "Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.": "The owner sets it up: “Server management → Backup server → Connect”. Members don’t have to do anything. The backup also helps when the main server can’t be reached from some network: the connection goes through it.",
   "Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.": "It’s best if the servers are with different companies and in different countries. The backup can also host your other server with its own rooms.",
   "Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Rumpus заберёт с запасного всё новое и вернёт людей обратно.": "If you have two servers of your own, the second can keep a copy of the first: rooms, people, messages and files. When the first stops responding, everyone moves to the backup automatically, usually in under a minute. A call that runs directly is not interrupted. When the first is back, Rumpus fetches everything new from the backup and brings people back.",
-  "Пауза": "Pause"
+  "Пауза": "Pause",
+  "Созвон теперь называется Rumpus. Вход, комнаты и переписка на месте": "Zvonok is now called Rumpus. Your sign-in, rooms and messages are all still here",
+  "До версии 0.10 программа называлась «Созвон». Это та же программа: вход, комнаты и переписка сохраняются, старые ссылки-приглашения работают.": "Before version 0.10 the app was called Zvonok. It is the same app: your sign-in, rooms and messages stay, and old invite links keep working."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1973,6 +1975,8 @@
   "Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.": "Der Besitzer richtet das ein: „Serververwaltung → Reserveserver → Verbinden“. Mitglieder müssen nichts tun. Die Reserve hilft auch, wenn der Hauptserver aus einem Netz nicht erreichbar ist: Die Verbindung läuft dann über sie.",
   "Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.": "Am besten stehen die Server bei verschiedenen Firmen und in verschiedenen Ländern. Auf der Reserve kann auch dein anderer Server mit eigenen Räumen laufen.",
   "Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Rumpus заберёт с запасного всё новое и вернёт людей обратно.": "Wenn du zwei eigene Server hast, kann der zweite eine Kopie des ersten speichern: Räume, Leute, Nachrichten und Dateien. Antwortet der erste nicht mehr, wechseln alle automatisch auf die Reserve, meist in weniger als einer Minute. Ein direktes Gespräch läuft dabei weiter. Ist der erste zurück, holt Rumpus alles Neue von der Reserve und bringt die Leute zurück.",
-  "Пауза": "Pause"
+  "Пауза": "Pause",
+  "Созвон теперь называется Rumpus. Вход, комнаты и переписка на месте": "Zvonok heißt jetzt Rumpus. Anmeldung, Räume und Nachrichten sind noch da",
+  "До версии 0.10 программа называлась «Созвон». Это та же программа: вход, комнаты и переписка сохраняются, старые ссылки-приглашения работают.": "Vor Version 0.10 hieß die App Zvonok. Es ist dieselbe App: Anmeldung, Räume und Nachrichten bleiben, alte Einladungslinks funktionieren weiter."
  }
 }

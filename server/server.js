@@ -17,7 +17,7 @@ const zlib = require('zlib');
 
 const spareLib = require('./spare');
 
-const VERSION = '0.14.0';
+const VERSION = '0.14.1';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
