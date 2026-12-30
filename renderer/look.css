@@ -905,7 +905,7 @@ textarea, select { font: inherit; color: inherit; letter-spacing: inherit; } but
 .pnn { display: grid; place-items: center; min-width: 1.6rem; height: 1.6rem; margin-left: -.3rem; padding: 0 .25rem; border-radius: calc(.8rem * max(var(--r), .2)); background: var(--pop); color: var(--fg); font: 700 .75rem/1 var(--text); z-index: 1; } .mini .pp .pnn { width: var(--f); height: var(--f); margin: 0; border-radius: var(--rc); }
 
 /* окно: за верх можно тащить, кнопки Windows рисует система справа */
-.tp, .mini header { -webkit-app-region: drag; } .tp :is(button, nav, .ism, .rt), .mini :is(button, footer), .dlg, .settings, .menu, .popv, .toast, .ring-card { -webkit-app-region: no-drag; }
+.tp, .mini header { -webkit-app-region: drag; } .tp :is(button, input, nav > *, .ism > *, .rt > *), .mini :is(button, footer), .dlg, .settings, .menu, .popv, .toast, .ring-card { -webkit-app-region: no-drag; }
 body:not(.mobile) .tp { padding-right: calc(100vw - env(titlebar-area-width, 100vw) - .4rem); } body:not(.mobile)[data-mini] .mini { padding-top: .35rem; } body:not(.mobile) .mini header { min-height: 2.2rem; padding-right: calc(100vw - env(titlebar-area-width, 100vw)); }
 #wl { display: contents; } #page:not([hidden]) { display: contents; }
 .srvb .si { border-radius: calc(.5rem * var(--r)); font-size: .8125rem; } .srvb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .srvb > svg { color: var(--faint); } .si { display: grid; place-items: center; flex: none; font-weight: 700; color: #14110d; }

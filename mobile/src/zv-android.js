@@ -14,6 +14,9 @@
   // адрес-IP → имя с настоящим сертификатом (Android не принимает самоподписанные)
   window.zvMapHost = (h) => (/^\d{1,3}(\.\d{1,3}){3}$/.test(h) && !/^127\./.test(h) ? h.replace(/\./g, '-') + '.sslip.io' : h);
 
+  // сеть сменилась (VPN, Wi-Fi, мобильный интернет) — страница сама проверит связь
+  Nat.addListener('network', () => window.dispatchEvent(new Event('zv-net')));
+
   // ---------- уведомления через LocalNotifications ----------
   const clicks = new Map();
   let nid = 100;

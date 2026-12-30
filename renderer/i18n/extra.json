@@ -747,7 +747,9 @@
   "Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.": "The background of a direct chat is changed in the chat’s “⋯” menu, the other person sees it too.",
   "Общая": "Общая",
   "Вы в группе «{0}»": "You’re in the group “{0}”",
-  "На связи {0}": "On the line: {0}"
+  "На связи {0}": "On the line: {0}",
+  "Сервер не отвечает. Если включён VPN, выключите его или выберите в нём другую страну": "The server isn't responding. If a VPN is on, turn it off or pick another country in it",
+  "— проверьте интернет. Иногда провайдер блокирует адрес сервера: попробуйте с VPN или мобильного интернета. Если VPN уже включён, наоборот, выключите его или выберите в нём другую страну: с некоторых адресов VPN сервер недоступен. Если не помогает никому — сервер выключен, напишите владельцу.": "— check your internet. Sometimes a provider blocks the server's address: try with a VPN or mobile data. If a VPN is already on, do the opposite: turn it off or pick another country in it, because the server can't be reached from some VPN addresses. If it doesn't work for anyone, the server is down, so message the owner."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1497,6 +1499,8 @@
   "Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.": "Den Hintergrund eines Direktchats änderst du im Menü „⋯“ des Chats, dein Gegenüber sieht ihn auch.",
   "Общая": "Общая",
   "Вы в группе «{0}»": "Du bist in der Gruppe „{0}“",
-  "На связи {0}": "In der Leitung: {0}"
+  "На связи {0}": "In der Leitung: {0}",
+  "Сервер не отвечает. Если включён VPN, выключите его или выберите в нём другую страну": "Der Server antwortet nicht. Falls ein VPN aktiv ist, schalte es aus oder wähle darin ein anderes Land",
+  "— проверьте интернет. Иногда провайдер блокирует адрес сервера: попробуйте с VPN или мобильного интернета. Если VPN уже включён, наоборот, выключите его или выберите в нём другую страну: с некоторых адресов VPN сервер недоступен. Если не помогает никому — сервер выключен, напишите владельцу.": "— prüfe das Internet. Manchmal sperrt ein Anbieter die Adresse des Servers: Versuche es mit VPN oder mobilem Internet. Ist schon ein VPN aktiv, dann umgekehrt: Schalte es aus oder wähle darin ein anderes Land, denn von manchen VPN-Adressen ist der Server nicht erreichbar. Klappt es bei niemandem, ist der Server aus — schreib dem Besitzer."
  }
 }

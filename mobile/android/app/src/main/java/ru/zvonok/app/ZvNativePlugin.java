@@ -12,6 +12,9 @@ import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.os.PowerManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -34,6 +37,36 @@ public class ZvNativePlugin extends Plugin {
     static final String CH_CALL = "zv_calls";
     static final int CALL_ID = 2;
     private boolean online = false, call = false;
+    private ConnectivityManager.NetworkCallback netCb;
+
+    /** Включили или выключили VPN, перешли с Wi-Fi на мобильный интернет — сообщаем странице, чтобы она переподключилась. */
+    @Override
+    public void load() {
+        try {
+            ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
+            netCb = new ConnectivityManager.NetworkCallback() {
+                private String now = null;
+                @Override
+                public void onLinkPropertiesChanged(Network n, LinkProperties lp) {
+                    String id = n + "/" + lp.getInterfaceName();
+                    if (id.equals(now)) return;
+                    boolean first = now == null;
+                    now = id;
+                    if (!first) notifyListeners("network", new JSObject());
+                }
+                @Override
+                public void onLost(Network n) { now = ""; }
+            };
+            cm.registerDefaultNetworkCallback(netCb);
+        } catch (Exception e) { netCb = null; }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try { if (netCb != null) getContext().getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
+        netCb = null;
+        super.handleOnDestroy();
+    }
 
     private void apply() {
         Context c = getContext();
