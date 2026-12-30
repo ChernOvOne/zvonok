@@ -922,7 +922,23 @@
   "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "The owner or an admin changes the server’s name and picture under “Server management”. Upload your own picture or take a ready-made one, everyone will see it.",
   "Название сервера — его увидят все": "Server name, everyone will see it",
   "Например, Ночная смена": "For example, Night Shift",
-  "Поменять": "Change"
+  "Поменять": "Change",
+  "Вернуть громкость": "Restore volume",
+  "Все тише на {0}%": "Everyone {0}% quieter",
+  "Иначе тише становятся только голоса": "Otherwise only voices get quieter",
+  "Кнопка есть внизу, рядом со «Звуком», а клавишу для игры назначьте в «Горячих клавишах».": "The button is at the bottom next to “Sound”; set a key for games under “Hotkeys”.",
+  "Когда в игре нужно прислушаться: одна кнопка приглушает всех собеседников, она же возвращает громкость.": "For when you need to listen closely in a game: one button turns everyone down, the same button brings the volume back.",
+  "Нажал — тише, ещё раз — обратно": "Press to lower, press again to restore",
+  "Насколько тише": "How much quieter",
+  "Приглушает всех собеседников разом, второе нажатие возвращает громкость. Насколько тише — в «Голос и звук»": "Turns everyone down at once, a second press restores the volume. How much is set in “Voice & audio”",
+  "Приглушать и звук показа экрана": "Lower screen share sound too",
+  "Приглушить всех": "Turn everyone down",
+  "Приглушить всех на {0}%": "Turn everyone down by {0}%",
+  "Тише": "Quieter",
+  "Тише всех": "Quiet everyone",
+  "Тише, пока держу клавишу": "Quieter while I hold the key",
+  "Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.": "Need to listen in a game while everyone is shouting? The “Quieter” button at the bottom turns everyone down at once. Press it again and each person’s volume goes back to what it was.",
+  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Set how much quieter in “Voice & audio” or via the arrow next to the “Sound” button. You can also make it quieter only while you hold the key. Set a key for games under “Hotkeys”. On a phone the button is right in the call notification."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1847,6 +1863,22 @@
   "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "Name und Bild des Servers ändert der Besitzer oder ein Admin unter „Serververwaltung“. Eigenes Bild hochladen oder ein fertiges nehmen, alle sehen es.",
   "Название сервера — его увидят все": "Servername, alle sehen ihn",
   "Например, Ночная смена": "Zum Beispiel Nachtschicht",
-  "Поменять": "Ändern"
+  "Поменять": "Ändern",
+  "Вернуть громкость": "Lautstärke zurück",
+  "Все тише на {0}%": "Alle {0} % leiser",
+  "Иначе тише становятся только голоса": "Sonst werden nur die Stimmen leiser",
+  "Кнопка есть внизу, рядом со «Звуком», а клавишу для игры назначьте в «Горячих клавишах».": "Der Knopf ist unten neben „Ton“; die Taste fürs Spiel legst du unter „Tastenkürzel“ fest.",
+  "Когда в игре нужно прислушаться: одна кнопка приглушает всех собеседников, она же возвращает громкость.": "Wenn du im Spiel genau hinhören musst: Ein Knopf macht alle leiser, derselbe Knopf stellt die Lautstärke wieder her.",
+  "Нажал — тише, ещё раз — обратно": "Drücken: leiser, nochmal: zurück",
+  "Насколько тише": "Wie viel leiser",
+  "Приглушает всех собеседников разом, второе нажатие возвращает громкость. Насколько тише — в «Голос и звук»": "Macht alle auf einmal leiser, nochmal drücken stellt die Lautstärke wieder her. Wie viel, steht unter „Audio“",
+  "Приглушать и звук показа экрана": "Auch den Ton der Bildschirmübertragung",
+  "Приглушить всех": "Alle leiser",
+  "Приглушить всех на {0}%": "Alle um {0} % leiser",
+  "Тише": "Leiser",
+  "Тише всех": "Alle leiser",
+  "Тише, пока держу клавишу": "Leiser, solange ich die Taste halte",
+  "Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.": "Du musst im Spiel hinhören, aber alle schreien? Der Knopf „Leiser“ unten macht alle auf einmal leiser. Nochmal drücken, und jeder hat wieder seine alte Lautstärke.",
+  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Wie viel leiser, stellst du unter „Audio“ oder über den Pfeil am Knopf „Ton“ ein. Dort kannst du auch wählen, dass es nur leiser wird, solange du die Taste hältst. Die Taste fürs Spiel legst du unter „Tastenkürzel“ fest. Auf dem Handy ist der Knopf direkt in der Gesprächsbenachrichtigung."
  }
 }

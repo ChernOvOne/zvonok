@@ -86,12 +86,15 @@ public class ZvNativePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    private boolean quiet = false; // «Тише всех» включено
     private void apply() {
         Context c = getContext();
         Intent i = new Intent(c, ZvService.class);
         if (!online && !call && !screen) { c.stopService(i); return; }
         i.putExtra("call", call);
         i.putExtra("screen", screen);
+        i.putExtra("quiet", quiet);
+        ZvService.onQuiet = () -> ui.post(() -> notifyListeners("quiet", new JSObject()));
         try { ContextCompat.startForegroundService(c, i); } catch (Exception ignored) { }
     }
 
@@ -106,6 +109,7 @@ public class ZvNativePlugin extends Plugin {
     public void setState(PluginCall pc) {
         online = pc.getBoolean("online", online);
         call = pc.getBoolean("call", call);
+        quiet = call && pc.getBoolean("quiet", quiet);
         apply();
         pc.resolve();
     }

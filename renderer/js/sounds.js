@@ -30,6 +30,8 @@ export class Sounds {
   mute() { this._play([[392, 0, 0.1, 'triangle', 0.2]]); }
   unmute() { this._play([[587.33, 0, 0.1, 'triangle', 0.2]]); }
   deaf() { this._play([[349.23, 0, 0.1, 'triangle', 0.2], [261.63, 0.07, 0.14, 'triangle', 0.2]]); }
+  quiet() { this._play([[523.25, 0, 0.07, 'sine', 0.16], [392, 0.06, 0.1, 'sine', 0.13]]); }
+  unquiet() { this._play([[392, 0, 0.07, 'sine', 0.13], [523.25, 0.06, 0.1, 'sine', 0.16]]); }
   undeaf() { this._play([[392, 0, 0.1, 'triangle', 0.2], [523.25, 0.07, 0.14, 'triangle', 0.2]]); }
   message() { this._play([[880, 0, 0.09, 'sine', 0.09], [1174.66, 0.06, 0.16, 'sine', 0.09]]); }
   // вас упомянули: заметнее обычного сообщения, но не тревога

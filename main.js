@@ -511,6 +511,7 @@ function createTray() {
   const menu = Menu.buildFromTemplate([
     { label: T('Открыть Созвон'), click: showWin },
     { label: T('Микрофон вкл/выкл'), click: () => send('hk', { action: 'mute', down: true, toggle: true }) },
+    { label: T('Тише всех'), click: () => send('hk', { action: 'quiet', down: true, toggle: true }) },
     { label: T('Звук вкл/выкл'), click: () => send('hk', { action: 'deaf', down: true, toggle: true }) },
     { type: 'separator' },
     { label: T('Выйти'), click: () => { quitting = true; app.quit(); } },

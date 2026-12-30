@@ -452,6 +452,7 @@ function leaveVoice(silent) {
   net.send({ t: 'leave_voice' });
   if (S.rc) rcEnd(false);
   stopShare(true); closeWatch(); stopCam(true); recordStop(); plus.momStop();
+  if (S.quiet) { S.quiet = false; voice.setQuiet(1); zv.quiet?.(false); }
   S.whisper = null; S.whispers = new Set(); S.wt = null;
   stopCalling();
   zv.inCall?.(false);
@@ -505,13 +506,27 @@ mic.on('problem', () => { sendState(); renderAll(); });
 voice.onChange(() => renderStage());
 setInterval(() => { if (S.voiceRoom) { sendState(); renderVpanel(); } }, 2000);
 
+// ---------- «Тише всех»: одной кнопкой приглушить всех на заданные проценты и ею же вернуть ----------
+const quietPct = () => Math.max(10, Math.min(100, S.cfg.audio.quiet ?? 70));
+function setQuiet(on) {
+  on = !!on && !!S.voiceRoom;
+  if (on === !!S.quiet) return;
+  S.quiet = on;
+  voice.setQuiet(on ? 1 - quietPct() / 100 : 1, S.cfg.audio.quietScr);
+  if (on) sounds.quiet(); else if (S.voiceRoom) sounds.unquiet();
+  zv.quiet?.(on); renderAll(); updateOverlay();
+}
+/** Проценты и «звук показа тоже» меняются на слух, сразу. */
+function quietCfg(patch) { updateAudio(patch); if (S.quiet) voice.setQuiet(1 - quietPct() / 100, S.cfg.audio.quietScr); view?.dock(); }
 function applyHotkeys() {
   const k = S.cfg.keys || {};
-  zv.hotkeys.set({ ptt: S.cfg.audio.mode === 'ptt' ? k.ptt || null : null, mute: k.mute || null, deaf: k.deaf || null, moment: k.moment || null });
+  zv.hotkeys.set({ ptt: S.cfg.audio.mode === 'ptt' ? k.ptt || null : null, mute: k.mute || null, deaf: k.deaf || null, quiet: k.quiet || null, moment: k.moment || null });
 }
-zv.onHotkey(({ action, down }) => {
+zv.onHotkey(({ action, down, toggle }) => {
   if (action === 'ptt') { mic.setPtt(down); S.pttHeld = down; renderVpanel(); return; }
+  if (action === 'quiet' && S.cfg.audio.quietHold && !toggle) { setQuiet(down); return; }
   if (!down) return;
+  if (action === 'quiet') setQuiet(!S.quiet);
   if (action === 'mute') setMuted(!S.muted);
   if (action === 'deaf') setDeaf(!S.deaf);
   if (action === 'moment') plus.momSave();
@@ -1493,6 +1508,7 @@ const KEY_ROWS = [
   ['ptt', 'Нажми и говори', 'Держите — вас слышно. Работает, только когда выбран режим «Нажми и говори»'],
   ['mute', 'Микрофон вкл/выкл', 'Одно нажатие переключает микрофон'],
   ['deaf', 'Звук вкл/выкл', 'Выключает звук и микрофон'],
+  ['quiet', 'Тише всех', 'Приглушает всех собеседников разом, второе нажатие возвращает громкость. Насколько тише — в «Голос и звук»'],
   ['moment', 'Сохранить момент', 'Отправляет в чат последнюю минуту разговора. Сначала включите «Момент» в «Голос и звук»'],
 ];
 
@@ -1507,6 +1523,11 @@ async function voiceTab(body) {
       <div class="field"><span class="lbl">Громкость микрофона</span>${rng('in-gain', 0, 200, 5, Math.round(a.gain * 100), '%', 'Громкость микрофона')}</div>
       <div class="field"><span class="lbl">Общая громкость звука</span>${rng('out-vol', 0, 100, 5, Math.round(a.master * 100), '%', 'Громкость звука')}</div>
     </div>
+    <div class="group"><span class="lbl">Тише всех</span>
+      <p class="hint">Когда в игре нужно прислушаться: одна кнопка приглушает всех собеседников, она же возвращает громкость.</p>${MOBILE ? '' : '<p class="hint">Кнопка есть внизу, рядом со «Звуком», а клавишу для игры назначьте в «Горячих клавишах».</p>'}
+      <div class="field"><span class="lbl">Насколько тише</span>${rng('q-pct', 10, 100, 5, quietPct(), '%', 'Насколько тише')}</div>
+      ${MOBILE ? '' : `<div class="seg2" id="q-hold">${[['', 'Нажал — тише, ещё раз — обратно'], ['1', 'Тише, пока держу клавишу']].map(([v, t]) => `<button type="button" data-v="${v}" class="${(a.quietHold ? '1' : '') === v ? 'sel' : ''}">${t}</button>`).join('')}</div>`}
+      <div class="switches"><div class="sw"><div>Приглушать и звук показа экрана<small>Иначе тише становятся только голоса</small></div>${tg('q-scr', !!a.quietScr)}</div></div></div>
     <div class="group">
       <span class="lbl">Как включается микрофон</span>
       <div class="seg2" id="mode"><button type="button" data-v="vad" class="${a.mode === 'vad' ? 'sel' : ''}">Голосом</button><button type="button" data-v="ptt" class="${a.mode === 'ptt' ? 'sel' : ''}">Нажми и говори</button></div>
@@ -1565,6 +1586,8 @@ async function voiceTab(body) {
     updateAudio({ bitrate: +b.dataset.v });
   };
   bindRange('in-gain', '%', (v) => updateAudio({ gain: v / 100 }));
+  bindRange('q-pct', '%', (v) => quietCfg({ quiet: v })); bindTg('q-scr', (v) => quietCfg({ quietScr: v }));
+  if ($('#q-hold')) $('#q-hold').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; for (const x of b.parentNode.children) x.classList.toggle('sel', x === b); updateAudio({ quietHold: !!b.dataset.v }); };
   bindRange('out-vol', '%', (v) => updateAudio({ master: v / 100 }));
   bindTg('echo', (v) => updateAudio({ echo: v }));
   bindTg('agc', (v) => updateAudio({ agc: v }));
@@ -3302,6 +3325,7 @@ function updateOverlay(force) {
   clearTimeout(ovlT);
   ovlT = setTimeout(() => {
     const list = S.users.filter((u) => u.voice === S.voiceRoom).map((u) => ({ n: u.name, c: u.color, i: U.initials(u.name), s: S.speaking.has(u.id), m: !!(u.muted || u.deaf) }));
+    if (S.quiet) list.unshift({ n: `Все тише на ${quietPct()}%`, c: '#ffd166', i: '↓', s: false, m: false });
     zv.overlay.data(list);
   }, 30);
 }
@@ -4446,6 +4470,7 @@ const FAQ = [
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
+  ['Тише всех', `<p>Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.</p><p>Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.</p>`],
   ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.</p><p>Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
@@ -4798,7 +4823,7 @@ view = createView({
   selectRoom, openWatch, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
   newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,
   userPop, statusMenu, isFav, toggleFav, roleTag, canInvite, canManage, myCan, gameAuto, whisperBar, rcHostBar, renderPeople,
-  serverMenu, srvAll, goServer, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,
+  setQuiet, quietPct, quietCfg, serverMenu, srvAll, goServer, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,
   openPerson: (id, srv) => (srv ? goServer(srv, () => openDm(id)) : openDm(id)),
   // чат снова на экране: он прочитан, лента внизу
   shown: () => { const f = $('#feed'); f.scrollTop = f.scrollHeight; $('#jump').hidden = true; if (chat(S.sel).loaded) markRead(S.sel); renderComposer(); },

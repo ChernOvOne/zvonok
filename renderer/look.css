@@ -1051,3 +1051,6 @@ body[data-nar] #notes > .gline { display: grid; grid-template-columns: auto minm
 /* рисование поверх чужой трансляции */
 .ink { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; touch-action: none; } .ink.on { pointer-events: auto; cursor: crosshair; z-index: 4; } .screen-view .scr-bar { z-index: 5; } #scr-ink.on { background: var(--accent); color: var(--accent-ink); } .screen-view:has(.ink.on) { box-shadow: inset 0 0 0 2px var(--accent); }
 #gd .res.sel { box-shadow: 0 0 0 2px var(--accent); } #gd .res-list { max-height: 15rem; overflow: auto; }
+/* «Тише всех» включено; подпись под именем постоянной ширины, чтобы полоса не сдвигалась и повторный клик попадал в ту же кнопку */
+.cb.q .i { background: color-mix(in srgb, var(--warn) 26%, transparent); color: var(--warn); } .cb.q > button { color: var(--warn) !important; }
+body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx { width: 7.4rem; }

@@ -49,7 +49,7 @@ export class Voice {
     this.ice = [];
     this.bitrate = 96;
     this.outputId = 'default';
-    this.master = 1;
+    this.master = 1; this.quiet = 1; this.quietScr = false;
     this.deaf = false;
     this.userVol = {};
     this.relayOnly = false;
@@ -284,7 +284,7 @@ export class Voice {
     const vol = u.vol ?? 1;
     // выше 100% шкала в децибелах: 200% = +9 дБ, 300% = +18 дБ (на слух заметно громче, а не «чуть-чуть»)
     const userGain = vol <= 1 ? vol : Math.pow(10, ((vol - 1) * 9) / 20);
-    let v = this.deaf || u.mute ? 0 : userGain * this.master;
+    let v = this.deaf || u.mute ? 0 : userGain * this.master * this.quiet;
     if (ANDROID) v = Math.min(1, v);
     if (v <= 1) {
       p.audio.muted = false;
@@ -310,6 +310,12 @@ export class Voice {
   setUserVolume(id, patch) {
     this.userVol[id] = { ...(this.userVol[id] || {}), ...patch };
     const p = this.peers.get(id); if (p) this._route(p);
+  }
+  /** «Тише всех»: все голоса (и звук показа экрана, если так выбрано) разом тише или как были. Плавно, без щелчка. */
+  setQuiet(v, screen) {
+    clearInterval(this.quietT); this.quietScr = !!screen;
+    const from = this.quiet, t0 = performance.now(), go = () => { const k = Math.min(1, (performance.now() - t0) / 140); this.quiet = from + (v - from) * k; for (const p of this.peers.values()) this._route(p); this._routeScreen(); if (k === 1) clearInterval(this.quietT); };
+    this.quietT = setInterval(go, 16);
   }
   setMaster(v) { this.master = v; for (const p of this.peers.values()) this._route(p); this._routeScreen(); }
   setDeaf(d) { this.deaf = d; for (const p of this.peers.values()) this._route(p); this._routeScreen(); }
@@ -451,7 +457,7 @@ export class Voice {
   _routeScreen() {
     if (!this.screenAudio) return;
     this.screenAudio.muted = this.deaf;
-    this.screenAudio.volume = Math.max(0, Math.min(1, this.screenVol * this.master));
+    this.screenAudio.volume = Math.max(0, Math.min(1, this.screenVol * this.master * (this.quietScr ? this.quiet : 1)));
   }
   // ---------- камера ----------
   setCam(track) {

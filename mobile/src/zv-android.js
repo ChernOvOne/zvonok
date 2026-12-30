@@ -161,7 +161,8 @@
     attention: noop, showWindow: noop, setUnread: noop,
     setAutostart: async () => false,
     hotkeys: { set: async () => {}, bind: async () => null, cancel: noop },
-    onHotkey: () => noop,
+    onHotkey: (cb) => { Nat.addListener('quiet', () => cb({ action: 'quiet', down: true, toggle: true })); return noop; },
+    quiet: (on) => Nat.setState({ quiet: !!on }).catch(noop),
     updates: {
       config: (base, key) => { feed = { base, key }; clearInterval(updTimer); setTimeout(() => check(false), 8000); updTimer = setInterval(() => check(false), 2 * 3600e3); },
       check: () => check(true),
@@ -187,7 +188,7 @@
   const tr = globalThis.ZV_LANG?.tr || ((x) => x);
   Nat.setTexts?.({
     chOnline: tr('Созвон в сети'), chOnlineDesc: tr('Значок, пока Созвон работает в фоне'), onTitle: tr('Созвон в сети'),
-    scrTitle: tr('Вы показываете экран'), scrStop: tr('Остановить показ'),
+    scrTitle: tr('Вы показываете экран'), scrStop: tr('Остановить показ'), quietOn: tr('Тише всех'), quietOff: tr('Вернуть громкость'),
     onText: tr('Звонки и сообщения будут приходить'), callTitle: tr('Идёт разговор'), callText: tr('Нажмите, чтобы вернуться в Созвон'),
     chCalls: tr('Входящие звонки'), ringVideo: tr('Видеозвонок в Созвоне'), ringVoice: tr('Звонит вам в Созвоне'),
   }).catch(noop);

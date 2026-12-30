@@ -22,7 +22,7 @@ public class ZvService extends Service {
     // тексты уведомлений приходят из интерфейса на выбранном языке; по умолчанию — русские
     static final java.util.Map<String, String> TXT = new java.util.HashMap<>();
     /** Служба поднялась с правом на показ экрана — можно начинать; кнопка «Остановить» в уведомлении. */
-    static Runnable onScreen = null, onStop = null;
+    static Runnable onScreen = null, onStop = null, onQuiet = null;
     static String t(String k, String def) { String v = TXT.get(k); return v == null || v.isEmpty() ? def : v; }
 
     static void ensureChannel(Context c) {
@@ -37,6 +37,7 @@ public class ZvService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getBooleanExtra("stopScreen", false)) { if (onStop != null) onStop.run(); return START_NOT_STICKY; }
+        if (intent != null && intent.getBooleanExtra("flipQuiet", false)) { if (onQuiet != null) onQuiet.run(); return START_NOT_STICKY; }
         boolean call = intent != null && intent.getBooleanExtra("call", false), scr = intent != null && intent.getBooleanExtra("screen", false);
         ensureChannel(this);
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -50,6 +51,7 @@ public class ZvService extends Service {
             .setSilent(true)
             .setCategory(call ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_SERVICE);
         if (scr) nb.addAction(0, t("scrStop", "Остановить показ"), PendingIntent.getService(this, 3, new Intent(this, ZvService.class).putExtra("stopScreen", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (call) nb.addAction(0, intent.getBooleanExtra("quiet", false) ? t("quietOff", "Вернуть громкость") : t("quietOn", "Тише всех"), PendingIntent.getService(this, 4, new Intent(this, ZvService.class).putExtra("flipQuiet", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         Notification n = nb.build();
         int type = 0;
         if (Build.VERSION.SDK_INT >= 34) {
