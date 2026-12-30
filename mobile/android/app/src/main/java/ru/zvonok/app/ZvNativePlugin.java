@@ -1,6 +1,7 @@
 package ru.zvonok.app;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,16 +20,22 @@ import android.os.PowerManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.media.RingtoneManager;
+import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.view.Window;
+import androidx.activity.result.ActivityResult;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /** Нативные мелочи: фоновая служба, входящий звонок поверх экрана блокировки. */
@@ -36,12 +43,22 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class ZvNativePlugin extends Plugin {
     static final String CH_CALL = "zv_calls";
     static final int CALL_ID = 2;
-    private boolean online = false, call = false;
+    private boolean online = false, call = false, screen = false;
+    private ZvScreen shot;
+    private JavaScriptReplyProxy page; // сюда уходят кадры экрана
     private ConnectivityManager.NetworkCallback netCb;
 
     /** Включили или выключили VPN, перешли с Wi-Fi на мобильный интернет — сообщаем странице, чтобы она переподключилась. */
     @Override
     public void load() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) try {
+            // страница говорит «ready» при запуске и «key», когда ей нужен опорный кадр
+            WebViewCompat.addWebMessageListener(getBridge().getWebView(), "zvScreen", java.util.Collections.singleton(getBridge().getLocalUrl()), (view, message, origin, main, reply) -> {
+                if (!main) return;
+                page = reply;
+                if ("key".equals(message.getData()) && shot != null) shot.key();
+            });
+        } catch (Exception ignored) { }
         try {
             ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
             netCb = new ConnectivityManager.NetworkCallback() {
@@ -63,6 +80,7 @@ public class ZvNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        endScreen(false);
         try { if (netCb != null) getContext().getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
         netCb = null;
         super.handleOnDestroy();
@@ -71,8 +89,9 @@ public class ZvNativePlugin extends Plugin {
     private void apply() {
         Context c = getContext();
         Intent i = new Intent(c, ZvService.class);
-        if (!online && !call) { c.stopService(i); return; }
+        if (!online && !call && !screen) { c.stopService(i); return; }
         i.putExtra("call", call);
+        i.putExtra("screen", screen);
         try { ContextCompat.startForegroundService(c, i); } catch (Exception ignored) { }
     }
 
@@ -129,6 +148,47 @@ public class ZvNativePlugin extends Plugin {
     public void cancelCall(PluginCall pc) {
         getContext().getSystemService(NotificationManager.class).cancel(CALL_ID);
         pc.resolve();
+    }
+
+    /** Показать экран: система спрашивает разрешение, служба получает право, кодек начинает отдавать кадры странице. */
+    @PluginMethod
+    public void screenStart(PluginCall pc) {
+        if (page == null) { pc.reject("old webview"); return; }
+        endScreen(false);
+        startActivityForResult(pc, getContext().getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), "screenResult");
+    }
+
+    @ActivityCallback
+    private void screenResult(PluginCall pc, ActivityResult res) {
+        if (pc == null) return;
+        if (res.getResultCode() != Activity.RESULT_OK || res.getData() == null) { pc.reject("denied", "DENIED"); return; }
+        final Intent data = res.getData();
+        ZvService.onStop = () -> ui.post(() -> endScreen(true));
+        ZvService.onScreen = () -> ui.post(() -> {
+            try {
+                shot = new ZvScreen(getContext(), getContext().getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, data),
+                    pc.getInt("side", 1280), pc.getInt("fps", 30), pc.getInt("kbps", 6000), Boolean.TRUE.equals(pc.getBoolean("audio", false)),
+                    (b) -> ui.post(() -> { if (page != null && screen) try { page.postMessage(b); } catch (Exception ignored) { } }),
+                    () -> ui.post(() -> endScreen(true)));
+                pc.resolve();
+            } catch (Exception e) { endScreen(false); pc.reject(String.valueOf(e)); }
+        });
+        screen = true;
+        apply();
+        // служба не получила право на показ — не оставляем человека ждать
+        ui.postDelayed(() -> { if (ZvService.onScreen != null) { endScreen(false); pc.reject("service"); } }, 6000);
+    }
+
+    @PluginMethod
+    public void screenStop(PluginCall pc) { ui.post(() -> endScreen(false)); pc.resolve(); }
+
+    private void endScreen(boolean tell) {
+        ZvService.onScreen = null;
+        if (shot != null) { ZvScreen s = shot; shot = null; s.stop(); }
+        if (!screen) return;
+        screen = false;
+        apply();
+        if (tell) notifyListeners("screenEnd", new JSObject());
     }
 
     /** Свернуть приложение (кнопка «Назад» на главном экране). */

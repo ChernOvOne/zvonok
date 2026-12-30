@@ -46,10 +46,15 @@ export const inviteLink = (code) => `https://chernovone.github.io/zvonok/#${code
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // разметка как в Telegram: **жирный**, _курсив_, __подчёркнутый__, ~~зачёркнутый~~, ||спойлер||, `код`, > цитата
-function inline(s) {
+// at — упоминания, которые нашёл сервер: [{ id, n }]; me — свой номер, чтобы выделить обращение к себе
+function inline(s, at, me) {
   const codes = [];
   let out = esc(s).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0001${codes.length - 1}\u0001`; });
   out = out.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (_, p, u) => { codes.push(`\u0002${u}`); return `${p}\u0001${codes.length - 1}\u0001`; });
+  if (at?.length) {
+    const ns = [...at].sort((a, b) => b.n.length - a.n.length), re = new RegExp(`(^|[^\\p{L}\\p{N}_])@(${ns.map((x) => esc(x.n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}_])`, 'gu');
+    out = out.replace(re, (all, p, n) => { const x = ns.filter((y) => esc(y.n) === n), hit = x.some((y) => y.id === '*' || y.id === me); if (!x.length) return all; codes.push(`\u0003<span class="at-n${hit ? ' me' : ''}"${x[0].id === '*' ? '' : ` data-who="${esc(x[0].id)}"`} data-nt>@${n}</span>`); return `${p}\u0001${codes.length - 1}\u0001`; });
+  }
   out = out.replace(/\|\|([^|\n](?:[^\n]*?[^|\n])?)\|\|/g, '<span class="spoiler" tabindex="0" title="Спойлер — нажмите, чтобы показать"><span class="sp-in">$1</span></span>');
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   out = out.replace(/__([^_\n]+)__/g, '<u>$1</u>');
@@ -57,13 +62,14 @@ function inline(s) {
   out = out.replace(/(^|[\s(>"«])_([^_\n]+)_(?=$|[\s).,!?:;<"»])/g, '$1<i>$2</i>');
   return out.replace(/\u0001(\d+)\u0001/g, (_, i) => {
     const c = codes[+i];
+    if (c[0] === '\u0003') return c.slice(1);
     return c[0] === '\u0002' ? `<a href="${c.slice(1)}" data-ext>${c.slice(1)}</a>` : `<code>${c}</code>`;
   });
 }
-function blocks(p) {
+function blocks(p, at, me) {
   const out = []; let quote = [], text = [];
-  const flushT = () => { if (text.length) { out.push(inline(text.join('\n'))); text = []; } };
-  const flushQ = () => { if (quote.length) { out.push(`<blockquote>${inline(quote.join('\n'))}</blockquote>`); quote = []; } };
+  const flushT = () => { if (text.length) { out.push(inline(text.join('\n'), at, me)); text = []; } };
+  const flushQ = () => { if (quote.length) { out.push(`<blockquote>${inline(quote.join('\n'), at, me)}</blockquote>`); quote = []; } };
   for (const line of p.split('\n')) {
     const m = /^>\s?(.*)$/.exec(line);
     if (m) { flushT(); quote.push(m[1]); } else { flushQ(); text.push(line); }
@@ -71,9 +77,9 @@ function blocks(p) {
   flushT(); flushQ();
   return out.join('');
 }
-export function fmt(text) {
+export function fmt(text, at, me) {
   const parts = String(text || '').split('```');
-  return parts.map((p, i) => (i % 2 ? `<pre><code>${esc(p.replace(/^[\w-]*\n/, ''))}</code></pre>` : blocks(p))).join('');
+  return parts.map((p, i) => (i % 2 ? `<pre><code>${esc(p.replace(/^[\w-]*\n/, ''))}</code></pre>` : blocks(p, at, me))).join('');
 }
 /** Текст без разметки — для цитат и уведомлений. */
 export const plain = (t) => String(t || '').replace(/\|\|[^|]*\|\|/g, '▒▒▒').replace(/\*\*|__|~~|`/g, '').replace(/^>\s?/gm, '');

@@ -55,6 +55,52 @@
     if (n.length) await LN.schedule({ notifications: n }).catch((e) => console.warn('напоминания', e));
   }
 
+  // уведомления с кнопками: «Собрать в игру». Кнопка открывает приложение и сразу отвечает
+  const acts = new Map(), actL = new Set(), actTypes = new Map();
+  LN.addListener('localNotificationActionPerformed', (a) => {
+    for (const [id, n] of acts) if (n === a.notification.id) { acts.delete(id); const act = a.actionId === 'tap' ? -1 : parseInt(a.actionId, 10); actL.forEach((f) => f({ id, act: Number.isFinite(act) ? act : -1 })); return; }
+  });
+  async function notify({ id, title, body, actions = [] }) {
+    notifyClose(id); const n = ++nid, key = actions.join('|'); acts.set(id, n);
+    if (key && !actTypes.has(key)) { actTypes.set(key, 'zv' + actTypes.size); await LN.registerActionTypes({ types: [...actTypes].map(([k, t]) => ({ id: t, actions: k.split('|').map((x, i) => ({ id: String(i), title: x })) })) }).catch(() => {}); }
+    await LN.schedule({ notifications: [{ id: n, title: String(title), body: String(body || ''), smallIcon: 'ic_stat_zv', autoCancel: true, ...(key ? { actionTypeId: actTypes.get(key) } : {}) }] }).catch(() => {});
+    return true;
+  }
+  function notifyClose(id) { const n = acts.get(id); if (!n) return; acts.delete(id); LN.cancel({ notifications: [{ id: n }] }).catch(() => {}); LN.removeDeliveredNotifications?.({ notifications: [{ id: n }] })?.catch?.(() => {}); }
+
+  // ---------- показ экрана: система отдаёт сжатые кадры, здесь они становятся дорожкой для разговора ----------
+  const scr = window.zvScreen; let shr = null;
+  if (scr) { scr.onmessage = (e) => { if (shr && e.data instanceof ArrayBuffer) shr.take(e.data); }; scr.postMessage('ready'); }
+  Nat.addListener('screenEnd', () => { const s = shr; if (!s) return; stopShare(); s.end(); });
+  function stopShare() { const s = shr; shr = null; if (!s) return; s.close(); Nat.screenStop().catch(() => {}); }
+  async function startShare(o, end) {
+    stopShare();
+    const Gen = window.MediaStreamTrackGenerator, tracks = []; let vw = null, aw = null, cv = null, cg = null, conf = '', wait = true, dec = null;
+    if (Gen) { const t = new Gen({ kind: 'video' }); vw = t.writable.getWriter(); tracks.push(t); } else { cv = document.createElement('canvas'); cg = cv.getContext('2d'); cv.width = 720; cv.height = 1280; tracks.push(cv.captureStream(o.fps).getVideoTracks()[0]); }
+    if (o.audio && Gen && window.AudioData) { const t = new Gen({ kind: 'audio' }); aw = t.writable.getWriter(); tracks.push(t); }
+    const frame = (f) => { if (vw) { vw.write(f).catch(() => f.close()); return; } if (cv.width !== f.displayWidth || cv.height !== f.displayHeight) { cv.width = f.displayWidth; cv.height = f.displayHeight; } cg.drawImage(f, 0, 0); f.close(); };
+    const mk = () => { conf = ''; wait = true; dec = new VideoDecoder({ output: frame, error: (e) => { console.warn('экран', e); if (shr === me) { mk(); scr.postMessage('key'); } } }); };
+    // профиль и уровень H.264 — три байта после заголовка SPS в начале опорного кадра
+    const codecOf = (b) => { for (let i = 0; i < Math.min(b.length - 8, 200); i++) if (!b[i] && !b[i + 1] && b[i + 2] === 1 && (b[i + 3] & 31) === 7) return 'avc1.' + [b[i + 4], b[i + 5], b[i + 6]].map((x) => x.toString(16).padStart(2, '0')).join(''); return ''; };
+    const me = {
+      n: 0, end,
+      take(buf) {
+        const kind = new Uint8Array(buf, 0, 1)[0], ts = Number(new DataView(buf).getBigInt64(8)), b = new Uint8Array(buf, 16);
+        if (kind === 3) { if (aw) aw.write(new AudioData({ format: 's16', sampleRate: 48000, numberOfChannels: 2, numberOfFrames: b.length / 4, timestamp: ts, data: b })).catch(() => {}); return; }
+        const key = kind === 1; me.n++;
+        if (key) { const c = codecOf(b); if (c && c !== conf) { conf = c; dec.configure({ codec: c, optimizeForLatency: true }); } wait = !conf; }
+        if (wait) return;
+        // страница не успевает — ждём следующий опорный кадр, а не копим задержку
+        if (!key && dec.decodeQueueSize > 12) { wait = true; scr.postMessage('key'); return; }
+        dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data: b }));
+      },
+      close() { try { dec.close(); } catch { /* */ } for (const t of tracks) t.stop(); },
+    };
+    mk(); shr = me;
+    try { await Nat.screenStart({ side: o.side, fps: o.fps, kbps: o.kbps * 2, audio: !!aw }); } catch (e) { if (shr === me) shr = null; me.close(); throw new Error(e?.code === 'DENIED' ? 'denied' : e?.message || 'screen'); }
+    return new MediaStream(tracks);
+  }
+
   // ---------- ссылки-приглашения ----------
   let pendingInvite = null;
   const inviteListeners = new Set();
@@ -132,6 +178,8 @@
     audioRoute: (route) => Nat.audioRoute({ route }).catch(() => ({})),
     theme: (t) => { Nat.bars({ color: t.color, light: !!t.light }).catch(noop); },
     onBack: (fn) => { backFn = fn; },
+    notify, notifyClose, onNotify: (cb) => { actL.add(cb); return () => actL.delete(cb); },
+    phoneShare: { ok: () => !!(scr && window.VideoDecoder), sound: () => !!(window.MediaStreamTrackGenerator && window.AudioData) && +(/Android (\d+)/.exec(navigator.userAgent)?.[1] || 0) >= 10, start: startShare, stop: stopShare, frames: () => shr?.n || 0 },
   };
   // тексты системных уведомлений — на языке интерфейса
   // словари подключаются ниже по странице — тексты отдаём, когда она загрузилась
@@ -139,6 +187,7 @@
   const tr = globalThis.ZV_LANG?.tr || ((x) => x);
   Nat.setTexts?.({
     chOnline: tr('Созвон в сети'), chOnlineDesc: tr('Значок, пока Созвон работает в фоне'), onTitle: tr('Созвон в сети'),
+    scrTitle: tr('Вы показываете экран'), scrStop: tr('Остановить показ'),
     onText: tr('Звонки и сообщения будут приходить'), callTitle: tr('Идёт разговор'), callText: tr('Нажмите, чтобы вернуться в Созвон'),
     chCalls: tr('Входящие звонки'), ringVideo: tr('Видеозвонок в Созвоне'), ringVoice: tr('Звонит вам в Созвоне'),
   }).catch(noop);

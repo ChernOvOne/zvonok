@@ -6,6 +6,7 @@ import { Sounds } from './sounds.js';
 import { icon } from './icons.js';
 import * as U from './util.js';
 import { createView } from './view.js';
+import { createPlus } from './plus.js';
 
 const zv = window.zv;
 const $ = (s, r = document) => r.querySelector(s);
@@ -20,7 +21,7 @@ const PROBLEM_TEXT = { nomic: 'Микрофон не найден', silent: 'М�
 const S = {
   cfg: {}, me: null, server: null, test: null,
   rooms: [], users: [], sel: null, voiceRoom: null, joining: false,
-  chats: new Map(), unread: new Map(), speaking: new Set(), typing: new Map(),
+  chats: new Map(), unread: new Map(), at: new Set(), gathers: [], speaking: new Set(), typing: new Map(),
   pending: [], sending: false, editing: null,
   filesKey: '', maxFile: 500 * 1048576,
   muted: false, deaf: false, focused: document.hasFocus(),
@@ -30,6 +31,7 @@ const S = {
   role: null, info: null, bg: new Map(), afterWelcome: null, admin: null, adminBody: null,
 };
 
+let plus = null; // упоминания, сборы в игру, «Момент», рисование (js/plus.js)
 let view = null; // всё видимое: расположение, темы, карточки, нижняя полоса (js/view.js)
 
 const user = (id) => S.users.find((u) => u.id === id);
@@ -58,7 +60,7 @@ const saveCfg = (patch) => { Object.assign(S.cfg, patch); zv.cfgSet(patch); };
 const saveReadSoon = U.debounce(() => zv.cfgSet({ lastRead: S.cfg.lastRead }), 800);
 
 // ---------- серверы: у каждого свои пароли комнат, прочитанное и последняя комната ----------
-const PER = ['roomPass', 'lastRead', 'lastRoom', 'hidden'];
+const PER = ['roomPass', 'lastRead', 'lastRoom', 'hidden', 'notif'];
 const LV = { owner: 3, admin: 2, mod: 1 };
 const ROLE_NAME = { owner: 'владелец', admin: 'админ', mod: 'модератор' };
 const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
@@ -294,6 +296,7 @@ function newRoomDialog() {
     title: 'Новая комната', ico: 'plus',
     field: { label: 'Название', placeholder: 'Например, Игры', max: 40 },
     field2: { toggle: 'Вход по паролю', hint: 'Без пароля комнату не откроют: ни чат, ни голос', label: 'Пароль комнаты', on: false },
+    ...(plus.srv() ? { check: { label: 'Временная: исчезнет, когда все выйдут', on: false } } : {}),
     ok: 'Создать',
     onOk: (v, err) => {
       const name = v.f1.trim();
@@ -301,14 +304,17 @@ function newRoomDialog() {
       if (v.toggle && v.f2.length < 4) { err('Пароль — минимум 4 символа'); return false; }
       S.createNonce = U.uid();
       S.createPass = v.toggle ? v.f2 : '';
-      if (!net.send({ t: 'room_create', name, pass: S.createPass, nonce: S.createNonce })) { err('Нет связи с сервером'); return false; }
+      if (!net.send({ t: 'room_create', name, pass: S.createPass, nonce: S.createNonce, tmp: v.ck || undefined })) { err('Нет связи с сервером'); return false; }
     },
   });
 }
 function roomMenu(anchor, r) {
   if (!canUse(r)) return openMenu(anchor, [{ label: 'Ввести пароль', icon: 'unlock', fn: () => selectRoom(r.id) }]);
   const inv = canInvite() ? [{ label: 'Пригласить в комнату', icon: 'users', fn: () => inviteDialog(r.id) }] : [];
-  if (!canManage(r)) return openMenu(anchor, inv.length ? inv : [{ label: 'Комнатой управляют её создатель и модераторы', icon: 'lock', fn: () => {} }]);
+  inv.push(plus.ntfItem(anchor, r));
+  if (plus.srv()) inv.push({ label: 'Собрать в игру', icon: 'gamepad', fn: () => plus.gDialog(r.id) });
+  if (!canManage(r)) return openMenu(anchor, inv);
+  if (r.tmp) inv.push({ label: 'Оставить комнату насовсем', icon: 'pin', fn: () => { net.send({ t: 'room_update', id: r.id, tmp: false }); toast('Комната больше не исчезнет', 'ok'); } });
   const i = S.rooms.indexOf(r);
   const cats = [...new Set(S.rooms.map((x) => x.cat).filter(Boolean))];
   const items = [...inv, ...(inv.length ? ['-'] : []),
@@ -381,12 +387,13 @@ function markRead(id) {
   S.cfg.lastRead = { ...(S.cfg.lastRead || {}), [id]: ts };
   saveReadSoon();
   if (room(id)?.dm && ts > (S.readSent[id] || 0) && S.focused && !document.hidden && net.send({ t: 'read', room: id, ts })) S.readSent[id] = ts;
-  if (S.unread.has(id)) { S.unread.delete(id); renderRooms(); updateUnread(); }
+  if (S.unread.has(id) || S.at.has(id)) { S.unread.delete(id); S.at.delete(id); renderRooms(); updateUnread(); }
 }
 function updateUnread() {
   let n = 0;
-  for (const v of S.unread.values()) n += v > 0 ? v : 0;
-  for (const b of S.bg.values()) for (const v of b.unread.values()) n += v;
+  // комнаты без уведомлений в общий счёт не идут
+  for (const [id, v] of S.unread) n += v > 0 && plus.loud(id, S.at.has(id)) ? v : 0;
+  for (const [sid, b] of S.bg) for (const [id, v] of b.unread) n += plus.loud(id, false, entryById(sid)?.st) ? v : 0;
   zv.setUnread(n);
   renderServers();
   document.title = n ? `(${n}) Созвон` : 'Созвон';
@@ -431,6 +438,7 @@ async function joinVoice(id, { video = false } = {}) {
   voice.sync(S.users);
   if (r.dm) startCalling(r);
   renderAll();
+  plus.momStart(); plus.momWatch();
   if (video) startCam();
 }
 function leaveVoice(silent) {
@@ -438,7 +446,7 @@ function leaveVoice(silent) {
   if (!S.voiceRoom) return;
   net.send({ t: 'leave_voice' });
   if (S.rc) rcEnd(false);
-  stopShare(true); closeWatch(); stopCam(true); recordStop();
+  stopShare(true); closeWatch(); stopCam(true); recordStop(); plus.momStop();
   S.whisper = null; S.whispers = new Set(); S.wt = null;
   stopCalling();
   zv.inCall?.(false);
@@ -458,7 +466,7 @@ function currentProblem() {
   return voice.netProblem() ? 'net' : null;
 }
 function sendState() {
-  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share, cam: !!S.cam, rec: !!S.rec2, pc: !MOBILE && !!zv.rc };
+  const st = { muted: S.muted, deaf: S.deaf, problem: currentProblem(), screen: !!S.share, cam: !!S.cam, rec: !!S.rec2, pc: !MOBILE && !!zv.rc, mom: plus.momLive() || undefined, noink: (S.share && (MOBILE || S.cfg.share?.ink === false)) || undefined };
   const key = JSON.stringify(st);
   if (key === S.lastState) return;
   if (net.send({ t: 'state', ...st })) S.lastState = key;
@@ -494,13 +502,14 @@ setInterval(() => { if (S.voiceRoom) { sendState(); renderVpanel(); } }, 2000);
 
 function applyHotkeys() {
   const k = S.cfg.keys || {};
-  zv.hotkeys.set({ ptt: S.cfg.audio.mode === 'ptt' ? k.ptt || null : null, mute: k.mute || null, deaf: k.deaf || null });
+  zv.hotkeys.set({ ptt: S.cfg.audio.mode === 'ptt' ? k.ptt || null : null, mute: k.mute || null, deaf: k.deaf || null, moment: k.moment || null });
 }
 zv.onHotkey(({ action, down }) => {
   if (action === 'ptt') { mic.setPtt(down); S.pttHeld = down; renderVpanel(); return; }
   if (!down) return;
   if (action === 'mute') setMuted(!S.muted);
   if (action === 'deaf') setDeaf(!S.deaf);
+  if (action === 'moment') plus.momSave();
 });
 
 // ---------- отрисовка ----------
@@ -846,13 +855,15 @@ function msgHtml(m, prev) {
   const cont2 = cont && !m.reply && !m.fwd;
   // в личке имя и так в шапке, у своих сообщений — тем более
   const head = !cont2 && !mine && !(r?.dm && !r.group);
-  return `<div class="msg${cont2 ? ' cont' : ''}${mine ? ' me' : ''}${m.pin ? ' pinned' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
+  return `<div class="msg${cont2 ? ' cont' : ''}${mine ? ' me' : ''}${m.pin ? ' pinned' : ''}${plus.atMe(m) ? ' hit' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}" data-id="${m.id}">
     ${cont2 || mine ? '' : `<span class="msg-av" data-who="${m.author.id}">${avatar(m.author, 34)}</span>`}
     <div class="msg-body" style="--c:${esc(m.author.color || '#888')}">
       ${head ? `<div class="mh"><b>${esc(m.author.name)}</b>${r && !r.dm ? roleTag(roleOf(m.author.id)) : ''}</div>` : ''}
       ${fw}${rp}
-      ${m.text ? `<div class="mt">${emojify(U.fmt(m.text), m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
+      ${m.text ? `<div class="mt">${emojify(U.fmt(m.text, m.at, S.me.id), m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${m.poll ? pollHtml(m) : ''}
+      ${plus.linkHtml(m)}
+      ${m.voice?.mom ? `<div class="mom-h">${icon('clock', 14)}<span>Момент разговора</span> · <span data-nt>${esc(m.voice.mom.join(', '))}</span></div>` : ''}
       ${files ? `<div class="atts">${files}</div>` : ''}
       ${reacts}
       <span class="at">${m.pin ? `<span class="pin-b" title="Закрепил(а) ${esc(m.pin.by)}">${icon('pin', 12)}</span>` : ''}<time title="${new Date(m.ts).toLocaleString(globalThis.ZV_LANG?.locale || 'ru-RU')}">${U.fmtTime(m.ts)}</time>${tick}</span>
@@ -929,7 +940,7 @@ setInterval(renderTyping, 1000);
 function autosize() { const t = $('#msg'); t.style.height = 'auto'; t.style.height = `${Math.min(220, t.scrollHeight)}px`; }
 let typingSent = 0;
 function onInput() {
-  autosize();
+  autosize(); plus.atInput();
   if (Date.now() - typingSent > 3000 && $('#msg').value.trim() && !S.editing) { typingSent = Date.now(); net.send({ t: 'typing', room: S.sel }); }
 }
 async function addFiles(list) {
@@ -991,7 +1002,7 @@ function upload(it) {
 async function send() {
   if (S.rec) return stopRec(true);
   const ta = $('#msg');
-  const text = ta.value.trim();
+  const text = ta.value.trim(); plus.atClose();
   if (S.sending) return;
   if (S.editing) {
     const c = chat(S.sel); const m = c.list.find((x) => x.id === S.editing);
@@ -1477,6 +1488,7 @@ const KEY_ROWS = [
   ['ptt', 'Нажми и говори', 'Держите — вас слышно. Работает, только когда выбран режим «Нажми и говори»'],
   ['mute', 'Микрофон вкл/выкл', 'Одно нажатие переключает микрофон'],
   ['deaf', 'Звук вкл/выкл', 'Выключает звук и микрофон'],
+  ['moment', 'Сохранить момент', 'Отправляет в чат последнюю минуту разговора. Сначала включите «Момент» в «Голос и звук»'],
 ];
 
 async function voiceTab(body) {
@@ -1709,6 +1721,7 @@ async function appTab(body) {
       <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Когда Созвон свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div>
         <div class="sw"><div>Показывать, во что я играю<small>Пока запущена известная игра, статус сам станет «Играет в …» — если вы не написали свой</small></div>${tg('ap-game', ap.game !== false)}</div></div>
       <div class="seg2" id="ap-ovc">${[['tl', 'Слева сверху'], ['tr', 'Справа сверху'], ['bl', 'Слева снизу'], ['br', 'Справа снизу']].map(([v, t]) => `<button type="button" data-v="${v}" class="${(S.cfg.overlay?.corner || 'tl') === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>` : ''}
+    ${zv.game?.running ? plus.gamesHtml() : ''}
     ${zv.rc ? `<div class="group"><span class="lbl">Удалённое управление</span>
       <span class="hint">Друг в той же комнате или звонке может попросить управление вашим компьютером — на его трансляции кнопка «Управлять». Вы каждый раз решаете сами; прекратить — кнопкой «Прекратить» или трижды Esc.</span>
       ${Object.keys(S.cfg.rcTrust || {}).length ? `<span class="lbl">Разрешено без вопроса</span><div class="ad-list">${Object.entries(S.cfg.rcTrust).map(([id, n]) => `<div class="ad-m"><span style="flex:1">${esc(user(id)?.name || n)}</span><button type="button" class="btn small" data-rcuntrust="${esc(id)}">Убрать</button></div>`).join('')}</div>` : ''}
@@ -1730,6 +1743,7 @@ async function appTab(body) {
   body.querySelectorAll('[data-rcuntrust]').forEach((b) => { b.onclick = () => { const t = { ...(S.cfg.rcTrust || {}) }; delete t[b.dataset.rcuntrust]; saveCfg({ rcTrust: t }); appTab(body); }; });
   $('#upd-check').onclick = () => { S.updInfo = 'Проверяю…'; $('#upd-info').textContent = S.updInfo; zv.updates.check(); };
   $('#upd-now').onclick = installNow;
+  if (zv.game?.running) plus.wireGames(body, () => appTab(body));
   const setApp = (p) => saveCfg({ app: { ...(S.cfg.app || {}), ...p } });
   if (MOBILE) bindTg('ap-bg', (v) => { setApp({ background: v }); zv.setBackground?.(v); });
   else {
@@ -1814,8 +1828,8 @@ function showWelcome(err) {
       const servers = pc.servers.map((x) => ({ ...newEntry(x.srv, x.name), secret: x.secret || U.uid() + U.uid() }));
       if (!servers.length) { errEl.innerHTML = `${icon('warn', 14)}В коде профиля нет серверов`; return; }
       $('#w-go').disabled = true; $('#w-go').textContent = 'Подключаюсь…';
-      zv.cfgSet({ roomPass: null, lastRead: null, hidden: null });
-      saveCfg({ profile: pc.profile, servers, cur: servers[0].id, server: servers[0].srv, roomPass: {}, lastRead: {}, lastRoom: null, hidden: {} });
+      zv.cfgSet({ roomPass: null, lastRead: null, hidden: null, notif: null });
+      saveCfg({ profile: pc.profile, servers, cur: servers[0].id, server: servers[0].srv, roomPass: {}, lastRead: {}, lastRoom: null, hidden: {}, notif: {} });
       start();
       return;
     }
@@ -1871,7 +1885,7 @@ net.on('welcome', (m) => {
   const ce = curEntry();
   if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
-  S.events = m.events || []; setTimeout(evSync, 1500); S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null;
+  S.events = m.events || []; setTimeout(evSync, 1500); S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null; S.gathers = m.gathers || [];
   S.mode = S.cfg.mode || null;
   { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) net.send(st); S.gameSent = gameAuto(); }
   S.filesKey = m.filesKey; S.maxFile = m.maxFile;
@@ -1886,6 +1900,7 @@ net.on('welcome', (m) => {
   }
   const lr = S.cfg.lastRead || {};
   for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.lastTs > (lr[r.id] || 0) && (r.id !== S.sel || !view.chatOn()) && !S.unread.has(r.id)) S.unread.set(r.id, -1);
+  S.at.clear(); for (const r of [...S.rooms, ...S.dms]) if (r.access !== false && r.at > (lr[r.id] || 0) && (r.id !== S.sel || !view.chatOn())) S.at.add(r.id);
   S.talk = m.talk || {}; S.talkAt = Date.now();
   if (m.openRoom && room(m.openRoom)) { S.sel = m.openRoom; view.opened(m.openRoom); }
   if (!room(S.sel)) S.sel = room(S.cfg.lastRoom)?.id || (S.rooms.find(canUse) || S.rooms[0])?.id || null;
@@ -1965,7 +1980,7 @@ net.on('room_created', (m) => {
   if (m.nonce && m.nonce === S.createNonce) {
     if (S.createPass) saveCfg({ roomPass: { ...(S.cfg.roomPass || {}), [m.id]: S.createPass } });
     S.createNonce = null; S.createPass = '';
-    selectRoom(m.id);
+    selectRoom(m.id).then(() => { if (m.tmp && !S.voiceRoom) joinVoice(m.id); });
   }
 });
 net.on('unlock', (m) => {
@@ -1977,6 +1992,8 @@ net.on('presence', (m) => {
   const prev = new Map(S.users.map((u) => [u.id, u]));
   S.users = m.users;
   const mine = S.users.find((u) => u.id === S.me?.id); if (mine) S.role = mine.role || null;
+  // тот, кого смотрели, закончил показ — не держать на экране застывший кадр
+  if (S.watch && !S.wt && prev.get(S.watch)?.screen && !user(S.watch)?.screen) { const n = prev.get(S.watch).name; closeWatch(); toast(`${n}: показ экрана закончен`); }
   if (S.rc && S.users.find((u) => u.id === S.rc.peer)?.voice !== S.voiceRoom) rcEnd(true, `${rcName(S.rc.peer)} вышел(а) — управление закончено`);
   if (S.voiceRoom && S.me) {
     for (const u of S.users) {
@@ -2008,6 +2025,7 @@ net.on('presence', (m) => {
     if (wasIn && !S.users.some((u) => u.id === r.with.id && u.voice === r.id)) { leaveVoice(true); sounds.leave(); toast('Звонок завершён'); }
   }
   voice.sync(S.users);
+  plus.momWatch();
   renderAll();
 });
 net.on('speaking', (m) => {
@@ -2042,13 +2060,16 @@ net.on('msg', (m) => {
   const seen = vis && S.focused && !document.hidden;
   if (seen || mine) { if (vis) markRead(msg.room); else renderRooms(); }
   else {
+    const hit = plus.atMe(msg), loud = plus.loud(msg.room, hit); // hit — упомянули меня
+    if (hit) S.at.add(msg.room);
     S.unread.set(msg.room, Math.max(0, S.unread.get(msg.room) || 0) + 1);
     updateUnread(); renderRooms();
-    if (!dnd()) { sounds.message(); zv.attention(); }
-    if ((S.cfg.app || {}).notify !== false && !S.focused && !dnd()) {
+    if (loud && !dnd()) { if (hit) sounds.mention(); else sounds.message(); zv.attention(); }
+    if (loud && hit && S.focused && !document.hidden) toast(`${msg.author.name} упомянул(а) вас: ${U.plain(msg.text).slice(0, 90)}`, 'info', { label: 'Открыть', fn: () => selectRoom(msg.room).then(() => goMsg(msg.room, msg.id)) }, 9000);
+    if (loud && (S.cfg.app || {}).notify !== false && !S.focused && !dnd()) {
       try {
-        const n = new Notification(r?.dm ? `${msg.author.name} · лично` : `${msg.author.name} · ${r?.name || ''}`, {
-          body: msg.text || (msg.voice ? 'Голосовое сообщение' : msg.files?.length ? `Файл: ${msg.files[0].name}` : ''), silent: true, icon: 'img/icon.png',
+        const n = new Notification(hit ? `${msg.author.name} упомянул(а) вас · ${r?.name || ''}` : r?.dm ? `${msg.author.name} · лично` : `${msg.author.name} · ${r?.name || ''}`, {
+          body: U.plain(msg.text) || (msg.voice ? 'Голосовое сообщение' : msg.files?.length ? `Файл: ${msg.files[0].name}` : ''), silent: true, icon: 'img/icon.png',
         });
         n.onclick = () => { zv.showWindow(); selectRoom(msg.room); };
       } catch { /* уведомления недоступны */ }
@@ -2059,9 +2080,14 @@ net.on('msg', (m) => {
 net.on('edit', (m) => {
   const msg = chat(m.room).list.find((x) => x.id === m.id);
   if (!msg) return;
-  msg.text = m.text; msg.edited = m.edited;
+  msg.text = m.text; msg.edited = m.edited; msg.at = m.at; if ('link' in m) msg.link = m.link || undefined;
   noteEdit(m.id, m.room, (r) => { const b = (r.last || []).find((x) => x.id === m.id); if (b) Object.assign(b, brief(msg)); });
   if (m.room === S.sel) renderFeed('keep');
+});
+// карточка ссылки догоняет сообщение
+net.on('link', (m) => {
+  const msg = chat(m.room).list.find((x) => x.id === m.id); if (!msg) return;
+  msg.link = m.link; if (m.room === S.sel) renderFeed('auto');
 });
 net.on('del', (m) => {
   noteEdit(m.id, m.room, (r) => { r.last = (r.last || []).filter((x) => x.id !== m.id); if (r.pics) r.pics = r.pics.filter((x) => x.m !== m.id); });
@@ -2270,6 +2296,8 @@ function fmtWhen(ts) {
   if (U.dayKey(ts) === U.dayKey(Date.now() + 864e5)) return `завтра в ${t}`;
   return `${d.toLocaleDateString(globalThis.ZV_LANG?.locale || 'ru-RU', { weekday: 'short', day: 'numeric', month: 'long' })}, ${t}`;
 }
+// событие, которое повторяется само
+const REP = { d: 'Каждый день', w: 'Каждую неделю', '2w': 'Раз в две недели', m: 'Раз в месяц' };
 function eventDialog() {
   const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0);
   const pad = (x) => String(x).padStart(2, '0');
@@ -2279,6 +2307,7 @@ function eventDialog() {
     <label class="lbl" for="evd">Когда</label><input id="evd" type="datetime-local" value="${val}">
     <label class="lbl" for="evr">Где</label><select id="evr"><option value="">Без комнаты</option>${S.rooms.map((r) => `<option value="${r.id}"${r.id === S.sel ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
     <label class="lbl" for="evx">Подробности</label><input id="evx" maxlength="300" placeholder="Необязательно">
+    ${plus.srv() ? `<label class="lbl" for="evp">Повторять</label><select id="evp"><option value="">Один раз</option>${Object.entries(REP).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>` : ''}
     <span class="hint">Всем на сервере придёт напоминание за 15 минут и в момент начала.</span>
     <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="evok">Создать</button></div></div>`);
   $('#evt').focus();
@@ -2286,7 +2315,7 @@ function eventDialog() {
     const title = $('#evt').value.trim(); const ts = new Date($('#evd').value).getTime();
     if (!title) return toast('Напишите, что за событие', 'warn');
     if (!ts || ts < Date.now()) return toast('Выберите время в будущем', 'warn');
-    net.send({ t: 'event_create', title, ts, room: $('#evr').value || null, desc: $('#evx').value.trim() });
+    net.send({ t: 'event_create', title, ts, room: $('#evr').value || null, desc: $('#evx').value.trim(), ...($('#evp')?.value ? { rep: $('#evp').value, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) });
     closeModal();
   };
 }
@@ -2296,8 +2325,9 @@ function eventMenu(anchor, id) {
   const items = [];
   if (e.room && room(e.room)) items.push({ label: 'Войти в комнату', icon: 'phone', fn: () => { selectRoom(e.room); joinVoice(e.room); } });
   items.push({ label: e.going.includes(S.me.id) ? 'Не пойду' : 'Пойду', icon: 'check', fn: () => net.send({ t: 'event_go', id }) });
-  if (e.by.id === S.me.id || myCan('events')) items.push('-', { label: 'Удалить событие', icon: 'trash', danger: true, fn: () => net.send({ t: 'event_del', id }) });
-  openMenu(anchor, items, { head: `<div class="menu-head"><b>${esc(e.title)}</b><br>${esc(fmtWhen(e.ts))}${e.desc ? `<br>${esc(e.desc)}` : ''}<br>Идут: ${esc(names.join(', ') || 'пока никто')}</div>` });
+  if (e.rep && (e.by.id === S.me.id || myCan('events'))) items.push({ label: 'Пропустить этот раз', icon: 'next', fn: () => net.send({ t: 'event_skip', id }) });
+  if (e.by.id === S.me.id || myCan('events')) items.push('-', { label: e.rep ? 'Удалить со всеми повторами' : 'Удалить событие', icon: 'trash', danger: true, fn: () => net.send({ t: 'event_del', id }) });
+  openMenu(anchor, items, { head: `<div class="menu-head"><b>${esc(e.title)}</b><br>${esc(fmtWhen(e.ts))}${e.rep ? `<br>${REP[e.rep]}` : ''}${e.desc ? `<br>${esc(e.desc)}` : ''}<br>Идут: ${esc(names.join(', ') || 'пока никто')}</div>` });
 }
 // напоминания: «через 15 минут» и «начинается». Сервер шлёт их только тем, кто в эту минуту на связи,
 // поэтому телефон ставит их в будильник сам, а компьютер при подключении показывает пропущенное
@@ -2327,10 +2357,16 @@ function evSync() {
   const list = [];
   for (const e of S.events || []) {
     const r = e.room && room(e.room); const body = r ? `Комната «${r.name}»` : '';
-    list.push({ id: num(evKey(e, true)), at: e.ts - 15 * 60e3, title: evText(e, true), body });
-    list.push({ id: num(evKey(e, false)), at: e.ts, title: evText(e, false), body });
+    // повторяющееся — сразу на несколько раз вперёд: приложение могут долго не открывать
+    const d = new Date(e.ts), day = d.getDate();
+    for (let i = 0; i < (e.rep ? 4 : 1); i++) {
+      const t = new Date(d); if (e.rep === 'm') { t.setDate(1); t.setMonth(d.getMonth() + i); t.setDate(Math.min(day, new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); } else if (i) t.setDate(day + i * { d: 1, w: 7, '2w': 14 }[e.rep]);
+      const x = i ? { ...e, id: `${e.id}+${i}` } : e;
+      list.push({ id: num(evKey(x, true)), at: +t - 15 * 60e3, title: evText(e, true), body });
+      list.push({ id: num(evKey(x, false)), at: +t, title: evText(e, false), body });
+    }
   }
-  zv.eventReminders(list);
+  zv.eventReminders(list.sort((a, b) => a.at - b.at));
 }
 net.on('events', (m) => {
   S.events = m.events || []; renderEvents(); evSync();
@@ -2504,13 +2540,14 @@ function whisperTo(id) {
   const u = user(id);
   if (S.whisper) net.send({ t: 'whisper', to: S.whisper, on: false });
   S.whisper = S.whisper === id || !u || u.voice !== S.voiceRoom ? null : id;
-  voice.whisper(S.whisper);
+  voice.whisper(S.whisper); plus.momSync();
   if (S.whisper) net.send({ t: 'whisper', to: id, on: true });
   renderAll();
 }
 net.on('whisper', (m) => {
   S.whispers = S.whispers || new Set();
   if (m.on) { S.whispers.add(m.from); if (!dnd()) sounds.board('bell', 0.15); } else S.whispers.delete(m.from);
+  plus.momSync();
   renderStage(); renderVpanel();
 });
 function whisperBar() {
@@ -2700,6 +2737,7 @@ voice.onRewatch = (id, stream) => {
 };
 voice.onRc = (from, m) => {
   if (!m || typeof m !== 'object') return;
+  if (m.t === 'dr') return plus.inkIn(from, m);
   // мы — тот, кем управляют
   if (m.t === 'req') return rcIncoming(from);
   if (m.t === 'stop') { if (S.rc?.peer === from) rcEnd(true, S.rc.role === 'host' ? `${rcName(from)} закончил(а) управление` : `${rcName(from)} прекратил(а) управление`); return; }
@@ -2820,6 +2858,7 @@ function rcVideoPoint(v, e) {
 let rcRaf = 0, rcMove = null;
 function rcAttach() {
   const v = $('#scr-video'), box = $('#screen');
+  plus.inkSet(false);
   if (!v || !box || S.rc?.role !== 'ctl' || box.querySelector('.rc-layer')) return;
   refreshRcBtns();
   const layer = document.createElement('div');
@@ -3390,6 +3429,7 @@ function wireStatic() {
       ...(srv === S.cfg.cur && modItems(u).length ? ['-', ...modItems(u)] : []),
     ]);
   };
+  const ta0 = $('#msg');
   $('#attach').innerHTML = icon('plus', 18);
   $('#send').innerHTML = icon('send', 18, 2.4);
   $('#stage').addEventListener('click', stageAction);
@@ -3397,7 +3437,9 @@ function wireStatic() {
     { label: 'Файл или фото', icon: 'file', fn: () => $('#file-in').click() },
     { label: 'Опрос', icon: 'poll', fn: pollDialog },
     { label: 'Событие — созвон по времени', icon: 'calendar', fn: eventDialog },
+    ...(plus.srv() ? [{ label: 'Собрать в игру', icon: 'gamepad', fn: () => plus.gDialog() }] : []),
   ]);
+  ta0.addEventListener('blur', () => setTimeout(plus.atClose, 150));
   $('#emo').innerHTML = icon('smile', 18);
   $('#emo').onclick = (e) => emojiPicker(e.currentTarget);
   $('#file-in').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
@@ -3405,6 +3447,7 @@ function wireStatic() {
   const ta = $('#msg');
   ta.oninput = onInput;
   ta.onkeydown = (e) => {
+    if (plus.atKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     if (e.key === 'Escape' && S.editing) { e.preventDefault(); cancelEdit(); }
     else if (e.key === 'Escape' && S.replyTo) { e.preventDefault(); cancelReply(); }
@@ -3512,6 +3555,7 @@ const SHARE_Q = {
 };
 async function openSharePicker() {
   if (!S.voiceRoom) { toast('Сначала войдите в комнату', 'warn'); return; }
+  if (MOBILE) return phoneShare();
   let sources = [];
   try { sources = await zv.screen.sources('screen'); } catch { /* */ }
   if (!sources.length) { toast('Не удалось получить список экранов', 'warn'); return; }
@@ -3525,6 +3569,7 @@ async function openSharePicker() {
     <div class="sp-grid" id="sp-grid"></div>
     <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).filter(([, v]) => !v.hidden).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
     <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Созвона в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Созвона — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
+    <div class="sw"><div>Зрители могут рисовать<small>Обведут место на экране — вы увидите рисунок поверх всех окон, через 5 секунд он погаснет</small></div>${tg('sp-ink', prefs.ink !== false)}</div>
     <span class="hint">${voice.relayOnly ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
     <div class="dlg-btns"><button type="button" class="btn" id="sp-cancel">Отмена</button><button type="button" class="btn primary" id="sp-go" disabled>${icon('screen', 16)}Начать трансляцию</button></div>
   </div>`);
@@ -3553,14 +3598,40 @@ async function openSharePicker() {
     q = b.dataset.v; for (const x of $('#sp-q').children) x.classList.toggle('sel', x === b);
   };
   bindTg('sp-audio', (v) => { withAudio = v; });
+  let inkOk = prefs.ink !== false; bindTg('sp-ink', (v) => { inkOk = v; });
   $('#sp-cancel').onclick = closeModal;
   $('#sp-go').onclick = async () => {
     $('#sp-go').disabled = true;
-    saveCfg({ share: { q, audio: withAudio } });
+    saveCfg({ share: { q, audio: withAudio, ink: inkOk } });
     closeModal();
     await startShare(sel, withAudio, q);
   };
 }
+// телефон: экран отдаёт сама система, она же спрашивает разрешение
+function phoneShare() {
+  if (!zv.phoneShare?.ok()) { toast('Показ экрана не поддерживается на этом телефоне: обновите Android System WebView в Google Play', 'warn', null, 9000); return; }
+  const prefs = S.cfg.share || {}; let q = prefs.q || 'detail', snd = prefs.audio !== false;
+  openModal(`<div class="dlg" role="dialog" aria-label="Показать экран"><h3>Показать экран</h3>
+    <div class="seg two" id="sp-q">${Object.entries(SHARE_PH).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
+    ${zv.phoneShare.sound() ? `<div class="sw"><div>Звук телефона<small>Зрители услышат игру или видео. Некоторые приложения свой звук отдавать не разрешают</small></div>${tg('sp-audio', snd)}</div>` : ''}
+    <span class="hint">Собеседники увидят всё, что на экране, вместе с уведомлениями и паролями. Можно свернуть Созвон и открыть любое приложение.</span>
+    <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="sp-go">${icon('screen', 16)}Показать</button></div></div>`);
+  $('#sp-q').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; q = b.dataset.v; for (const x of $('#sp-q').children) x.classList.toggle('sel', x === b); };
+  if ($('#sp-audio')) bindTg('sp-audio', (v) => { snd = v; });
+  $('#modal [data-close]').onclick = closeModal;
+  $('#sp-go').onclick = async () => {
+    saveCfg({ share: { ...prefs, q, audio: snd } }); closeModal();
+    const o = SHARE_PH[q]; let stream;
+    if (S.share?.movie) { wtSend('stop'); stopMovie(true); }
+    try { stream = await zv.phoneShare.start({ side: o.side, fps: o.fps, kbps: o.kbps, audio: snd }, () => stopShare()); } catch (e) { if (e?.message !== 'denied') { console.warn('share', e); toast('Не удалось показать экран', 'warn'); } return; }
+    if (!S.voiceRoom) { zv.phoneShare.stop(); return; }
+    const video = stream.getVideoTracks()[0]; video.contentHint = o.motion ? 'motion' : 'detail';
+    S.share = { stream, q, phone: true };
+    voice.setShare({ video, audio: stream.getAudioTracks()[0] || null, fps: o.fps, kbps: o.kbps, motion: o.motion });
+    sendState(); renderAll(); toast('Экран видят те, кто нажмёт «Смотреть». Откройте нужное приложение', 'ok');
+  };
+}
+const SHARE_PH = { detail: { side: 1600, fps: 20, kbps: 3500, motion: false, t: 'Чётко', d: 'Текст, фото, карты' }, motion: { side: 1280, fps: 30, kbps: 4000, motion: true, t: 'Плавно', d: 'Игры и видео' } };
 async function startShare(sourceId, withAudio, qk) {
   const q = SHARE_Q[qk] || SHARE_Q.detail;
   if (S.share?.movie) { wtSend('stop'); stopMovie(true); }
@@ -3591,7 +3662,7 @@ function stopShare(silent) {
   if (S.rc?.role === 'host') { S.rc.ownShare = false; rcEnd(false); }
   if (S.share.movie) { wtSend('stop'); stopMovie(silent); return; }
   S.share.stream.getTracks().forEach((t) => t.stop());
-  S.share = null;
+  S.share = null; S.inkTold = 0; zv.draw?.off(); zv.phoneShare?.stop();
   voice.setShare(null);
   sendState();
   if (!silent) { renderAll(); toast('Трансляция остановлена'); }
@@ -3613,7 +3684,7 @@ function openWatch(uid) {
       <span class="scr-info" id="scr-info"></span>
       <span class="scr-vol" title="Громкость звука трансляции">${icon('volume', 15)}<input type="range" id="scr-vol" min="0" max="100" step="5" value="${sv}" style="--p:${sv}%" aria-label="Громкость трансляции"></span>
       <select class="scr-q" id="scr-q" title="Качество трансляции для вас — у остальных своё" aria-label="Качество">${[['auto', 'Авто'], ['high', 'Максимум'], ['mid', 'Среднее'], ['low', 'Экономно']].map(([v, t]) => `<option value="${v}"${(S.cfg.watchQ || 'auto') === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
-      <span data-rcslot>${rcBtn(uid)}</span>${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}
+      <span data-rcslot>${rcBtn(uid)}</span>${plus.inkBtn()}${clipBtn()}${cfBtn() || '<span data-cftog hidden></span>'}
       <button type="button" class="icon-btn" id="scr-full" title="Во весь экран (двойной щелчок)">${icon('expand', 17)}</button>
       <button type="button" class="icon-btn" id="scr-close" title="Перестать смотреть">${icon('x', 18)}</button>
     </div>`;
@@ -3628,6 +3699,7 @@ function openWatch(uid) {
   $('#scr-close').onclick = () => { closeWatch(); renderStage(); };
   $('#scr-q').onchange = (e) => { saveCfg({ watchQ: e.target.value }); voice.setWatchQ(e.target.value); };
   camFloats(el);
+  plus.inkOpen();
   if (S.rc?.role === 'ctl' && S.rc.peer === uid) rcAttach();
   $('#scr-vol').oninput = (e) => { const x = +e.target.value; e.target.style.setProperty('--p', `${x}%`); voice.setScreenVol(x / 100); };
   renderStage();
@@ -3636,6 +3708,7 @@ function closeWatch() {
   if (!S.watch) return;
   clipStop();
   if (S.rc?.role === 'ctl') rcEnd(false);
+  plus.inkClose();
   voice.unwatch();
   S.watch = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -4069,9 +4142,9 @@ function switchServer(id, after) {
   if (from) from.st = Object.fromEntries(PER.map((k) => [k, S.cfg[k]]));
   stopBg(id);
   const st = to.st || {};
-  zv.cfgSet({ roomPass: null, lastRead: null, hidden: null }); // в файле настроек объекты сливаются — сначала очищаем
-  saveCfg({ servers: S.cfg.servers, cur: id, server: to.srv, roomPass: st.roomPass || {}, lastRead: st.lastRead || {}, lastRoom: st.lastRoom || null, hidden: st.hidden || {} });
-  S.chats.clear(); S.unread.clear(); S.typing.clear();
+  zv.cfgSet({ roomPass: null, lastRead: null, hidden: null, notif: null }); // в файле настроек объекты сливаются — сначала очищаем
+  saveCfg({ servers: S.cfg.servers, cur: id, server: to.srv, roomPass: st.roomPass || {}, lastRead: st.lastRead || {}, lastRoom: st.lastRoom || null, hidden: st.hidden || {}, notif: st.notif || {} });
+  S.chats.clear(); S.unread.clear(); S.at.clear(); S.gathers = []; S.typing.clear();
   S.rooms = []; S.users = []; S.dms = []; S.sel = null; S.readSent = {}; S.role = null; S.info = null; S.admin = null; S.replyTo = null;
   S.afterWelcome = after || null;
   view.reset();
@@ -4104,13 +4177,15 @@ function startBg(e) {
     if (msg.author.id === S.me.id) return;
     b.unread.set(msg.room, (b.unread.get(msg.room) || 0) + 1);
     updateUnread();
-    if (!dnd()) { sounds.message(); zv.attention(); }
+    const hit = plus.atMe(msg); if (!plus.loud(msg.room, hit, e.st)) return;
+    if (!dnd()) { if (hit) sounds.mention(); else sounds.message(); zv.attention(); }
     const r = b.rooms.find((x) => x.id === msg.room);
     const d = b.dms.find((x) => x.id === msg.room);
     if ((S.cfg.app || {}).notify !== false && !dnd()) {
-      notify(`${srvName(e)} · ${msg.author.name}${d ? ' · лично' : r ? ` · ${r.name}` : ''}`, msgPreview(msg), () => switchServer(e.id, () => selectRoom(msg.room)));
+      notify(`${srvName(e)} · ${msg.author.name}${hit ? ' упомянул(а) вас' : ''}${d ? ' · лично' : r ? ` · ${r.name}` : ''}`, msgPreview(msg), () => switchServer(e.id, () => selectRoom(msg.room)));
     }
   });
+  n.on('gathers', (m) => plus.onGathers(m, e, n));
   n.on('ring', (m) => showRing(m, e.id));
   n.on('ring_end', (m) => {
     if (S.ring?.room === m.room && S.ring.srv === e.id) { hideRing(); if (m.reason === 'cancel') missedCall(m.room, m.from, e.id); }
@@ -4366,6 +4441,18 @@ const FAQ = [
     <p>Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер». Владелец может включить это сразу для всех: «Управление сервером → Как идёт связь у всех по умолчанию».</p>`],
   ['Видео и звонки', `<p>Личный звонок — кнопка «Позвонить» в чате с человеком. Своя камера показывается окошком в углу: его можно перетащить, щелчок меняет вас местами. Кнопка со стрелками разворачивает звонок на всё окно.</p>
     <p>В голосовых комнатах камеры можно перетаскивать, тянуть за уголок, чтобы сделать больше, и «Крупно» — один человек на всю ширину.</p>`],
+  ['Собрать в игру', `<p>Кнопка «Собрать в игру» на главном экране, в «Событиях» и в меню «+» у поля сообщения. Выберите игру, сколько нужно человек и где встречаетесь. Всем, кому открыта комната, придёт приглашение с кнопками «Иду», «Через 15 минут» и «Пас» — ответить можно прямо из уведомления.</p>
+    <p>Когда людей хватает, у всех появится «Все в сборе» и кнопка «Зайти». Тем, кто выбрал «Через 15 минут», Созвон напомнит сам. Сбор исчезает через 3 часа.</p>
+    <p>Вашей игры нет в статусе «Играет в …»? «Настройки → Приложение → Мои игры» — добавьте её из запущенных программ.</p>`],
+  ['Упоминания и уведомления комнат', `<p>Напишите @ и выберите человека: ему придёт отдельный звук, а у комнаты появится значок «@». <b>@все</b> зовёт всех, кому открыта комната.</p>
+    <p>Уведомления настраиваются для каждой комнаты отдельно: откройте её меню «⋯» → «Уведомления»: «Все», «Упоминания» или «Нет». Настройка только ваша.</p>`],
+  ['Сохранить момент', `<p>В разговоре: «Ещё» → «Включить «Момент»». Созвон держит в памяти последние 30 или 60 секунд разговора. Случилось смешное — «Сохранить момент», и запись появится в чате. На компьютере для этого можно назначить клавишу в «Горячих клавишах».</p>
+    <p>Все в комнате видят жёлтый значок у того, кто включил «Момент», и получают об этом сообщение. Пока вы не нажали «Сохранить», запись никуда не отправляется и сама стирается.</p>`],
+  ['Показ экрана и рисование', `<p>На компьютере — кнопка «Экран»: монитор целиком или одно окно. На телефоне — «Ещё» → «Показать экран»: можно свернуть Созвон и открыть любое приложение, его увидят те, кто нажал «Смотреть». Остановить — кнопкой в Созвоне или в шторке.</p>
+    <p>Зрители могут рисовать: карандаш над трансляцией, обведите место. Рисунок видят все зрители и ведущий поверх своего экрана, через 5 секунд он гаснет. Рисовать на вашем экране можно запретить в окне «Показать экран». Поверх игр в режиме «полный экран» рисунок не виден — включите в игре «окно без рамки». На экране телефона рисовать нельзя.</p>`],
+  ['Временные комнаты и повторяющиеся события', `<p>При создании комнаты отметьте «Временная»: она исчезнет вместе с чатом через минуту после того, как все выйдут. Передумали — «Оставить комнату насовсем» в её меню.</p>
+    <p>Событие может повторяться каждый день, каждую неделю, раз в две недели или раз в месяц. Напоминания приходят каждый раз. Один раз можно пропустить: «⋯» у события → «Пропустить этот раз».</p>`],
+  ['Карточки ссылок', `<p>Под ссылкой в чате появляется картинка и заголовок страницы. Страницу открывает ваш сервер, поэтому сайт не видит адреса участников. Видео с YouTube из карточки можно сразу включить всем: «Смотреть вместе». Владелец может выключить карточки в «Управлении сервером».</p>`],
   ['Вид, темы и аватарки', `<p>Настройки → «Внешний вид». Пять расположений: <b>Карточки</b> — все комнаты на одном экране, <b>Обычный</b> — список слева, <b>Вкладки</b> — комнаты сверху, <b>Лобби</b> — люди крупно, <b>Остров</b> — разговор на всё окно. Там же темы, размер текста и картинки комнат: их можно приглушить или выключить.</p>
     <p>Аватарка — в разделе «Профиль». Выберите героя или загрузите свою картинку, её увидят все.</p>
     <p>Окно можно уменьшить до любого размера. В самом маленьком остаются только люди и кнопки.</p>`],
@@ -4450,7 +4537,7 @@ function importProfile(pc) {
       leaveVoice(true);
       const servers = pc.servers.map((x) => ({ ...newEntry(x.srv, x.name), secret: x.secret || U.uid() + U.uid() }));
       if (same) for (const e of S.cfg.servers || []) if (!servers.some((x) => U.sameServer(x.srv, e.srv))) servers.push(e);
-      await zv.cfgSet({ roomPass: null, lastRead: null, hidden: null });
+      await zv.cfgSet({ roomPass: null, lastRead: null, hidden: null, notif: null });
       await zv.cfgSet({ profile: pc.profile, servers, cur: servers[0].id, server: servers[0].srv, lastRoom: null });
       location.reload();
     },
@@ -4478,7 +4565,7 @@ const EV_NAME = {
   join: 'вошёл', leave: 'вышел', bad_pass: 'неверная ссылка', id_taken: 'чужой профиль', banned: 'попытка входа заблокированного',
   kick: 'выгнан на 5 минут', ban: 'заблокирован', unban: 'разблокирован', role: 'новая роль', owner: 'вошёл по ссылке владельца',
   invite: 'новая общая ссылка', update: 'обновление сервера', route: 'сменил(а) путь связи', invite_new: 'создал(а) приглашение',
-  event: 'создал(а) событие', group: 'создал(а) группу', room_ban: 'доступ в комнату', voice_mute: 'микрофон участника', voice_kick: 'убран из разговора',
+  event: 'создал(а) событие', gather: 'собирает в игру', group: 'создал(а) группу', room_ban: 'доступ в комнату', voice_mute: 'микрофон участника', voice_kick: 'убран из разговора',
   backup: 'резервная копия', clean: 'чистка файлов', disk: 'мало места на диске', sys: 'настройки сервера',
 };
 function renderAdmin() {
@@ -4493,7 +4580,8 @@ function renderAdmin() {
       <div class="field"><span class="lbl">Цвет значка</span><div class="swatches" id="ad-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === st.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
       <div class="ad-row"><label class="field"><span class="lbl">Файл не больше, МБ</span><input class="txt" id="ad-mb" type="number" min="1" max="4000" value="${st.maxFileMB}"></label>
         <label class="field"><span class="lbl">Хранить файлы, дней</span><input class="txt" id="ad-days" type="number" min="1" max="3650" value="${st.fileDays}"></label></div>
-      <div class="switches"><div class="sw"><div>Участники могут создавать комнаты<small>Если выключить — только модераторы и выше</small></div>${tg('ad-rooms', st.membersRooms)}</div></div>
+      <div class="switches"><div class="sw"><div>Участники могут создавать комнаты<small>Если выключить — только модераторы и выше</small></div>${tg('ad-rooms', st.membersRooms)}</div>
+        ${st.links === undefined ? '' : `<div class="sw"><div>Карточки ссылок в чате<small>Сервер сам открывает ссылку и показывает заголовок и картинку. Адреса участников сайту не видны</small></div>${tg('ad-links', st.links)}</div>`}</div>
       <div class="field"><span class="lbl">Кто может приглашать</span><div class="seg2" id="ad-invp">${[['all', 'Все'], ['mod', 'Модераторы и выше'], ['admin', 'Только админы']].map(([v, t]) => `<button type="button" data-v="${v}" class="${st.invitePerm === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
       ${st.route ? `<div class="field"><span class="lbl">Как идёт связь у всех по умолчанию</span>
         ${st.turn ? `<div class="seg two" id="ad-route">
@@ -4535,9 +4623,11 @@ function renderAdmin() {
   if (au) au.onclick = () => { const on = au.getAttribute('aria-checked') !== 'true'; au.setAttribute('aria-checked', String(on)); net.send({ t: 'auto_update', on }); };
   const tgr = $('#ad-rooms', body);
   if (tgr) tgr.onclick = () => tgr.setAttribute('aria-checked', String(tgr.getAttribute('aria-checked') !== 'true'));
+  const tgl = $('#ad-links', body);
+  if (tgl) tgl.onclick = () => tgl.setAttribute('aria-checked', String(tgl.getAttribute('aria-checked') !== 'true'));
   const sv = $('#ad-save', body);
   if (sv) sv.onclick = () => {
-    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', invitePerm: $('#ad-invp .sel')?.dataset.v, route: $('#ad-route .sel')?.dataset.v });
+    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', ...(tgl ? { links: tgl.getAttribute('aria-checked') === 'true' } : {}), invitePerm: $('#ad-invp .sel')?.dataset.v, route: $('#ad-route .sel')?.dataset.v });
     toast('Настройки сервера сохранены', 'ok');
   };
   const inv = $('#ad-inv', body);
@@ -4677,8 +4767,12 @@ const allPeople = () => {
   for (const [id, b] of S.bg) { seen = new Set(); add(b.online, true, id, seen); add(b.members, false, id, seen); }
   return out;
 };
+plus = createPlus({
+  S, zv, MOBILE, net, mic, voice, sounds, toast, room, canUse, saveCfg, fileUrl, avatar, cmpVer, openModal, closeModal, openMenu, openSettings, dialog, upload, myCan, dnd, selectRoom, joinVoice, renderAll, updateUnread, sendState, autosize, switchServer, srvName,
+  canRooms: () => !S.info?.managed || S.info?.membersRooms !== false || myCan('rooms'),
+});
 view = createView({
-  S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
+  plus, REP, S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
   openModal, closeModal, openMenu, openSettings, openLightbox, listDevices,
   selectRoom, openWatch, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
   newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,

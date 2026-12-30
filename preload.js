@@ -39,7 +39,12 @@ contextBridge.exposeInMainWorld('zv', {
     onAbort: (cb) => on('rc:abort', cb),
   },
   yt: { status: () => ipcRenderer.invoke('yt:status'), login: () => ipcRenderer.invoke('yt:login'), logout: () => ipcRenderer.invoke('yt:logout') },
-  game: { now: () => ipcRenderer.invoke('game:now'), onChange: (cb) => on('game', cb) },
+  game: { now: () => ipcRenderer.invoke('game:now'), onChange: (cb) => on('game', cb), names: () => ipcRenderer.invoke('game:names'), running: () => ipcRenderer.invoke('game:running'), check: () => ipcRenderer.invoke('game:check') },
+  // уведомление с кнопками: { id, title, body, actions }; ответ приходит в onNotify как { id, act } (−1 — нажали на само уведомление)
+  notify: (d) => ipcRenderer.invoke('ntf:show', d),
+  notifyClose: (id) => ipcRenderer.send('ntf:close', id),
+  onNotify: (cb) => on('ntf', cb),
+  draw: { add: (source, m) => ipcRenderer.send('draw:add', { source, m }), off: () => ipcRenderer.send('draw:off') },
   overlay: {
     set: (on, corner) => ipcRenderer.send('ovl:set', { on, corner }),
     data: (list) => ipcRenderer.send('ovl:data', list),

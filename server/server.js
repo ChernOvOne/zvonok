@@ -475,7 +475,7 @@ function broadcast(obj, except) {
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
 const pub = (u) => ({ id: u.id, name: u.name, color: u.color, av: SET.names[u.id]?.av || undefined, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
-  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc), mom: !!(u.voice && u.mom) || undefined });
+  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc), mom: !!(u.voice && u.mom) || undefined, noink: !!(u.voice && u.screen && u.noink) || undefined });
 const MODES = new Set(['away', 'dnd']);
 const NAME_RE = /^[a-z0-9_]{2,24}$/;
 const assets = (kind) => Object.entries(SET[kind]).map(([name, v]) => ({ name, file: v.file, by: v.by }));
@@ -837,6 +837,7 @@ function handle(user, m, conn) {
       user.screen = !!m.screen;
       user.cam = !!m.cam;
       user.pc = !!m.pc;
+      user.noink = !!m.noink; // показывает экран и не хочет, чтобы на нём рисовали
       user.mom = !!m.mom; // помнит последнюю минуту разговора — это видно всем
       if (!!m.rec !== !!user.rec && user.voice) { user.rec = !!m.rec; toVoice(user.voice, { t: 'rec', from: pub(user), on: user.rec }, user); }
       return broadcastPresence();

@@ -21,6 +21,8 @@ public class ZvService extends Service {
     private PowerManager.WakeLock wake;
     // тексты уведомлений приходят из интерфейса на выбранном языке; по умолчанию — русские
     static final java.util.Map<String, String> TXT = new java.util.HashMap<>();
+    /** Служба поднялась с правом на показ экрана — можно начинать; кнопка «Остановить» в уведомлении. */
+    static Runnable onScreen = null, onStop = null;
     static String t(String k, String def) { String v = TXT.get(k); return v == null || v.isEmpty() ? def : v; }
 
     static void ensureChannel(Context c) {
@@ -34,19 +36,21 @@ public class ZvService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        boolean call = intent != null && intent.getBooleanExtra("call", false);
+        if (intent != null && intent.getBooleanExtra("stopScreen", false)) { if (onStop != null) onStop.run(); return START_NOT_STICKY; }
+        boolean call = intent != null && intent.getBooleanExtra("call", false), scr = intent != null && intent.getBooleanExtra("screen", false);
         ensureChannel(this);
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n = new NotificationCompat.Builder(this, CH)
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_stat_zv)
-            .setContentTitle(call ? t("callTitle", "Идёт разговор") : t("onTitle", "Созвон в сети"))
+            .setContentTitle(scr ? t("scrTitle", "Вы показываете экран") : call ? t("callTitle", "Идёт разговор") : t("onTitle", "Созвон в сети"))
             .setContentText(call ? t("callText", "Нажмите, чтобы вернуться в Созвон") : t("onText", "Звонки и сообщения будут приходить"))
             .setContentIntent(pi)
             .setOngoing(true)
             .setSilent(true)
-            .setCategory(call ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_SERVICE)
-            .build();
+            .setCategory(call ? NotificationCompat.CATEGORY_CALL : NotificationCompat.CATEGORY_SERVICE);
+        if (scr) nb.addAction(0, t("scrStop", "Остановить показ"), PendingIntent.getService(this, 3, new Intent(this, ZvService.class).putExtra("stopScreen", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        Notification n = nb.build();
         int type = 0;
         if (Build.VERSION.SDK_INT >= 34) {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
@@ -54,8 +58,10 @@ public class ZvService extends Service {
         } else if (Build.VERSION.SDK_INT >= 30 && call) {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
         }
+        if (scr && Build.VERSION.SDK_INT >= 29) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
         try {
             ServiceCompat.startForeground(this, ID, n, type);
+            if (scr && onScreen != null) { Runnable r = onScreen; onScreen = null; r.run(); }
         } catch (Exception e) {
             // микрофон в фоне не разрешён (например, нет разрешения) — остаёмся просто «в сети»
             int t = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;

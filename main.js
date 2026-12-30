@@ -1,7 +1,7 @@
 'use strict';
 // Созвон — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
 // глобальные клавиши (нажми-и-говори работает и в играх), загрузки, настройки.
-const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer, powerMonitor, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer, powerMonitor, screen, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -131,6 +131,7 @@ function wireRemote() {
     if (rcFrame && !rcFrame.isDestroyed()) rcFrame.close();
     rcFrame = new BrowserWindow({ ...disp.bounds, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    rcFrame.setBounds(disp.bounds); // при создании Windows урезает окно до панели задач
     rcFrame.setAlwaysOnTop(true, 'screen-saver');
     rcFrame.setIgnoreMouseEvents(true);
     const who = String(name || '').replace(/[<>&"]/g, '').slice(0, 40);
@@ -196,23 +197,11 @@ function ovlSync() {
   if (front) { if (ovl.isVisible()) ovl.hide(); } else if (!ovl.isVisible()) ovl.showInactive();
 }
 // ---------- «Играет в …»: смотрим, не запущена ли известная игра ----------
-// Только названия процессов из списка ниже — что ещё открыто на компьютере, никуда не уходит.
-const GAMES = {
-  'cs2.exe': 'Counter-Strike 2', 'csgo.exe': 'CS:GO', 'dota2.exe': 'Dota 2', 'valorant-win64-shipping.exe': 'Valorant',
-  'league of legends.exe': 'League of Legends', 'fortniteclient-win64-shipping.exe': 'Fortnite', 'r5apex.exe': 'Apex Legends', 'r5apex_dx12.exe': 'Apex Legends',
-  'gta5.exe': 'GTA V', 'gta5_enhanced.exe': 'GTA V', 'rdr2.exe': 'Red Dead Redemption 2', 'tslgame.exe': 'PUBG', 'rustclient.exe': 'Rust',
-  'eldenring.exe': 'Elden Ring', 'cyberpunk2077.exe': 'Cyberpunk 2077', 'witcher3.exe': 'Ведьмак 3', 'overwatch.exe': 'Overwatch 2',
-  'destiny2.exe': 'Destiny 2', 'escapefromtarkov.exe': 'Escape from Tarkov', 'deadbydaylight-win64-shipping.exe': 'Dead by Daylight',
-  'rocketleague.exe': 'Rocket League', 'aces.exe': 'War Thunder', 'worldoftanks.exe': 'Мир танков', 'worldofwarships64.exe': 'Мир кораблей',
-  'dayz_x64.exe': 'DayZ', 'bf2042.exe': 'Battlefield 2042', 'cod.exe': 'Call of Duty', 'helldivers2.exe': 'Helldivers 2',
-  'palworld-win64-shipping.exe': 'Palworld', 'bg3.exe': "Baldur's Gate 3", 'bg3_dx11.exe': "Baldur's Gate 3", 'terraria.exe': 'Terraria',
-  'stardew valley.exe': 'Stardew Valley', 'among us.exe': 'Among Us', 'phasmophobia.exe': 'Phasmophobia', 'lethal company.exe': 'Lethal Company',
-  'marvel-win64-shipping.exe': 'Marvel Rivals', 'pathofexile_x64.exe': 'Path of Exile', 'pathofexile.exe': 'Path of Exile', 'diablo iv.exe': 'Diablo IV',
-  'wow.exe': 'World of Warcraft', 'hearthstone.exe': 'Hearthstone', 'rainbowsix.exe': 'Rainbow Six Siege', 'warframe.x64.exe': 'Warframe',
-  'minecraft.windows.exe': 'Minecraft', 'stalker2-win64-shipping.exe': 'S.T.A.L.K.E.R. 2', 'monsterhunterwilds.exe': 'Monster Hunter Wilds',
-  'factorio.exe': 'Factorio', 'valheim.exe': 'Valheim', 'deadlock.exe': 'Deadlock', 'thefinals.exe': 'The Finals', 'cs16.exe': 'Counter-Strike 1.6',
-};
+// Сравниваем названия процессов со списком games.js и своими играми человека — что ещё открыто на компьютере, никуда не уходит.
+const { GAMES, NAMES: GAME_NAMES } = require('./games.js');
 let gameNow = '';
+// свои игры: [{ exe, name }]; пустое название — «эту программу игрой не считать»
+const myGames = () => Object.fromEntries((Array.isArray(cfg.games) ? cfg.games : []).filter((g) => g && typeof g.exe === 'string').map((g) => [g.exe.toLowerCase(), String(g.name || '').slice(0, 40)]));
 function wireGames() {
   if (process.platform !== 'win32') return;
   const check = () => {
@@ -220,9 +209,12 @@ function wireGames() {
     require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 << 20 }, (err, out) => {
       if (err) return;
       let g = '';
+      const mine = myGames();
       for (const line of String(out).split(/\r?\n/)) {
         const exe = line.slice(1, line.indexOf('"', 1)).toLowerCase();
-        if (GAMES[exe]) { g = GAMES[exe]; break; }
+        const n = mine[exe] ?? GAMES[exe];
+        if (n && mine[exe]) { g = n; break; } // своя игра главнее
+        g = g || n || '';
       }
       if (g !== gameNow) { gameNow = g; send('game', g); }
     });
@@ -230,6 +222,104 @@ function wireGames() {
   setInterval(check, 15000);
   setTimeout(check, 3000);
   ipcMain.handle('game:now', () => gameNow);
+  ipcMain.handle('game:names', () => GAME_NAMES);
+  ipcMain.handle('game:check', () => { check(); return true; });
+  // открытые окна — чтобы выбрать свою игру из списка, а не искать файл
+  ipcMain.handle('game:running', () => new Promise((resolve) => {
+    const ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; @(Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { [pscustomobject]@{ e = $_.ProcessName; t = $_.MainWindowTitle } }) | ConvertTo-Json -Compress";
+    require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 15000, encoding: 'utf8' }, (err, out) => {
+      let l = []; try { l = JSON.parse(out); } catch { /* пусто */ }
+      const skip = /^(applicationframehost|textinputhost|explorer|systemsettings|zvonok|созвон|electron)$/i, seen = new Set();
+      resolve([].concat(l || []).filter((x) => x?.e && !skip.test(x.e) && !seen.has(x.e.toLowerCase()) && seen.add(x.e.toLowerCase())).map((x) => ({ exe: `${x.e}.exe`.toLowerCase(), title: String(x.t || '').slice(0, 80), name: GAMES[`${x.e}.exe`.toLowerCase()] || '' })));
+    });
+  }));
+}
+// ---------- уведомление с кнопками: «Собрать в игру» ----------
+const liveNtf = new Map();
+function wireNotify() {
+  ipcMain.handle('ntf:show', (_e, { id, title, body, actions }) => {
+    if (!Notification.isSupported()) return false;
+    liveNtf.get(id)?.close();
+    const n = new Notification({ title: String(title).slice(0, 100), body: String(body || '').slice(0, 300), icon: ICON, silent: true, actions: (actions || []).slice(0, 4).map((t) => ({ type: 'button', text: String(t).slice(0, 40) })) });
+    const act = (i) => { liveNtf.delete(id); send('ntf', { id, act: i }); };
+    n.on('click', () => act(-1));
+    n.on('action', (d, i) => act(typeof d?.actionIndex === 'number' ? d.actionIndex : i ?? 0));
+    n.on('close', () => { if (liveNtf.get(id) === n) liveNtf.delete(id); });
+    liveNtf.set(id, n); n.show();
+    return true;
+  });
+  ipcMain.on('ntf:close', (_e, id) => { liveNtf.get(id)?.close(); liveNtf.delete(id); });
+}
+
+// ---------- рисование на трансляции: зрители обводят место, ведущий видит это прямо поверх экрана ----------
+// Прозрачное окно на весь показанный монитор, мышь проходит сквозь него. Живёт, пока видны штрихи.
+let dw = null, dwKey = '', dwT = null;
+const DRAW_HTML = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden;background:transparent}canvas{width:100vw;height:100vh;display:block}</style><canvas id="c"></canvas><script>${fs.readFileSync(path.join(ROOT, 'js', 'ink.js'), 'utf8').replace(/^export /gm, "")}
+const ink = createInk(document.getElementById('c'));</script>`;
+// где на экране показанное окно, спрашиваем у Windows маленьким помощником; он живёт, пока видны штрихи
+const WR_CS = `using System; using System.Runtime.InteropServices;
+public static class ZvWr {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  public static void Run() { string s; while ((s = Console.In.ReadLine()) != null) { R r; IntPtr h = (IntPtr)long.Parse(s); Console.Out.WriteLine(IsIconic(h) || DwmGetWindowAttribute(h, 9, out r, 16) != 0 ? "-" : r.l + " " + r.t + " " + (r.r - r.l) + " " + (r.b - r.t)); Console.Out.Flush(); } }
+}`;
+let wr = null, wrQ = [], wrT = null;
+function winRect(hwnd) {
+  if (!wr) {
+    const ps = `$ProgressPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n${WR_CS}\n'@; [ZvWr]::Run()`;
+    const p = wr = require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let buf = '';
+    p.stdout.on('data', (d) => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\n')) >= 0) { const v = buf.slice(0, i).trim().split(' ').map(Number); buf = buf.slice(i + 1); wrQ.shift()?.(v.length === 4 && v[2] > 0 ? screen.screenToDipRect(null, { x: v[0], y: v[1], width: v[2], height: v[3] }) : null); }
+    });
+    p.stdin.on('error', () => {});
+    const end = () => { if (wr !== p) return; wr = null; for (const f of wrQ.splice(0)) f(null); };
+    p.on('error', end); p.on('exit', end);
+  }
+  return new Promise((r) => { wrQ.push(r); try { wr.stdin.write(hwnd + '\n'); } catch { /* помощник закрылся */ } });
+}
+let dwP = null;
+async function drawWin(sourceId) {
+  const hwnd = +(/^window:(\d+)/.exec(sourceId) || [])[1] || 0; let b;
+  if (hwnd) b = await winRect(hwnd);
+  else {
+    const all = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }).catch(() => []), src = all.find((x) => x.id === sourceId);
+    const d = ((src && screen.getAllDisplays().find((x) => String(x.id) === String(src.display_id))) || screen.getPrimaryDisplay()).bounds;
+    b = { ...d, height: d.height - 1 }; // ровно во весь монитор Windows принял бы за полноэкранную программу
+  }
+  if (!b || dwKey !== sourceId) return null;
+  const w = dw = new BrowserWindow({ ...b, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true, show: false, hasShadow: false, enableLargerThanScreen: true,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+  w.setBounds(b); // при создании Windows урезает окно до панели задач
+  w.setAlwaysOnTop(true, 'screen-saver'); w.setIgnoreMouseEvents(true); w.setContentProtection(true); // в саму трансляцию не попадает, иначе зрители видели бы рисунок дважды
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(DRAW_HTML));
+  if (w.isDestroyed()) return null;
+  w.showInactive();
+  if (hwnd) {
+    const follow = async () => { const r = await winRect(hwnd); if (w.isDestroyed()) return; if (!r) w.hide(); else { const o = w.getBounds(); if (o.x !== r.x || o.y !== r.y || o.width !== r.width || o.height !== r.height) w.setBounds(r); if (!w.isVisible()) w.showInactive(); } wrT = setTimeout(follow, 300); };
+    wrT = setTimeout(follow, 300);
+  }
+  return w;
+}
+async function drawOn(sourceId, m) {
+  if (dwKey !== sourceId) { drawOff(); dwKey = sourceId; dwP = drawWin(sourceId).catch(() => null); }
+  clearTimeout(dwT); dwT = setTimeout(drawOff, 12000);
+  const w = await dwP; // штрихи, пришедшие до открытия окна, дождутся его по порядку
+  if (w && !w.isDestroyed()) w.webContents.executeJavaScript(`ink.add(${JSON.stringify(m)})`).catch(() => {});
+}
+function drawOff() {
+  clearTimeout(dwT); clearTimeout(wrT); if (dw && !dw.isDestroyed()) dw.destroy(); dw = null; dwKey = ''; dwP = null;
+  if (wr) { try { wr.stdin.end(); } catch { /* */ } }
+}
+function wireDraw() {
+  ipcMain.on('draw:add', (_e, { source, m }) => {
+    if (!m || typeof m !== 'object' || !/^(screen|window):\d+/.test(source)) return;
+    const p = (Array.isArray(m.p) ? m.p : []).slice(0, 400).map((v) => Math.max(0, Math.min(1, +v || 0)));
+    drawOn(String(source), { u: String(m.u || '').slice(0, 40), k: String(m.k || '').slice(0, 40), n: String(m.n || '').slice(0, 32), c: /^#[0-9a-f]{6}$/i.test(m.c) ? m.c : '#ff5a4e', p, x: m.x ? 1 : 0 });
+  });
+  ipcMain.on('draw:off', drawOff);
 }
 function wireOverlay() {
   ipcMain.on('ovl:set', (_e, { on, corner }) => {
@@ -707,6 +797,8 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     wireIpc();
     wireOverlay();
     wireGames();
+    wireNotify();
+    wireDraw();
     wireYouTube();
     wireRemote();
     createWindow();
