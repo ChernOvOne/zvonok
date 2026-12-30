@@ -1053,3 +1053,6 @@ body[data-nar] #notes > .gline { display: grid; grid-template-columns: auto minm
 .cb.q .i { background: color-mix(in srgb, var(--warn) 26%, transparent); color: var(--warn); } .cb.q > button { color: var(--warn) !important; }
 body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx { width: 7.4rem; }
 .srv-list { display: flex; flex-direction: column; gap: .1rem; max-height: min(26rem, 55vh); overflow: hidden auto; } .srv-row[hidden] { display: none; } .srv-row { flex: none; } #srv-q { margin: 0 0 .35rem; }
+/* голосовое: дорожка всегда помещается, время и скорость не наезжают */
+.vwave { gap: 0; overflow: hidden; } .vwave i { flex: 1 1 0; min-width: 0; max-width: .375rem; background: none; opacity: 1; display: grid; justify-items: center; } .vwave i::before { content: ""; width: 60%; min-width: 1px; height: 100%; border-radius: .125rem; background: var(--tx3); opacity: .6; } .vwave i.on { background: none; } .vwave i.on::before { background: var(--accent); opacity: 1; }
+.vmsg .vdur { flex: none; min-width: 2.3rem; }
