@@ -3534,7 +3534,8 @@ function wireStatic() {
   const netCheck = () => { clearTimeout(checkT); checkT = setTimeout(() => { net.check(); for (const b of S.bg.values()) b.net.check(); }, 400); };
   window.addEventListener('online', netCheck);
   window.addEventListener('zv-net', netCheck);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) netCheck(); });
+  // на телефоне свёрнутое приложение не всегда получает blur — судим и по видимости
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { S.focused = false; return; } if (MOBILE) window.dispatchEvent(new Event('focus')); netCheck(); });
   navigator.mediaDevices.addEventListener('devicechange', async () => {
     if (S.voiceRoom && (mic.problem === 'nomic' || !mic.stream)) {
       mic.users.delete('voice');
@@ -4422,7 +4423,7 @@ const FAQ = [
   ['Как сделать свой сервер', `<p>Нужен VPS — арендованный сервер: Ubuntu 22.04 или 24.04, 1 ядро, 1 ГБ памяти и обязательно <b>белый IPv4-адрес</b>. Подойдёт самый дешёвый тариф почти у любого хостера, обычно 150–400 ₽ в месяц. Хостер пришлёт IP-адрес и пароль от пользователя root.</p>
     <p><b>Из приложения</b> (на компьютере): плашка сервера слева вверху → «Добавить сервер» → «Свой сервер». Введите IP и пароль — Созвон сам зайдёт на сервер и всё поставит за 3–5 минут. Пароль никуда не сохраняется. Вы сразу станете владельцем.</p>
     <p><b>Или командой</b>: зайдите на сервер по SSH и выполните<br><code>curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | sudo bash</code><br>В конце будет ссылка-приглашение для друзей, ссылка и пароль владельца.</p>
-    <p>Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–49400/udp.</p>`],
+    <p>Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–50159/udp.</p>`],
   ['Как пригласить друзей', `<p>Плашка сервера → «Пригласить людей», или в меню комнаты «Пригласить в комнату». Выберите срок и сколько человек смогут войти — получится ссылка и QR-код.</p>
     <p>Друг открывает ссылку: если Созвона нет — скачает его (Windows или Android), если есть — сразу подключится. В комнату с паролем по такой ссылке можно войти без пароля.</p>
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],

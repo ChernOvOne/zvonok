@@ -255,7 +255,7 @@
   "Если выключить — только модераторы и выше": "Ausgeschaltet — nur Moderatoren und höher",
   "Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер».": "Wenn die Verbindung abbricht, aktiviere unter „Server & Einladung“ die Option „Immer über den Server“.",
   "Если ссылка попала не к тем людям — сделайте новую. Кто сейчас в сети, получит её автоматически, старая перестанет работать.": "Wenn der Link in falsche Hände geraten ist, erstelle einen neuen. Wer gerade online ist, bekommt ihn automatisch, der alte funktioniert nicht mehr.",
-  "Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–49400/udp.": "Hat der Hoster eine Firewall im Kontrollpanel, öffne dort die Ports 22, 80, 443, 3478 und 49160–49400/udp.",
+  "Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–50159/udp.": "Hat der Hoster eine Firewall im Kontrollpanel, öffne dort die Ports 22, 80, 443, 3478 und 49160–50159/udp.",
   "Есть новые сообщения": "Neue Nachrichten vorhanden",
   "Есть свой VPS — Созвон сам всё поставит": "Eigener VPS — Zvonok richtet alles selbst ein",
   "Ещё": "Mehr",

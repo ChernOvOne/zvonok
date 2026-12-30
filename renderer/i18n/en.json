@@ -252,7 +252,7 @@
   "Если выключить — только модераторы и выше": "If off — moderators and above only",
   "Если связь рвётся, в «Сервер и приглашение» включите «Всегда через сервер».": "If the connection keeps dropping, turn on “Always via server” in “Server & invite”.",
   "Если ссылка попала не к тем людям — сделайте новую. Кто сейчас в сети, получит её автоматически, старая перестанет работать.": "If the link reached the wrong people, make a new one. Everyone online gets it automatically, and the old one stops working.",
-  "Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–49400/udp.": "If your host has a firewall in its control panel, open ports 22, 80, 443, 3478 and 49160–49400/udp there.",
+  "Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–50159/udp.": "If your host has a firewall in its control panel, open ports 22, 80, 443, 3478 and 49160–50159/udp there.",
   "Есть новые сообщения": "There are new messages",
   "Есть свой VPS — Созвон сам всё поставит": "Have your own VPS — Zvonok will set everything up",
   "Ещё": "More",

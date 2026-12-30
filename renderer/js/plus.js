@@ -121,7 +121,7 @@ export function createPlus(A) {
   function gCards() {
     return gathers().map((g) => {
       const i = gInfo(g);
-      return `<div class="gcard"><span class="gi_">${icon('gamepad', 24)}</span><div class="gc"><h2 data-nt>${esc(g.game)}</h2><small>${g.done ? 'Все в сборе' : `Нужно ${g.need}, идут ${goN(g)}`} · <span data-nt>${esc(gRoom(g))}</span></small>${g.note ? `<p data-nt>${esc(g.note)}</p>` : ''}<div class="gw">${[['go', 'Идут'], ['late', 'Через 15 минут'], ['no', 'Пас']].filter(([k]) => i[k].length).map(([k, t]) => `<span class="w-${k}"><small>${t}</small> <span data-nt>${esc(i[k].join(', '))}</span></span>`).join('')}</div></div><span class="gb">${gBtns(g, 1)}</span></div>`;
+      return `<div class="gcard"><span class="gi_">${icon('gamepad', 24)}</span><div class="gc"><h2 data-nt>${esc(g.game)}</h2><small><span>${g.done ? 'Все в сборе' : `Нужно ${g.need}, идут ${goN(g)}`}</span> · <span data-nt>${esc(gRoom(g))}</span></small>${g.note ? `<p data-nt>${esc(g.note)}</p>` : ''}<div class="gw">${[['go', 'Идут'], ['late', 'Через 15 минут'], ['no', 'Пас']].filter(([k]) => i[k].length).map(([k, t]) => `<span class="w-${k}"><small>${t}</small> <span data-nt>${esc(i[k].join(', '))}</span></span>`).join('')}</div></div><span class="gb">${gBtns(g, 1)}</span></div>`;
     }).join('');
   }
   document.addEventListener('click', (e) => {

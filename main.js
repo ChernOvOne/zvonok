@@ -370,7 +370,17 @@ function saveCfgNow() {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 // Установка своего сервера из приложения: заходим по SSH и запускаем тот же get.sh, что и в инструкции.
 // Пароль живёт только в этом вызове; в конце вывода установщик печатает ссылку владельца.
-function installServer({ host, user, password, port = 22 }, onLine) {
+// Свежий VPS первые минуты загружается и обновляется сам. Если дело не в пароле — подождать и повторить, а не заставлять человека.
+async function installServer(o, onLine) {
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    if (i) { onLine(r.net ? 'Сервер пока не отвечает, пробую ещё раз через 15 секунд…' : 'Не вышло, пробую ещё раз через 15 секунд…'); await new Promise((f) => setTimeout(f, 15000)); }
+    r = await installOnce(o, onLine);
+    if (r.ok || r.stop) break;
+  }
+  return r;
+}
+function installOnce({ host, user, password, port = 22 }, onLine) {
   const { Client } = require('ssh2');
   return new Promise((resolve) => {
     const c = new Client();
@@ -381,7 +391,7 @@ function installServer({ host, user, password, port = 22 }, onLine) {
       const lines = buf.split(/\r?\n/); buf = lines.pop();
       for (const l of lines) if (l.trim()) onLine(l.replace(/ZV1\.[A-Za-z0-9_-]{20,}/g, 'ZV1.…'));
     };
-    const timer = setTimeout(() => finish({ ok: false, error: 'Установка идёт слишком долго (больше 20 минут). Проверьте сервер' }), 20 * 60e3);
+    const timer = setTimeout(() => finish({ ok: false, stop: true, error: 'Установка идёт слишком долго (больше 20 минут). Проверьте сервер' }), 20 * 60e3);
     c.on('ready', () => {
       onLine('Подключился, запускаю установку…');
       const sudo = user === 'root' ? '' : 'sudo -S -p "" ';
@@ -404,7 +414,7 @@ function installServer({ host, user, password, port = 22 }, onLine) {
       clearTimeout(timer);
       const msg = /authentication/i.test(e.message) ? 'Неверный логин или пароль от сервера'
         : /ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|ECONNREFUSED|Timed out/i.test(e.message) ? 'Сервер не отвечает по SSH. Проверьте IP-адрес' : e.message;
-      finish({ ok: false, error: msg });
+      finish({ ok: false, error: msg, stop: /authentication|ENOTFOUND/i.test(e.message), net: true });
     });
     c.connect({ host, port, username: user, password, readyTimeout: 20000, tryKeyboard: true });
     c.on('keyboard-interactive', (_n, _i, _l, prompts, cb) => cb(prompts.map(() => password)));

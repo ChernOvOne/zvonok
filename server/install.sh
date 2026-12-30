@@ -61,12 +61,26 @@ echo "Публичный IP: $IP"
 
 echo "Ставлю пакеты (пара минут)…"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+# Только что купленный VPS первые минуты обновляется сам и держит установщик пакетов — ждём и повторяем, а не падаем.
+apt_() {
+  local i err; err=$(mktemp)
+  for i in $(seq 1 30); do
+    if apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 "$@" 2>"$err"; then rm -f "$err"; return 0; fi
+    # ошибка не из-за занятости и не из-за сети — повторять нет смысла
+    grep -qiE 'lock|dpkg was interrupted|failed to fetch|temporary failure|could not (connect|resolve)|timed out|hash sum mismatch|unable to fetch' "$err" || break
+    [ "$i" = 1 ] && echo "Сервер ещё занят своими обновлениями, жду (бывает до 5 минут)…" >&2
+    grep -qi 'dpkg was interrupted' "$err" && dpkg --configure -a >/dev/null 2>&1 || true
+    sleep 10
+  done
+  tail -3 "$err" >&2; rm -f "$err"; return 1
+}
+apt_ update -qq
 if ! command -v node >/dev/null || [ "$(node -v | cut -c2- | cut -d. -f1)" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource.sh
-  bash /tmp/nodesource.sh >/dev/null 2>&1
+  curl -fsSL --retry 5 --retry-delay 3 https://deb.nodesource.com/setup_22.x -o /tmp/nodesource.sh
+  # этот сценарий сам зовёт apt и падает, если тот занят
+  for i in $(seq 1 12); do bash /tmp/nodesource.sh >/tmp/nodesource.log 2>&1 && break; [ "$i" = 12 ] && { tail -3 /tmp/nodesource.log; exit 1; }; sleep 10; done
 fi
-apt-get -y -qq install nodejs coturn ufw openssl curl certbot unattended-upgrades >/dev/null
+apt_ -y -qq install nodejs coturn ufw openssl curl certbot unattended-upgrades >/dev/null
 
 id zvonok >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin zvonok
 mkdir -p "$APP" "$DATA/tls"
