@@ -599,18 +599,32 @@ export function createView(A) {
   const cropSrc = () => { const { im, z } = CR, s = Math.min(im.width, im.height) / z; CR.x = clamp(s / 2, CR.x, im.width - s / 2); CR.y = clamp(s / 2, CR.y, im.height - s / 2); return [CR.x - s / 2, CR.y - s / 2, s, s]; };
   const paint = (c, s) => { c.width = c.height = s; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(CR.im, ...cropSrc(), 0, 0, s, s); return c; };
   function cropDraw() { if (!CR || !$('#cc')) return; paint($('#cc'), 560); for (const c of $$('.cps canvas')) paint(c, 112); }
-  function cropDlg(im) {
-    const again = !!$('.settings'); CR = { im, z: 1, x: im.width / 2, y: im.height / 2 }; V.pop = null; pop();
-    A.openModal(`<div class="dlg crop"><h3>Ваша аватарка</h3><div class="crp"><canvas id="cc" aria-label="Подвиньте картинку"></canvas></div><label class="zm">${ico('pic', 14)}<input type="range" id="cz" min="0" max="100" value="0" data-r="crop" style="--p:0%" aria-label="Приблизить">${ico('pic', 22)}</label><div class="cps"><span><canvas style="--s:5rem"></canvas><small>В разговоре</small></span><span><canvas style="--s:2.25rem"></canvas><small>В чате</small></span><span><canvas style="--s:1.4rem"></canvas><small>В списке</small></span></div><div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" data-a="cropok">Поставить</button></div></div>`, { onClose: () => { CR?.im.close?.(); CR = null; if (again) setTimeout(() => A.openSettings('profile'), 0); } });
+  const ME = { title: 'Ваша аватарка', back: 'profile', s: 320, cap: ['В разговоре', 'В чате', 'В списке'], set(d) { A.setAvatar('p', d); A.toast('Аватарка поставлена', 'ok'); } };
+  let CT = ME;
+  function cropDlg(im, to = ME) {
+    const again = to.back && (to !== ME || !!$('.settings')); CT = to; CR = { im, z: 1, x: im.width / 2, y: im.height / 2 }; V.pop = null; pop();
+    A.openModal(`<div class="dlg crop"><h3>${to.title}</h3><div class="crp"><canvas id="cc" aria-label="Подвиньте картинку"></canvas></div><label class="zm">${ico('pic', 14)}<input type="range" id="cz" min="0" max="100" value="0" data-r="crop" style="--p:0%" aria-label="Приблизить">${ico('pic', 22)}</label><div class="cps"><span><canvas style="--s:5rem"></canvas><small>${to.cap[0]}</small></span><span><canvas style="--s:2.25rem"></canvas><small>${to.cap[1]}</small></span><span><canvas style="--s:1.4rem"></canvas><small>${to.cap[2]}</small></span></div><div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" data-a="cropok">Поставить</button></div></div>`, { onClose: () => { CR?.im.close?.(); CR = null; if (again) setTimeout(() => A.openSettings(to.back), 0); } });
     cropDraw();
   }
   const zoom = (z) => { CR.z = clamp(1, z, 5); const r = $('#cz'), v = (CR.z - 1) / 4 * 100; r.value = v; r.style.setProperty('--p', v + '%'); cropDraw(); };
   const toBlob = (c, q) => new Promise((ok) => c.toBlob(ok, 'image/webp', q));
   async function pick(f, to) {
     if (!f) return; let im; try { im = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { return A.toast('Картинка не открылась. Попробуйте JPG или PNG', 'warn'); }
-    if (to === 'me') return cropDlg(im);
+    if (to === 'me') return cropDlg(im); if (to?.set) { to.go = 1; cropDlg(im, to); to.go = 0; return; }
     const k = Math.min(1, 1920 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); im.close?.(); const b = await toBlob(c, .84);
     try { const m = await A.upload({ file: b, name: 'fon.webp', mime: 'image/webp', w: c.width, h: c.height }); setBg(to, { f: m.id, d: raw(to)?.dm || to.startsWith('dm_') ? 60 : 30 }); render(); } catch (e) { A.toast(`Картинка не загрузилась: ${e.message}`, 'warn'); }
+  }
+  // картинка сервера: своя с обрезкой, готовая или снова буквы. Храним маленькую — она ездит вместе с названием
+  let SP_ = null; const small = (c) => { for (const q of [.88, .75, .6]) { const d = c.toDataURL('image/webp', q); if (d.length < 46000) return d; } return ''; };
+  function srvPic(o) {
+    SP_ = { ...o, s: 144, cap: ['Крупно', 'В меню', 'Наверху'], set: (d) => { o.set(d); } }; V.pop = null; pop();
+    const all = ['war', 'myth', 'fut', 'pet', 'tank', 'maple'].flatMap((k) => HK[k][1].split(' ').map((x) => 'n-' + x));
+    A.openModal(`<div class="dlg spd"><h3>${o.title}</h3><p>${esc(o.text)}</p><div class="hs sc"><button type="button" class="own" data-a="spic:up">${ico('plus')}<span>Загрузить</span></button><button type="button" class="ltr" data-a="spic:no" aria-pressed="${!o.has}" aria-label="Без картинки">${o.letter}</button>${WALLS.map((w) => `<button type="button" data-a="spic:w:${w}" aria-label="Готовая картинка"><img src="img/bg/${w}-t.webp" alt="" loading="lazy"></button>`).join('')}${all.map((h) => `<button type="button" data-a="spic:h:${h}" aria-label="Готовая картинка"><img src="hero/${h}-m.webp" alt="" loading="lazy"></button>`).join('')}</div><div class="dlg-btns"><button type="button" class="btn" data-close>Закрыть</button></div></div>`, { onClose: () => { if (SP_?.back && !SP_.go) setTimeout(() => A.openSettings(SP_.back), 0); } });
+  }
+  async function spic(k, n) {
+    const o = SP_; if (!o) return; if (k === 'up') { up = o; $('#pic-in').click(); return; }
+    let d = ''; if (k !== 'no') { const im = new Image(); im.src = k === 'w' ? `img/bg/${n}-s.webp` : `hero/${n}.webp`; try { await im.decode(); } catch { return; } const c = document.createElement('canvas'), s = Math.min(im.width, im.height), x = (c.width = c.height = o.s, c.getContext('2d')); x.imageSmoothingQuality = 'high'; x.drawImage(im, (im.width - s) / 2, (im.height - s) * .3, s, s, 0, 0, o.s, o.s); d = small(c); }
+    o.set(d); A.closeModal();
   }
   $('#pic-in').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; pick(f, up); });
   addEventListener('wheel', (e) => { if (e.target.id === 'cc') { e.preventDefault(); zoom(CR.z * (e.deltaY < 0 ? 1.1 : .91)); } const i = e.target.closest?.('.isle,.ism'); if (i && !V.pop && performance.now() - (V.wh || 0) > 260) { V.wh = performance.now(); run('step:' + (e.deltaY > 0 ? 1 : -1)); } }, { passive: false });
@@ -671,7 +685,7 @@ export function createView(A) {
     dev(kind, i) { const d = V.devs?.[kind]?.[+i]; if (d) A.updateAudio(kind === 'inputs' ? { inputId: d.id } : { outputId: d.id }); }, ns(v) { A.updateAudio({ ns: v }); },
     view(v) { V.pop = null; V.panel = null; V.edit = false; V.dms = false; V.nochat = false; setUi({ view: v, split: null }); V.page = v === 'cards' ? 'home' : null; V.list = true; }, look(k) { setUi({ look: k, acc: null }); }, acc(...c) { setUi({ acc: c[0] || null }); }, size(s) { setUi({ size: s }); }, opt(k) { setUi({ [k]: !ui(k) }); },
     hk(k) { V.hk = k; }, hero(a, h) { A.setAvatar(h ? `${a}:${h}` : a); }, ownav() { up = 'me'; $('#pic-in').click(); return 1; },
-    async cropok() { const c = paint(document.createElement('canvas'), 320), d = c.toDataURL('image/webp', .9); A.setAvatar('p', d); A.closeModal(); A.toast('Аватарка поставлена', 'ok'); return 1; },
+    async cropok() { const c = paint(document.createElement('canvas'), CT.s), d = CT === ME ? c.toDataURL('image/webp', .9) : small(c); CT.set(d); A.closeModal(); return 1; }, spic(k, n) { spic(k, n); return 1; },
     // оформление главного экрана
     edit() { V.pop = null; if (ui('view') !== 'cards') setUi({ view: 'cards' }); V.draft = snap(); V.before = { ...snap(), rm: Object.fromEntries(S.rooms.map((r) => [r.id, { name: r.name, icon: r.icon || '', bg: r.bg || null }])) }; V.page = 'home'; V.list = true; V.dms = false; V.edit = true; V.panel = null; },
     done() { V.pop = null; const h = { lay: V.draft.lay.map(({ k, w, h }) => ({ k, w, h })), hid: V.draft.hid }; if (S.info) S.info.home = h; A.net.send({ t: 'home_set', home: h }); V.edit = false; V.draft = null; A.toast('Сохранено, так увидят все', 'ok'); },
@@ -707,7 +721,7 @@ export function createView(A) {
   });
 
   return {
-    V, render, soon, dock, say, fit, pic, tabs, heroes, geom: () => G,
+    V, render, soon, dock, say, fit, pic, tabs, heroes, srvPic, geom: () => G,
     chatOn,
     // открыли комнату или чат
     opened(id) { V.page = null; V.list = false; V.dms = !!A.room(id)?.dm; if (V.dms) V.dml = id; V.edit = false; if (G.over) V.panel = null; },

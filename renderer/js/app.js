@@ -65,9 +65,9 @@ const LV = { owner: 3, admin: 2, mod: 1 };
 const ROLE_NAME = { owner: 'владелец', admin: 'админ', mod: 'модератор' };
 const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
 const entryById = (id) => (S.cfg.servers || []).find((e) => e.id === id);
-const srvBase = (e) => e?.name || e?.info?.name || e?.srv?.host || 'Сервер';
+const srvBase = (e) => e?.info?.name || e?.name || e?.srv?.host || 'Сервер';
 // одинаковые названия и цвета у разных серверов путают: второй «Созвон» показываем как «Созвон 2» и другим цветом
-const srvTwin = (e, f) => { const l = S.cfg?.servers || []; let n = 0; for (const x of l) { if (x === e) break; if (f(x) === f(e)) n++; } return n; };
+const srvTwin = (e, f) => { const l = S.cfg?.servers || []; let n = 0; for (const x of l) { if (x.id === e.id) break; if (f(x) === f(e)) n++; } return n; };
 const srvName = (e) => { const n = e ? srvTwin(e, srvBase) : 0; return srvBase(e) + (n ? ` ${n + 1}` : ''); };
 const SRV_COL = ['#f0893b', '#6fb6ff', '#46d17e', '#c89bff', '#ffd166', '#ff8fab'];
 const srvCol0 = (e) => (e?.info?.color || SRV_COL[0]).toLowerCase();
@@ -1888,7 +1888,7 @@ net.on('welcome', (m) => {
   voice.relayOnly = wantRelay(); // до первых соединений; уже живые переключим, когда все вернутся в комнату
   if (m.openRoom) S.cfg.lastRoom = m.openRoom; // пришли по приглашению в комнату — сразу в неё
   const ce = curEntry();
-  if (ce && m.server) { ce.info = { name: m.server.name, color: m.server.color }; saveServers(); }
+  if (ce && m.server) { ce.info = srvInfo(m.server); saveServers(); }
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
   S.events = m.events || []; setTimeout(evSync, 1500); S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null; S.gathers = m.gathers || [];
   S.mode = S.cfg.mode || null;
@@ -1938,7 +1938,7 @@ function noteEdit(id, room_, fn) { const r = S.rooms.find((x) => x.id === room_)
 net.on('server_info', (m) => {
   S.info = m; S.maxFile = m.maxFile;
   if (applyRoute(true) && voice.peers.size) toast(voice.relayOnly ? 'Связь теперь идёт через сервер' : 'Связь теперь идёт напрямую');
-  const e = curEntry(); if (e) { e.info = { name: m.name, color: m.color }; saveServers(); }
+  const e = curEntry(); if (e) { e.info = srvInfo(m); saveServers(); }
   renderServers();
   renderAdmin(); // права и должности могли поменяться
 });
@@ -4076,12 +4076,17 @@ function srvUnread(e) {
   if (b) for (const v of b.unread.values()) n += v;
   return n;
 }
+const okIcon = (s) => typeof s === 'string' && s.length <= 48000 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
+const srvInfo = (m) => ({ name: m.name, color: m.color, icon: okIcon(m.icon) ? m.icon : '' });
+/** Картинка сервера от владельца или буквы на цвете. */
 function srvIcon(e, size = 34) {
+  const pic = okIcon(e.info?.icon) ? e.info.icon : '';
+  if (pic) return `<img class="si" src="${pic}" alt="" style="width:${size / 16}rem;height:${size / 16}rem">`;
   return `<span class="si" data-nt style="width:${size / 16}rem;height:${size / 16}rem;background:${esc(srvColor(e))}">${esc(U.initials(srvName(e)))}</span>`;
 }
 const renderServers = () => view?.soon();
 // сервер, где вы сейчас: подпись «Сервер» и название; остальные — рядом, в один клик (view.js, srvBar)
-const srvAll = () => (S.onboarding ? [] : (S.cfg.servers || []).map((e) => { const [cls, txt] = srvStatus(e); return { id: e.id, cur: e.id === S.cfg.cur, name: srvName(e), cls, txt, n: srvUnread(e), ic: srvIcon(e, 28) }; }));
+const srvAll = () => (S.onboarding ? [] : (S.cfg.servers || []).map((e) => { const [cls, txt] = srvStatus(e); return { id: e.id, cur: e.id === S.cfg.cur, name: srvName(e), cls, txt, n: srvUnread(e), ic: srvIcon(e, 30) }; }));
 function goServer(id, after) {
   const e = entryById(id); if (!e) return;
   if (id === S.cfg.cur) { after?.(); return; }
@@ -4120,11 +4125,7 @@ function serverMenu(at) {
 function serverItemMenu(e) {
   if (!e) return;
   openMenu($('#srv-pick') || $('#tp'), [
-    { label: 'Переименовать у себя', icon: 'edit', fn: () => dialog({
-      title: 'Название сервера', text: `Видите только вы. Пусто — как назвал владелец${e.info?.name ? ` («${e.info.name}»)` : ''}`,
-      field: { label: 'Название', value: e.name || '', max: 40, placeholder: e.info?.name || '' }, ok: 'Сохранить',
-      onOk: (v) => { e.name = v.f1.trim(); saveServers(); renderServers(); },
-    }) },
+    ...(e.id === S.cfg.cur && myCan('settings') ? [{ label: 'Название и картинка', icon: 'edit', fn: () => openSettings('admin') }] : []),
     { label: 'Скопировать приглашение', icon: 'copy', fn: () => { zv.copy(U.inviteLink(U.makeInvite(e.srv))); toast('Ссылка-приглашение скопирована', 'ok'); } },
     '-',
     { label: 'Убрать из списка', icon: 'trash', danger: true, fn: () => dialog({
@@ -4133,6 +4134,14 @@ function serverItemMenu(e) {
       onOk: () => removeServer(e.id),
     }) },
   ]);
+}
+/** Картинка сервера: её видят все, ставит тот, у кого есть право «Настройки сервера». */
+function srvPicDlg() {
+  const e = curEntry(), i = e?.info; if (!i) return;
+  view.srvPic({
+    title: 'Картинка сервера', text: 'Её увидят все участники вместо буквы на цвете.', back: 'admin', has: !!i.icon, letter: srvIcon({ ...e, info: { ...i, icon: '' } }, 40),
+    set: (d) => { if (net.send({ t: 'admin_set', icon: d })) toast(d ? 'Картинка поставлена' : 'Картинка убрана', 'ok'); else toast('Нет связи с сервером', 'warn'); },
+  });
 }
 function removeServer(id) {
   const list = S.cfg.servers || [];
@@ -4172,7 +4181,7 @@ function startBg(e) {
     b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || []; b.filesKey = m.filesKey;
     syncAv(m.av, e, n, n.base, m.filesKey);
     { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) n.send(st); }
-    if (m.server) { e.info = { name: m.server.name, color: m.server.color }; saveServers(); }
+    if (m.server) { e.info = srvInfo(m.server); saveServers(); }
     b.unread.clear();
     for (const r of [...b.rooms, ...b.dms]) if (r.access !== false && r.lastTs > (lastRead()[r.id] || 0)) b.unread.set(r.id, 1);
     updateUnread();
@@ -4181,7 +4190,7 @@ function startBg(e) {
   n.on('members', (m) => { b.members = m.members || []; });
   n.on('rooms', (m) => { b.rooms = m.rooms; });
   n.on('dms', (m) => { b.dms = m.dms || []; });
-  n.on('server_info', (m) => { e.info = { name: m.name, color: m.color }; saveServers(); renderServers(); });
+  n.on('server_info', (m) => { e.info = srvInfo(m); saveServers(); renderServers(); });
   n.on('invite_update', (m) => { if (m.k) { e.srv = { ...e.srv, key: m.k }; e.srv.code = U.makeInvite(e.srv); saveServers(); } });
   n.on('msg', ({ m: msg }) => {
     if (msg.author.id === S.me.id) return;
@@ -4210,19 +4219,18 @@ function notify(title, body, onClick) {
   try { const n = new Notification(title, { body, silent: true, icon: 'img/icon.png' }); n.onclick = () => { zv.showWindow(); onClick(); }; } catch { /* уведомления недоступны */ }
 }
 // добавить сервер или обновить уже знакомый (новый ключ, ссылка владельца) и перейти на него
-function addServer(srv, name = '') {
+function addServer(srv, after = null) {
   const ex = (S.cfg.servers || []).find((e) => U.sameServer(e.srv, srv));
   if (ex) {
     ex.srv = { ...ex.srv, key: srv.key, fp: srv.fp || ex.srv.fp, owner: srv.owner || ex.srv.owner || '', code: srv.code };
-    if (name) ex.name = name;
     saveServers();
-    if (ex.id === S.cfg.cur) { saveCfg({ server: ex.srv }); start(); } else { stopBg(ex.id); switchServer(ex.id); }
+    if (ex.id === S.cfg.cur) { S.afterWelcome = after; saveCfg({ server: ex.srv }); start(); } else { stopBg(ex.id); switchServer(ex.id, after); }
     return ex;
   }
-  const e = newEntry(srv, name);
+  const e = newEntry(srv);
   S.cfg.servers = [...(S.cfg.servers || []), e];
   saveServers();
-  switchServer(e.id);
+  switchServer(e.id, after);
   return e;
 }
 function addServerDialog(pre) {
@@ -4238,9 +4246,9 @@ function addServerDialog(pre) {
       <div class="ad-row"><label class="field"><span class="lbl">IP-адрес сервера</span><input class="txt" id="as-ip" placeholder="Например, 203.0.113.7"></label>
         <label class="field" style="max-width:120px"><span class="lbl">Логин</span><input class="txt" id="as-user" value="root"></label></div>
       <label class="field"><span class="lbl">Пароль от сервера</span><input class="txt" id="as-pass" type="password" placeholder="Из письма или панели хостинга"></label>
+      <label class="field"><span class="lbl">Название сервера — его увидят все</span><input class="txt" id="as-name" maxlength="40" placeholder="Например, Ночная смена"></label>
       <pre class="as-log" id="as-log" hidden></pre>
     </div>
-    <label class="field"><span class="lbl">Как назвать — видите только вы</span><input class="txt" id="as-name" maxlength="40" placeholder="Можно оставить пустым — будет название от владельца"></label>
     <div class="dlg-err" id="as-err"></div>
     <div class="dlg-btns"><button type="button" class="btn" id="as-cancel">Отмена</button><button type="submit" class="btn primary" id="as-go">Добавить и подключиться</button></div>
   </form>`);
@@ -4264,7 +4272,7 @@ function addServerDialog(pre) {
     if (mode === 'link') {
       let srv;
       try { srv = U.parseInvite($('#as-code').value); } catch (e) { err(e.message); return; }
-      closeModal(); addServer(srv, name); toast('Подключаюсь…');
+      closeModal(); addServer(srv); toast('Подключаюсь…');
       return;
     }
     const host = $('#as-ip').value.trim(), user = $('#as-user').value.trim() || 'root', password = $('#as-pass').value;
@@ -4285,7 +4293,7 @@ function addServerDialog(pre) {
     let srv;
     try { srv = U.parseInvite(res.owner); } catch { err('Сервер установился, но ссылку прочитать не удалось. Покажите журнал выше'); return; }
     closeModal();
-    addServer(srv, name);
+    addServer(srv, name ? () => net.send({ t: 'admin_set', name }) : null);
     toast('Сервер готов, вы его владелец. Приглашение для друзей — в «Настройки → Сервер и приглашение»', 'ok', null, 10000);
   };
 }
@@ -4438,7 +4446,7 @@ const FAQ = [
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
-  ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.</p><p>Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p>
+  ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.</p><p>Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
     <p>Переустановили Созвон? «Настройки → Сервер и приглашение → Войти как владелец» и пароль владельца. Пароль показывается в конце установки сервера; свой, запоминающийся, можно задать в «Управлении сервером».</p>
@@ -4587,6 +4595,7 @@ function renderAdmin() {
   body.innerHTML = `<h2>Управление сервером</h2>
     ${adm ? `<div class="group"><span class="lbl">Сервер</span>
       <label class="field"><span class="lbl">Название — его видят все участники</span><input class="txt" id="ad-name" maxlength="40" value="${esc(st.name)}"></label>
+      ${st.icon === undefined ? '' : `<div class="field"><span class="lbl">Картинка сервера — вместо буквы на цвете</span><div class="keyrow">${srvIcon({ id: S.cfg.cur, info: st }, 56)}<button type="button" class="btn" id="ad-pic">${icon('pic', 14)}${st.icon ? 'Поменять' : 'Выбрать'}</button></div></div>`}
       <div class="field"><span class="lbl">Цвет значка</span><div class="swatches" id="ad-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === st.color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
       <div class="ad-row"><label class="field"><span class="lbl">Файл не больше, МБ</span><input class="txt" id="ad-mb" type="number" min="1" max="4000" value="${st.maxFileMB}"></label>
         <label class="field"><span class="lbl">Хранить файлы, дней</span><input class="txt" id="ad-days" type="number" min="1" max="3650" value="${st.fileDays}"></label></div>
@@ -4625,6 +4634,8 @@ function renderAdmin() {
   let col = st.color;
   const ac = $('#ad-col', body);
   if (ac) ac.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of ac.children) x.classList.toggle('sel', x === b); };
+  const apic = $('#ad-pic', body);
+  if (apic) apic.onclick = srvPicDlg;
   const ip = $('#ad-invp', body);
   if (ip) ip.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; for (const x of ip.children) x.classList.toggle('sel', x === b); };
   const rt = $('#ad-route', body);

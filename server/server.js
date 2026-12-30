@@ -1255,6 +1255,7 @@ function handle(user, m, conn) {
       if (!can(user, 'settings')) return;
       const nm = cleanText(m.name, 40).trim(); if (nm) SET.name = nm;
       if (/^#[0-9a-fA-F]{6}$/.test(m.color || '')) SET.color = m.color;
+      if (m.icon === '' || okIcon(m.icon)) SET.icon = m.icon;
       if (m.maxFileMB !== undefined) { SET.maxFileMB = Math.max(1, Math.min(4000, Math.round(+m.maxFileMB) || 500)); CFG.maxFile = SET.maxFileMB * 1048576; }
       if (m.fileDays !== undefined) { SET.fileDays = Math.max(1, Math.min(3650, Math.round(+m.fileDays) || 30)); CFG.fileDays = SET.fileDays; }
       if (m.membersRooms !== undefined) SET.membersRooms = !!m.membersRooms;
@@ -1472,7 +1473,9 @@ function handle(user, m, conn) {
 }
 
 const kicks = new Map(); // id -> до какого времени нельзя войти
-const serverInfo = () => ({ t: 'server_info', home: SET.home || null, roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
+// картинка сервера: маленькая, лежит прямо в настройках — видна и тогда, когда сервер у человека не открыт
+const okIcon = (s) => typeof s === 'string' && s.length <= 48000 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
+const serverInfo = () => ({ t: 'server_info', icon: SET.icon || '', home: SET.home || null, roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
 // одно подключение на человека снаружи, внутри — все его устройства
 function muxWs(user) {
   return {
@@ -1633,7 +1636,7 @@ async function adminSend(user) {
   send(user.ws, {
     t: 'admin', you: SET.roles[user.id] || null, perms: SET.roles[user.id] === 'owner' ? PERMS : permsOf(SET.roles[user.id]), version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
     ownerPass: !!SET.ownerPass,
-    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, links: SET.links, invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' },
+    settings: { name: SET.name, color: SET.color, icon: SET.icon || '', maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, links: SET.links, invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' },
     invites: can(user, 'settings') ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
     members, bans: can(user, 'ban') ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
     log: events.slice(-200).reverse().map((e) => (seeIp ? e : { ...e, ip: '' })),

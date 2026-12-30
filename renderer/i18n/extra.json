@@ -907,7 +907,22 @@
   "Сервер «{0}». Открыть меню серверов": "Server “{0}”. Open the server menu",
   "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "The “Server” button at the top left shows which server you’re on. The icons next to it are your other servers: one click and you’re there. The number on an icon is unread messages.",
   "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "You’re in a call right now. If you switch, you’ll leave it.",
-  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Click the button itself to open the menu: all servers in a list, inviting people, a new server, renaming one for yourself or removing it from the list. If you’re in a call, Zvonok asks first: switching means leaving it."
+  "Без картинки": "No picture",
+  "В меню": "In the menu",
+  "Выбрать": "Choose",
+  "Готовая картинка": "Ready-made picture",
+  "Её увидят все участники вместо буквы на цвете.": "Everyone will see it instead of a letter on a colour.",
+  "Картинка поставлена": "Picture set",
+  "Картинка сервера": "Server picture",
+  "Картинка сервера — вместо буквы на цвете": "Server picture instead of a letter on a colour",
+  "Картинка убрана": "Picture removed",
+  "Наверху": "At the top",
+  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Click the button itself to open the menu: all servers in a list, inviting people, a new server. The three dots let you remove a server from the list. If you’re in a call, Zvonok asks first: switching means leaving it.",
+  "Название и картинка": "Name and picture",
+  "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "The owner or an admin changes the server’s name and picture under “Server management”. Upload your own picture or take a ready-made one, everyone will see it.",
+  "Название сервера — его увидят все": "Server name, everyone will see it",
+  "Например, Ночная смена": "For example, Night Shift",
+  "Поменять": "Change"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1817,6 +1832,21 @@
   "Сервер «{0}». Открыть меню серверов": "Server „{0}“. Servermenü öffnen",
   "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "Der Knopf „Server“ oben links zeigt, auf welchem Server du gerade bist. Daneben stehen die Symbole der anderen: ein Klick, und du bist dort. Die Zahl am Symbol sind ungelesene Nachrichten.",
   "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "Du bist gerade im Gespräch. Wenn du wechselst, verlässt du es.",
-  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Klicke auf den Knopf selbst, dann öffnet sich das Menü: alle Server als Liste, Leute einladen, neuer Server, für dich umbenennen oder aus der Liste entfernen. Bist du im Gespräch, fragt Zvonok zuerst nach: Beim Wechsel verlässt du es."
+  "Без картинки": "Kein Bild",
+  "В меню": "Im Menü",
+  "Выбрать": "Auswählen",
+  "Готовая картинка": "Fertiges Bild",
+  "Её увидят все участники вместо буквы на цвете.": "Alle sehen es statt eines Buchstabens auf Farbe.",
+  "Картинка поставлена": "Bild gesetzt",
+  "Картинка сервера": "Serverbild",
+  "Картинка сервера — вместо буквы на цвете": "Serverbild statt Buchstabe auf Farbe",
+  "Картинка убрана": "Bild entfernt",
+  "Наверху": "Oben",
+  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Klicke auf den Knopf selbst, dann öffnet sich das Menü: alle Server als Liste, Leute einladen, neuer Server. Über die drei Punkte entfernst du einen Server aus der Liste. Bist du im Gespräch, fragt Zvonok zuerst nach: Beim Wechsel verlässt du es.",
+  "Название и картинка": "Name und Bild",
+  "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "Name und Bild des Servers ändert der Besitzer oder ein Admin unter „Serververwaltung“. Eigenes Bild hochladen oder ein fertiges nehmen, alle sehen es.",
+  "Название сервера — его увидят все": "Servername, alle sehen ihn",
+  "Например, Ночная смена": "Zum Beispiel Nachtschicht",
+  "Поменять": "Ändern"
  }
 }

@@ -243,6 +243,17 @@ function client(id, name, p = pass, extra = {}) {
   own.send({ t: 'admin_set', name: 'Наш сервер', color: '#46d17e', maxFileMB: 100, fileDays: 7, membersRooms: false });
   const si = await mem.wait((m) => m.t === 'server_info' && m.name === 'Наш сервер');
   check(si.maxFile === 100 * 1048576 && si.membersRooms === false, 'настройки сервера доходят до всех');
+  { // картинка сервера
+    const pic = 'data:image/webp;base64,' + 'UklG'.repeat(40), nap = () => new Promise((r) => setTimeout(r, 200));
+    own.send({ t: 'admin_set', icon: pic });
+    check(!!(await mem.wait((m) => m.t === 'server_info' && m.icon === pic)), 'картинка сервера видна всем');
+    mem.inbox.length = 0;
+    for (const x of ['https://example.com/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/webp;base64,' + 'A'.repeat(60000), 'data:image/png;base64,"><script>']) own.send({ t: 'admin_set', icon: x });
+    mem.send({ t: 'admin_set', icon: '' });
+    await nap(); check(!mem.inbox.some((m) => m.t === 'server_info' && m.icon !== pic), 'картинка: чужие адреса, SVG, большие и от участника не принимаются');
+    own.send({ t: 'admin_set', icon: '' });
+    check(!!(await mem.wait((m) => m.t === 'server_info' && m.icon === '')), 'картинку сервера можно убрать');
+  }
   mem.send({ t: 'room_create', name: 'Запрещённая', nonce: 'n1' });
   check(/модератор/.test((await mem.wait((m) => m.t === 'notice')).text), 'участник не создаёт комнату, если запретили');
   mem.send({ t: 'room_update', id: 'general', name: 'Взлом' });
