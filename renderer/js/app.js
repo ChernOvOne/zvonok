@@ -65,8 +65,13 @@ const LV = { owner: 3, admin: 2, mod: 1 };
 const ROLE_NAME = { owner: 'владелец', admin: 'админ', mod: 'модератор' };
 const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
 const entryById = (id) => (S.cfg.servers || []).find((e) => e.id === id);
-const srvName = (e) => e?.name || e?.info?.name || e?.srv?.host || 'Сервер';
-const srvColor = (e) => e?.info?.color || '#f0893b';
+const srvBase = (e) => e?.name || e?.info?.name || e?.srv?.host || 'Сервер';
+// одинаковые названия и цвета у разных серверов путают: второй «Созвон» показываем как «Созвон 2» и другим цветом
+const srvTwin = (e, f) => { const l = S.cfg?.servers || []; let n = 0; for (const x of l) { if (x === e) break; if (f(x) === f(e)) n++; } return n; };
+const srvName = (e) => { const n = e ? srvTwin(e, srvBase) : 0; return srvBase(e) + (n ? ` ${n + 1}` : ''); };
+const SRV_COL = ['#f0893b', '#6fb6ff', '#46d17e', '#c89bff', '#ffd166', '#ff8fab'];
+const srvCol0 = (e) => (e?.info?.color || SRV_COL[0]).toLowerCase();
+const srvColor = (e) => { const c = srvCol0(e), n = e ? srvTwin(e, srvCol0) : 0; if (!n) return c; const used = new Set((S.cfg.servers || []).map(srvCol0)), free = SRV_COL.filter((x) => !used.has(x)); return free[(n - 1) % (free.length || 1)] || c; };
 const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') && S.info?.roles?.titles?.[r.slice(2)] ? S.info.roles.titles[r.slice(2)].lvl || 0.5 : 0) : 0);
 const myLvl = () => roleLvl(S.role);
 // права: у каждой должности свой набор, сервер присылает их в server_info
@@ -3424,7 +3429,7 @@ function wireStatic() {
     const u = (srv === S.cfg.cur ? [...S.users, ...(S.members || [])] : [...(S.bg.get(srv)?.online || []), ...(S.bg.get(srv)?.members || [])]).find((x) => x.id === id) || (S.cfg.favs || []).find((f) => f.srv === srv && f.id === id);
     if (!u) return;
     openMenu(p, [
-      { label: 'Написать лично', icon: 'chat', fn: () => (srv === S.cfg.cur ? openDm(id) : switchServer(srv, () => openDm(id))) },
+      { label: 'Написать лично', icon: 'chat', fn: () => goServer(srv, () => openDm(id)) },
       { label: isFav(id, srv) ? 'Убрать из избранного' : 'В избранное', icon: 'star', fn: () => toggleFav(u, srv) },
       ...(srv === S.cfg.cur && modItems(u).length ? ['-', ...modItems(u)] : []),
     ]);
@@ -3466,7 +3471,7 @@ function wireStatic() {
   $('#people').onclick = (e) => {
     const p = e.target.closest('[data-dm]'); if (!p) return;
     const q = $('#p-q'); if (q.value) { q.value = ''; renderPeople(); }
-    if (p.dataset.srv) switchServer(p.dataset.srv, () => openDm(p.dataset.dm)); else openDm(p.dataset.dm);
+    if (p.dataset.srv) goServer(p.dataset.srv, () => openDm(p.dataset.dm)); else openDm(p.dataset.dm);
   };
   $('#rec').innerHTML = icon('mic', 18);
   $('#rec').onclick = () => (S.rec ? stopRec(false) : startRec());
@@ -4075,11 +4080,15 @@ function srvIcon(e, size = 34) {
   return `<span class="si" data-nt style="width:${size / 16}rem;height:${size / 16}rem;background:${esc(srvColor(e))}">${esc(U.initials(srvName(e)))}</span>`;
 }
 const renderServers = () => view?.soon();
-const srvHead = () => {
-  const e = curEntry(); if (!e || S.onboarding) return '';
-  const [cls, txt] = srvStatus(e), n = (S.cfg.servers || []).reduce((k, x) => k + srvUnread(x), 0);
-  return `${srvIcon(e, 26)}<b data-nt>${esc(srvName(e))}</b>${cls === 'ok' ? '' : `<span class="dot ${cls}" title="${esc(txt)}"></span>`}${n ? `<span class="nb" title="Новые сообщения на других серверах">${n > 99 ? '99+' : n}</span>` : ''}`;
-};
+// сервер, где вы сейчас: подпись «Сервер» и название; остальные — рядом, в один клик (view.js, srvBar)
+const srvAll = () => (S.onboarding ? [] : (S.cfg.servers || []).map((e) => { const [cls, txt] = srvStatus(e); return { id: e.id, cur: e.id === S.cfg.cur, name: srvName(e), cls, txt, n: srvUnread(e), ic: srvIcon(e, 28) }; }));
+function goServer(id, after) {
+  const e = entryById(id); if (!e) return;
+  if (id === S.cfg.cur) { after?.(); return; }
+  const go = () => { switchServer(id, after); toast(`Вы на сервере «${srvName(e)}»`, 'ok', null, 2500); };
+  if (!S.voiceRoom) { go(); return; }
+  dialog({ title: `Перейти на «${srvName(e)}»?`, ico: 'phone', text: 'Вы сейчас в разговоре. Если перейти, вы из него выйдете.', ok: 'Перейти', onOk: go });
+}
 function serverMenu(at) {
   const anchor = at?.isConnected ? at : $('#srv-pick') || $('#tp');
   const rows = (S.cfg.servers || []).map((e) => {
@@ -4100,13 +4109,13 @@ function serverMenu(at) {
     const more = ev.target.closest('[data-more]');
     if (more) { closeMenu(); serverItemMenu(entryById(more.dataset.more)); return; }
     const go = ev.target.closest('[data-go]');
-    if (go) { closeMenu(); switchServer(go.dataset.go); return; }
+    if (go) { closeMenu(); goServer(go.dataset.go); return; }
     const a = ev.target.closest('[data-act]');
     if (!a) return;
     closeMenu();
     if (a.dataset.act === 'add') addServerDialog(); else if (a.dataset.act === 'invite') inviteDialog(); else openSettings('admin');
   };
-  m.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target.dataset.go) { closeMenu(); switchServer(ev.target.dataset.go); } };
+  m.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target.dataset.go) { closeMenu(); goServer(ev.target.dataset.go); } };
 }
 function serverItemMenu(e) {
   if (!e) return;
@@ -4183,7 +4192,7 @@ function startBg(e) {
     const r = b.rooms.find((x) => x.id === msg.room);
     const d = b.dms.find((x) => x.id === msg.room);
     if ((S.cfg.app || {}).notify !== false && !dnd()) {
-      notify(`${srvName(e)} · ${msg.author.name}${hit ? ' упомянул(а) вас' : ''}${d ? ' · лично' : r ? ` · ${r.name}` : ''}`, msgPreview(msg), () => switchServer(e.id, () => selectRoom(msg.room)));
+      notify(`${srvName(e)} · ${msg.author.name}${hit ? ' упомянул(а) вас' : ''}${d ? ' · лично' : r ? ` · ${r.name}` : ''}`, msgPreview(msg), () => goServer(e.id, () => selectRoom(msg.room)));
     }
   });
   n.on('gathers', (m) => plus.onGathers(m, e, n));
@@ -4429,7 +4438,7 @@ const FAQ = [
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
-  ['Несколько серверов', `<p>Плашка слева вверху показывает текущий сервер. Нажмите — увидите все серверы, непрочитанные сообщения на каждом, сможете переключиться, переименовать сервер для себя или убрать его из списка.</p>
+  ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.</p><p>Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
     <p>Переустановили Созвон? «Настройки → Сервер и приглашение → Войти как владелец» и пароль владельца. Пароль показывается в конце установки сервера; свой, запоминающийся, можно задать в «Управлении сервером».</p>
@@ -4778,8 +4787,8 @@ view = createView({
   selectRoom, openWatch, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
   newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,
   userPop, statusMenu, isFav, toggleFav, roleTag, canInvite, canManage, myCan, gameAuto, whisperBar, rcHostBar, renderPeople,
-  serverMenu, srvHead, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,
-  openPerson: (id, srv) => (srv && srv !== S.cfg.cur ? switchServer(srv, () => openDm(id)) : openDm(id)),
+  serverMenu, srvAll, goServer, srvTitle: (id) => srvName(entryById(id)), allPeople, setAvatar, upload, updateAudio,
+  openPerson: (id, srv) => (srv ? goServer(srv, () => openDm(id)) : openDm(id)),
   // чат снова на экране: он прочитан, лента внизу
   shown: () => { const f = $('#feed'); f.scrollTop = f.scrollHeight; $('#jump').hidden = true; if (chat(S.sel).loaded) markRead(S.sel); renderComposer(); },
 });

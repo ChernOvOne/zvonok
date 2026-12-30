@@ -162,7 +162,16 @@ export function createView(A) {
   function slide(e, o) { const n = e.getBoundingClientRect(), dx = o.left - n.left, dy = o.top - n.top; if (Math.abs(dx) + Math.abs(dy) + Math.abs(o.width - n.width) + Math.abs(o.height - n.height) < 2) return; e.animate([{ transform: `translate(${dx}px,${dy}px)`, width: o.width + 'px', height: o.height + 'px' }, { transform: 'none', width: n.width + 'px', height: n.height + 'px' }], { duration: 380, easing: SOFT() }); }
 
   // ---------- верх: у каждого вида свой ----------
-  const srvBtn = () => `<button type="button" class="srvb" id="srv-pick" data-a="srv" title="Серверы" aria-label="Сервер — нажмите, чтобы переключить">${A.srvHead()}${ico('down', 16)}</button>`;
+  // Какой сервер открыт: кнопка с подписью и названием, остальные серверы рядом. Сколько влезет, считаем по месту, лишние остаются в меню
+  function srvBtn(w) {
+    const l = A.srvAll(), c = l.find((x) => x.cur), o = l.filter((x) => !x.cur); if (!c) return '<span></span>';
+    const v = G.V, sp = w || (G.nar ? G.w - 84 : v === 'list' || v === 'lobby' ? (G.rail ? 250 : G.nav || 236) - 8 : v === 'tabs' ? Math.min(G.w * .32, 430) : G.isle ? (G.w - (G.w <= 1000 ? 256 : 440) - 138) / 2 : G.w > 1000 ? (G.w - 520) / 2 : G.w - 510);
+    const named = !G.nar && o.length && sp - 200 >= o.length * 130, k = named ? o.length : clamp(0, Math.floor((sp - (G.nar ? 92 : 76) - clamp(40, c.name.length * (G.nar ? 10 : 8.5), 190)) / (G.nar ? 50 : 42)), o.length), rest = o.slice(k), un = rest.reduce((a, x) => a + x.n, 0);
+    const bt = (x) => x.cur ? `<button type="button" class="srvb" id="srv-pick" data-a="srv" title="Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один" aria-label="Сервер «${esc(x.name)}». Открыть меню серверов">${x.ic}<span class="tx"><small class="el">${x.cls === 'ok' ? 'Сервер' : `<span class="dot ${x.cls}"></span>${esc(x.txt)}`}</small><b class="el" data-nt>${esc(x.name)}</b></span>${nbn(un)}${ico('down', 16)}</button>`
+      : `<button type="button" class="srvo${named ? ' nm' : ''}" data-a="srvgo:${x.id}" title="Перейти на сервер «${esc(x.name)}»" aria-label="Перейти на сервер «${esc(x.name)}»">${x.ic}${named ? `<b class="el" data-nt>${esc(x.name)}</b>` : ''}${nbn(x.n)}</button>`;
+    return `<div class="srvs" role="group" aria-label="Серверы">${l.filter((x) => !rest.includes(x)).map(bt).join('')}</div>`;
+  }
+  const srvPre = () => { const l = G.nar ? A.srvAll() : []; return l.length > 1 ? `${nt(l.find((x) => x.cur)?.name || '')} · ` : ''; };
   const find = (c = '') => `<button type="button" class="find ${c}" data-a="find" aria-label="Найти" title="Найти или перейти, Ctrl K">${ico('search', 17)}<span>Найти или перейти</span><kbd data-nt>Ctrl K</kbd></button>`;
   function top_() {
     const e = $('#tp'), tb = (a, on, t, x = '') => `<button type="button" class="tb" data-a="${a}" aria-current="${!!on}">${on ? '<i class="cur" data-f="tb"></i>' : ''}${t}${x}</button>`;
@@ -288,7 +297,7 @@ export function createView(A) {
     if (V.page || !r || G.isle) return put(h, '');
     const partner = G.one && G.n.some((w) => w === r.with.id);
     const sub = G.one ? (G.here ? (partner ? `Разговор идёт ${tm(r.id)}` : 'Звоним…') : esc(dmLine(r))) : r.group ? esc(A.groupSub(r)) : !G.ok ? (r.banned ? 'Доступ закрыт' : 'Комната с паролем') : G.here ? '<span data-talk></span>' : G.n.length ? `${ppl(G.n.length)} в разговоре` : r.topic ? nt(r.topic) : r.tmp ? 'Временная: исчезнет, когда все выйдут' : 'Голос и чат';
-    put(h, `${ib('back', 'back', G.V === 'cards' ? 'Все комнаты' : 'Назад', 'back')}${r.dm ? (r.group ? face(r.with, 38) : `<span role="button" tabindex="0" aria-label="${esc(r.name)}" data-a="who:${r.with.id}">${face(r.with.id, 38, 1)}</span>`) : ''}<div class="t"${r.topic ? ` title="${esc(r.topic)}"` : ''}><h2 data-nt>${esc(r.name)}</h2><small>${sub}</small></div>${hdBtns()}`);
+    put(h, `${ib('back', 'back', G.V === 'cards' ? 'Все комнаты' : 'Назад', 'back')}${r.dm ? (r.group ? face(r.with, 38) : `<span role="button" tabindex="0" aria-label="${esc(r.name)}" data-a="who:${r.with.id}">${face(r.with.id, 38, 1)}</span>`) : ''}<div class="t"${r.topic ? ` title="${esc(r.topic)}"` : ''}><h2 data-nt>${esc(r.name)}</h2><small>${r.dm ? '' : srvPre()}${sub}</small></div>${hdBtns()}`);
   }
   function wall() {
     const r = G.p, l = ui('look'), art = LOOKS.findIndex((x) => x[0] === l) >= CALM && ui('wall'); let b = bgOf(r), d = b?.d ?? 60;
@@ -487,7 +496,7 @@ export function createView(A) {
   function isle() {
     const r = G.p, v = S.voiceRoom, pg = V.page === 'events' ? 'События' : '', un = nbn(sum([...S.rooms, ...S.dms].filter((x) => x.id !== S.sel || V.page)));
     const l = pg ? `<span class="ic">${ico('cal', 17)}</span>` : r?.dm ? face(r.group ? r.with : r.with.id, 32, 1) : `<span class="ic">${ico(r ? icoOf(r) : 'wave', 17)}</span>`;
-    const sub = pg ? '<small class="el">Нажмите, чтобы вернуться к комнатам</small>' : v === r?.id && v ? '<small class="el" data-talk></small>' : `<small class="el">${!r ? '' : r.dm ? esc(dmLine(r)) : G.n.length ? `${ppl(G.n.length)} в разговоре` : 'Никого нет'}</small>`;
+    const sub = pg ? '<small class="el">Нажмите, чтобы вернуться к комнатам</small>' : v === r?.id && v ? `<small class="el">${srvPre()}<span data-talk></span></small>` : `<small class="el">${r?.dm ? '' : srvPre()}${!r ? '' : r.dm ? esc(dmLine(r)) : G.n.length ? `${ppl(G.n.length)} в разговоре` : 'Никого нет'}</small>`;
     return `<button type="button" class="isle" data-a="pop:isle" title="Все комнаты и люди" aria-label="Все комнаты и люди">${l}<span class="tx"><b class="el" ${pg ? '' : 'data-nt'}>${esc(pg || r?.name || '')}</b>${sub}</span>${v ? `<span class="ivt"><i></i>${tm(v)}</span>` : ''}${un}${ico('down', 16)}</button>`;
   }
   const clipFrom = (e, a) => { const r = e.getBoundingClientRect(); return `inset(${Math.max(0, a.top - r.top)}px ${Math.max(0, r.right - a.right)}px ${Math.max(0, r.bottom - a.bottom)}px ${Math.max(0, a.left - r.left)}px round 1.4rem)`; };
@@ -502,7 +511,7 @@ export function createView(A) {
   const POP = {
     isle: [54, () => {
       const ir = (r) => { const a = ins(r.id), me = S.voiceRoom === r.id; return `<div class="ir${a.length ? ' live' : ''}" role="button" tabindex="0" data-a="open:${r.id}" data-room="${r.id}" aria-current="${!V.page && S.sel === r.id}"><span class="ic">${ico(icoOf(r), 18)}</span><span class="tx"><b class="el" data-nt>${esc(r.name)}</b><small class="el">${a.length ? nt(names(a)) : lastLine(r.id) || (r.topic ? nt(r.topic) : 'Никого нет')}</small></span>${nb(r.id)}${me ? '<span class="ct">Вы тут</span>' : `<button type="button" class="ib sm ${a.length ? 'gi' : 'gq'}" data-a="join:${r.id}" title="Зайти" aria-label="Зайти">${ico('phone', 17)}</button>`}</div>`; };
-      return `<div class="isg"><section><h6>Комнаты${ib('newroom', 'plus', 'Новая комната', 'sm')}</h6><div class="irs">${S.rooms.map(ir).join('')}</div></section><section><h6>Личные${ib('newdm', 'plus', 'Написать человеку или создать группу', 'sm')}</h6><div class="ipl sc">${dms().map((r) => dmRow(r, 34).replace(' data-f="cur"', '')).join('') || '<p class="sys">Здесь будут личные чаты и группы</p>'}</div></section></div><footer>${[['find', 'search', 'Найти'], ['events', 'cal', 'События'], ['srv', 'home', 'Серверы'], ['settings', 'gear', 'Настройки']].map(([a, i, t]) => `<button type="button" data-a="${a}">${ico(i, 19)}<span>${t}</span></button>`).join('')}</footer>`;
+      return `${G.nar ? srvBtn(G.w - 40) : ''}<div class="isg"><section><h6>Комнаты${ib('newroom', 'plus', 'Новая комната', 'sm')}</h6><div class="irs">${S.rooms.map(ir).join('')}</div></section><section><h6>Личные${ib('newdm', 'plus', 'Написать человеку или создать группу', 'sm')}</h6><div class="ipl sc">${dms().map((r) => dmRow(r, 34).replace(' data-f="cur"', '')).join('') || '<p class="sys">Здесь будут личные чаты и группы</p>'}</div></section></div><footer>${[['find', 'search', 'Найти'], ['events', 'cal', 'События'], ['srv', 'home', 'Серверы'], ['settings', 'gear', 'Настройки']].map(([a, i, t]) => `<button type="button" data-a="${a}">${ico(i, 19)}<span>${t}</span></button>`).join('')}</footer>`;
     }],
     mic: [19, () => `<h6>Микрофон</h6>${devs('inputs')}<div class="in2"><div class="lv"><i data-lv></i></div></div><h6>Шумоподавление</h6><div class="in2">${sg('ns', S.cfg.audio.ns, A.NS_OPTS.map(([v, t]) => [v, t]))}</div><hr>${mi('set:voice', 'tune', 'Все настройки звука')}`],
     ear: [19, () => { const v = Math.round((S.cfg.audio.master ?? 1) * 100); return `<h6>Где слушать</h6>${devs('outputs')}<h6>Общая громкость звука <span class="num" data-vv>${v}%</span></h6><div class="in2"><input type="range" min="0" max="100" step="5" value="${v}" data-r="master" style="--p:${v}%" aria-label="Общая громкость звука"></div><hr>${mi('set:voice', 'tune', 'Все настройки звука')}`; }],
@@ -644,7 +653,7 @@ export function createView(A) {
     leave() { A.leaveVoice(); return 1; }, mic() { A.setMuted(!S.muted); return 1; }, deaf() { A.setDeaf(!S.deaf); return 1; }, cam() { if (S.cam) A.stopCam(); else A.startCam(); return 1; },
     share() { V.pop = null; pop(); if (S.share) A.stopShare(); else A.openSharePicker(); return 1; }, film(_, __, el) { V.pop = null; pop(); $('#vt-wt')?.click(); return 1; }, rec() { V.pop = null; pop(); $('#vt-rec')?.click(); return 1; },
     sounds(_, __, el) { V.pop = null; pop(); A.boardMenu($('#v-more')?.offsetWidth ? $('#v-more') : $('#vt-sb')); return 1; },
-    status(_, __, el) { A.statusMenu(el); return 1; }, settings() { V.pop = null; pop(); A.openSettings(); return 1; }, set(t) { V.pop = null; pop(); A.openSettings(t); return 1; }, srv() { V.pop = null; pop(); A.serverMenu($('#srv-pick') || $('.isle')); return 1; },
+    status(_, __, el) { A.statusMenu(el); return 1; }, settings() { V.pop = null; pop(); A.openSettings(); return 1; }, set(t) { V.pop = null; pop(); A.openSettings(t); return 1; }, srvgo(id) { V.pop = null; pop(); A.goServer(id); return 1; }, srv() { V.pop = null; pop(); A.serverMenu($('#srv-pick') || $('.isle')); return 1; },
     async watch(id) { if (S.sel !== S.voiceRoom || V.page) await A.selectRoom(S.voiceRoom); A.openWatch(id); return 1; }, skip(id) { V.skip.add(id); },
     who(id, _, el) { if (isMe({ id })) A.statusMenu(el); else A.userPop(el, id); return 1; },
     find() { findDlg(); return 1; }, search() { V.pop = null; pop(); A.searchDialog(); return 1; }, pins() { V.pop = null; pop(); A.pinsDialog(); return 1; }, pin(id) { A.jumpTo(id); return 1; },

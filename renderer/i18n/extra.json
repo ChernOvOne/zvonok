@@ -898,7 +898,16 @@
   "экран": "screen",
   "Экран видят те, кто нажмёт «Смотреть». Откройте нужное приложение": "Those who press “Watch” will see your screen. Open the app you want to show",
   "Не вышло, пробую ещё раз через 15 секунд…": "That didn’t work, trying again in 15 seconds…",
-  "Сервер пока не отвечает, пробую ещё раз через 15 секунд…": "The server isn’t responding yet, trying again in 15 seconds…"
+  "Сервер пока не отвечает, пробую ещё раз через 15 секунд…": "The server isn’t responding yet, trying again in 15 seconds…",
+  "Вы на сервере «{0}»": "You’re on “{0}”",
+  "Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один": "You’re on this server. Click to switch, invite people or add another one",
+  "Перейти": "Switch",
+  "Перейти на «{0}»?": "Switch to “{0}”?",
+  "Перейти на сервер «{0}»": "Switch to the server “{0}”",
+  "Сервер «{0}». Открыть меню серверов": "Server “{0}”. Open the server menu",
+  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "The “Server” button at the top left shows which server you’re on. The icons next to it are your other servers: one click and you’re there. The number on an icon is unread messages.",
+  "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "You’re in a call right now. If you switch, you’ll leave it.",
+  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Click the button itself to open the menu: all servers in a list, inviting people, a new server, renaming one for yourself or removing it from the list. If you’re in a call, Zvonok asks first: switching means leaving it."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1799,6 +1808,15 @@
   "экран": "Bildschirm",
   "Экран видят те, кто нажмёт «Смотреть». Откройте нужное приложение": "Wer „Ansehen“ drückt, sieht deinen Bildschirm. Öffne die gewünschte App",
   "Не вышло, пробую ещё раз через 15 секунд…": "Hat nicht geklappt, neuer Versuch in 15 Sekunden…",
-  "Сервер пока не отвечает, пробую ещё раз через 15 секунд…": "Der Server antwortet noch nicht, neuer Versuch in 15 Sekunden…"
+  "Сервер пока не отвечает, пробую ещё раз через 15 секунд…": "Der Server antwortet noch nicht, neuer Versuch in 15 Sekunden…",
+  "Вы на сервере «{0}»": "Du bist auf „{0}“",
+  "Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один": "Du bist auf diesem Server. Klicken: wechseln, Leute einladen oder einen weiteren hinzufügen",
+  "Перейти": "Wechseln",
+  "Перейти на «{0}»?": "Zu „{0}“ wechseln?",
+  "Перейти на сервер «{0}»": "Zum Server „{0}“ wechseln",
+  "Сервер «{0}». Открыть меню серверов": "Server „{0}“. Servermenü öffnen",
+  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "Der Knopf „Server“ oben links zeigt, auf welchem Server du gerade bist. Daneben stehen die Symbole der anderen: ein Klick, und du bist dort. Die Zahl am Symbol sind ungelesene Nachrichten.",
+  "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "Du bist gerade im Gespräch. Wenn du wechselst, verlässt du es.",
+  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер, переименовать для себя или убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Klicke auf den Knopf selbst, dann öffnet sich das Menü: alle Server als Liste, Leute einladen, neuer Server, für dich umbenennen oder aus der Liste entfernen. Bist du im Gespräch, fragt Zvonok zuerst nach: Beim Wechsel verlässt du es."
  }
 }
