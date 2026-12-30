@@ -5,7 +5,7 @@ import * as U from './util.js';
 
 export const LOOKS = [['ink', 'Чернила'], ['graphite', 'Графит'], ['plum', 'Слива'], ['day', 'День'], ['round', 'Раунд', 'CS2'], ['raid', 'Рейд', 'Arena Breakout'], ['rust', 'Выживание', 'Rust'], ['night', 'Ночное видение', 'Call of Duty'], ['tanks', 'Танки', 'World of Tanks'], ['ancient', 'Древние', 'Dota'], ['neon', 'Неон', 'Киберпанк'], ['pix', 'Пиксели', 'Ретро']];
 const CALM = 4; // первые четыре темы спокойные, остальные игровые
-const COL = ['#f0893b', '#e5484d', '#e24b9a', '#8b5cf6', '#4f7cff', '#1fa8b8', '#2fa866'];
+const COL = ['#c98d58', '#e5484d', '#e24b9a', '#8b5cf6', '#4f7cff', '#1fa8b8', '#2fa866'];
 const WALLS = ['kamin', 'neon', 'zvezdy', 'zakat', 'gorod', 'sneg', 'les', 'rassvet', 'kino', 'g-arcade', 'g-round', 'g-arena', 'g-rust', 'g-night', 'g-tanks', 'g-ancient', 'g-neon', 'g-tavern'];
 const VIEWS = { cards: ['Карточки', 'Все комнаты на одном экране'], list: ['Обычный', 'Всё слева одним списком'], tabs: ['Вкладки', 'Комнаты сверху, места больше'], lobby: ['Лобби', 'Люди крупно, чат рядом'], isle: ['Остров', 'Разговор на всё окно'] };
 const HK = { war: ['Шутеры', 'ghost cliff breach jump deep north zone duel'], myth: ['Фэнтези', 'dragon frost thunder rage archer demon bones viking captain raven'], fut: ['Будущее', 'roof rider hacker marine mech robot'], pet: ['Звери', 'wolf fox catnaut panda'], tank: ['Танки и небо', 'hatch welder ace'], maple: ['', 'maple'] };

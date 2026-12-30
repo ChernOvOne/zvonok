@@ -1058,3 +1058,9 @@ body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx 
 .vmsg .vdur { flex: none; min-width: 2.3rem; }
 /* под именем в разговоре — волны вместо подписи «в разговоре» */
 .chip small, .seat small { display: flex; align-items: center; gap: .35rem; min-height: 1.3em; min-width: 0; } .seat small { justify-content: center; } .strip:is(.sm, .gr) .chip small { display: none; }
+/* цвета брендбука «Срез»: медь в обычных темах; у игровых тем свои цвета. Светлая тема: главная кнопка графитовая, медь темнее, чтобы читалась */
+[data-look="ink"], [data-look="graphite"], [data-look="plum"] { --accent: #c98d58; --accent-ink: #17191d; }
+[data-look="day"] { --accent: #865225; --accent-ink: #fff; }
+:is([data-look="ink"], [data-look="graphite"], [data-look="plum"]) .btn:is(.pri, .primary) { background: var(--accent); color: var(--accent-ink); }
+[data-look="day"] :is(.isle, .popv.isp, .ring-card), body[data-look="day"][data-view="isle"]:not([data-nar]) .dock { --accent: #c98d58; --accent-ink: #17191d; }
+[data-look="raid"] .btn.primary, [data-look="raid"] .btn.primary:hover { background: var(--solid); box-shadow: none; }

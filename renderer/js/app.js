@@ -69,8 +69,8 @@ const srvBase = (e) => e?.info?.name || e?.name || e?.srv?.host || 'Сервер
 // одинаковые названия и цвета у разных серверов путают: второй «Созвон» показываем как «Созвон 2» и другим цветом
 const srvTwin = (e, f) => { const l = S.cfg?.servers || []; let n = 0; for (const x of l) { if (x.id === e.id) break; if (f(x) === f(e)) n++; } return n; };
 const srvName = (e) => { const n = e ? srvTwin(e, srvBase) : 0; return srvBase(e) + (n ? ` ${n + 1}` : ''); };
-const SRV_COL = ['#f0893b', '#6fb6ff', '#46d17e', '#c89bff', '#ffd166', '#ff8fab'];
-const srvCol0 = (e) => (e?.info?.color || SRV_COL[0]).toLowerCase();
+const SRV_COL = ['#c98d58', '#6fb6ff', '#46d17e', '#c89bff', '#ffd166', '#ff8fab'];
+const srvCol0 = (e) => { const c = (e?.info?.color || '').toLowerCase(); return !c || c === '#f0893b' ? SRV_COL[0] : c; }; // #f0893b: цвет по умолчанию у серверов до смены стиля
 const srvColor = (e) => { const c = srvCol0(e), n = e ? srvTwin(e, srvCol0) : 0; if (!n) return c; const used = new Set((S.cfg.servers || []).map(srvCol0)), free = SRV_COL.filter((x) => !used.has(x)); return free[(n - 1) % (free.length || 1)] || c; };
 const roleLvl = (r) => (r ? LV[r] ?? (String(r).startsWith('t:') && S.info?.roles?.titles?.[r.slice(2)] ? S.info.roles.titles[r.slice(2)].lvl || 0.5 : 0) : 0);
 const myLvl = () => roleLvl(S.role);
