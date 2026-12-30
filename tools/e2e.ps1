@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $env:TEMP $Name
 Remove-Item $out -Recurse -Force -EA 0; New-Item -ItemType Directory $out -Force | Out-Null
+# собранная программа при первом уведомлении переписывает свой ярлык в «Пуске» на себя — после теста вернуть, как было
+$lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Созвон.lnk"
+if ($Exe -and (Test-Path $lnk)) { Copy-Item $lnk "$out\start.lnk" }
 $srv = $null
 if (-not $Invite) {
   $env:ZV_PORT = "$Port"; $env:ZV_HOST = '127.0.0.1'; $env:ZV_GROUP_PASS = 'test-pass-123'; $env:ZV_DATA = "$out\data"; $env:ZV_OWNER_KEY = 'owner-key-test-123456'
@@ -64,6 +67,7 @@ Remove-Item Env:ZV_TEST, Env:ZV_USERDATA -EA 0
 $deadline = (Get-Date).AddSeconds($Seconds + 40)
 while ((Get-Date) -lt $deadline -and ($procs | ? { -not $_.HasExited })) { Start-Sleep 1 }
 $procs | ? { -not $_.HasExited } | % { Stop-Process -Id $_.Id -Force }
+if (Test-Path "$out\start.lnk") { Copy-Item "$out\start.lnk" $lnk -Force }
 if ($srv) { Stop-Process -Id $srv.Id -Force -EA 0 }
 if ($srv2) { Stop-Process -Id $srv2.Id -Force -EA 0 }
 foreach ($id in 'testAAAAAA01', 'testBBBBBB01') {
