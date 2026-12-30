@@ -903,9 +903,7 @@
   "Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один": "You’re on this server. Click to switch, invite people or add another one",
   "Перейти": "Switch",
   "Перейти на «{0}»?": "Switch to “{0}”?",
-  "Перейти на сервер «{0}»": "Switch to the server “{0}”",
   "Сервер «{0}». Открыть меню серверов": "Server “{0}”. Open the server menu",
-  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "The “Server” button at the top left shows which server you’re on. The icons next to it are your other servers: one click and you’re there. The number on an icon is unread messages.",
   "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "You’re in a call right now. If you switch, you’ll leave it.",
   "Без картинки": "No picture",
   "В меню": "In the menu",
@@ -917,7 +915,6 @@
   "Картинка сервера — вместо буквы на цвете": "Server picture instead of a letter on a colour",
   "Картинка убрана": "Picture removed",
   "Наверху": "At the top",
-  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Click the button itself to open the menu: all servers in a list, inviting people, a new server. The three dots let you remove a server from the list. If you’re in a call, Zvonok asks first: switching means leaving it.",
   "Название и картинка": "Name and picture",
   "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "The owner or an admin changes the server’s name and picture under “Server management”. Upload your own picture or take a ready-made one, everyone will see it.",
   "Название сервера — его увидят все": "Server name, everyone will see it",
@@ -938,7 +935,11 @@
   "Тише всех": "Quiet everyone",
   "Тише, пока держу клавишу": "Quieter while I hold the key",
   "Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.": "Need to listen in a game while everyone is shouting? The “Quieter” button at the bottom turns everyone down at once. Press it again and each person’s volume goes back to what it was.",
-  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Set how much quieter in “Voice & audio” or via the arrow next to the “Sound” button. You can also make it quieter only while you hold the key. Set a key for games under “Hotkeys”. On a phone the button is right in the call notification."
+  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Set how much quieter in “Voice & audio” or via the arrow next to the “Sound” button. You can also make it quieter only while you hold the key. Set a key for games under “Hotkeys”. On a phone the button is right in the call notification.",
+  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.": "The “Server” button at the top left shows which server you are on. Click it to open the list: pick another server, invite people or add a new one. The number on the button shows how many unread messages there are on your other servers.",
+  "Найти сервер": "Find a server",
+  "Сервер «{0}». Открыть список серверов": "Server “{0}”. Open the server list",
+  "Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Use the three dots to remove a server from the list. If you are in a call, Zvonok asks first: switching ends it for you."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -1844,9 +1845,7 @@
   "Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один": "Du bist auf diesem Server. Klicken: wechseln, Leute einladen oder einen weiteren hinzufügen",
   "Перейти": "Wechseln",
   "Перейти на «{0}»?": "Zu „{0}“ wechseln?",
-  "Перейти на сервер «{0}»": "Zum Server „{0}“ wechseln",
   "Сервер «{0}». Открыть меню серверов": "Server „{0}“. Servermenü öffnen",
-  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Рядом с ней значки остальных: одно нажатие — и вы там. Число на значке — непрочитанные сообщения.": "Der Knopf „Server“ oben links zeigt, auf welchem Server du gerade bist. Daneben stehen die Symbole der anderen: ein Klick, und du bist dort. Die Zahl am Symbol sind ungelesene Nachrichten.",
   "Вы сейчас в разговоре. Если перейти, вы из него выйдете.": "Du bist gerade im Gespräch. Wenn du wechselst, verlässt du es.",
   "Без картинки": "Kein Bild",
   "В меню": "Im Menü",
@@ -1858,7 +1857,6 @@
   "Картинка сервера — вместо буквы на цвете": "Serverbild statt Buchstabe auf Farbe",
   "Картинка убрана": "Bild entfernt",
   "Наверху": "Oben",
-  "Нажмите на саму кнопку — откроется меню: все серверы списком, приглашение людей, новый сервер. Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Klicke auf den Knopf selbst, dann öffnet sich das Menü: alle Server als Liste, Leute einladen, neuer Server. Über die drei Punkte entfernst du einen Server aus der Liste. Bist du im Gespräch, fragt Zvonok zuerst nach: Beim Wechsel verlässt du es.",
   "Название и картинка": "Name und Bild",
   "Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.": "Name und Bild des Servers ändert der Besitzer oder ein Admin unter „Serververwaltung“. Eigenes Bild hochladen oder ein fertiges nehmen, alle sehen es.",
   "Название сервера — его увидят все": "Servername, alle sehen ihn",
@@ -1879,6 +1877,10 @@
   "Тише всех": "Alle leiser",
   "Тише, пока держу клавишу": "Leiser, solange ich die Taste halte",
   "Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.": "Du musst im Spiel hinhören, aber alle schreien? Der Knopf „Leiser“ unten macht alle auf einmal leiser. Nochmal drücken, und jeder hat wieder seine alte Lautstärke.",
-  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Wie viel leiser, stellst du unter „Audio“ oder über den Pfeil am Knopf „Ton“ ein. Dort kannst du auch wählen, dass es nur leiser wird, solange du die Taste hältst. Die Taste fürs Spiel legst du unter „Tastenkürzel“ fest. Auf dem Handy ist der Knopf direkt in der Gesprächsbenachrichtigung."
+  "Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.": "Wie viel leiser, stellst du unter „Audio“ oder über den Pfeil am Knopf „Ton“ ein. Dort kannst du auch wählen, dass es nur leiser wird, solange du die Taste hältst. Die Taste fürs Spiel legst du unter „Tastenkürzel“ fest. Auf dem Handy ist der Knopf direkt in der Gesprächsbenachrichtigung.",
+  "Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.": "Der Knopf „Server“ oben links zeigt, auf welchem Server du gerade bist. Klick darauf, und die Liste öffnet sich: Wähle einen anderen Server, lade Leute ein oder füge einen neuen hinzu. Die Zahl auf dem Knopf zeigt, wie viele ungelesene Nachrichten es auf den anderen Servern gibt.",
+  "Найти сервер": "Server suchen",
+  "Сервер «{0}». Открыть список серверов": "Server „{0}“. Serverliste öffnen",
+  "Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.": "Über die drei Punkte entfernst du einen Server aus der Liste. Wenn du gerade sprichst, fragt Zvonok erst nach: Beim Wechsel verlässt du das Gespräch."
  }
 }

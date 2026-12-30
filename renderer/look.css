@@ -906,16 +906,14 @@ textarea, select { font: inherit; color: inherit; letter-spacing: inherit; } but
 .tp, .mini header { -webkit-app-region: drag; } .tp :is(button, input, nav > *, .ism > *, .rt > *), .mini :is(button, footer), .dlg, .settings, .menu, .popv, .toast, .ring-card { -webkit-app-region: no-drag; }
 body:not(.mobile) .tp { padding-right: calc(100vw - env(titlebar-area-width, 100vw) - .4rem); } body:not(.mobile)[data-mini] .mini { padding-top: .35rem; } body:not(.mobile) .mini header { min-height: 2.2rem; padding-right: calc(100vw - env(titlebar-area-width, 100vw)); }
 #wl { display: contents; } #page:not([hidden]) { display: contents; }
-/* сервер: текущий — кнопкой с подписью и названием, остальные рядом */
+/* сервер: текущий — кнопкой с подписью и названием, остальные в списке */
 .srvs { display: flex; align-items: center; gap: .3rem; min-width: 0; max-width: 100%; justify-self: start; }
 .srvb { flex: 0 1 auto; gap: .55rem; height: 2.5rem; padding: 0 .6rem 0 .4rem; background: var(--tile); color: var(--fg); text-align: left; } .srvb:hover, .srvb[aria-expanded="true"] { background: var(--tile-hi); }
-.srvb .tx { display: grid; min-width: 0; line-height: 1.2; } .srvb .tx b { max-width: 12rem; font-size: calc(.9375rem * var(--ts)); } .srvb .tx small { font-size: calc(.6875rem * var(--ts)); font-weight: 500; color: var(--faint); } .srvb .tx .dot { margin-right: .3rem; } .srvb > svg { flex: none; color: var(--dim); }
-.srvo { position: relative; display: flex; align-items: center; flex: none; gap: .5rem; height: 2.5rem; padding: 0 .35rem; border-radius: calc(.75rem * var(--r)); color: var(--dim); font-weight: 600; font-size: calc(.875rem * var(--ts)); transition: background .16s, color .16s; } .srvo:hover { background: var(--hov); color: var(--fg); }
-.srvo .si { opacity: .7; transition: opacity .16s; } .srvo:hover .si, .srvo:focus-visible .si { opacity: 1; } .srvo.nm { padding-right: .7rem; } .srvo b { max-width: 7rem; font-weight: 600; } .srvo:not(.nm) .nb { position: absolute; top: -.1rem; right: -.15rem; box-shadow: 0 0 0 2px var(--ink); }
-.srvs .si { border-radius: calc(.55rem * var(--r)); font-size: .8125rem; } img.si { object-fit: cover; } .srvo img.si { opacity: .85; }
+.srvb .tx { display: grid; min-width: 0; line-height: 1.2; } .srvb .tx b { max-width: 14rem; font-size: calc(.9375rem * var(--ts)); } .srvb .tx small { font-size: calc(.6875rem * var(--ts)); font-weight: 500; color: var(--faint); } .srvb .tx .dot { margin-right: .3rem; } .srvb > svg { flex: none; color: var(--dim); }
+.srvs .si { border-radius: calc(.55rem * var(--r)); font-size: .8125rem; } img.si { object-fit: cover; }
 .dlg.spd { width: min(34rem, calc(100vw - 1.5rem)); } .spd .hs { max-height: min(26rem, 52vh); overflow: hidden auto; padding: .3rem; margin: .2rem -.3rem 0; } .spd .hs .ltr { display: grid; place-items: center; }
 .keyrow img.si, .keyrow .si { border-radius: calc(.9rem * var(--r)); font-size: 1.25rem; }
-body[data-nar] .srvb, body[data-nar] .srvo { height: 2.9rem; } body[data-nar] .srvb { font-size: 1rem; padding: 0 .7rem 0 .5rem; } body[data-nar] .srvb .tx b { font-size: calc(1.0625rem * var(--ts)); } body[data-nar] .srvb .tx small { font-size: calc(.75rem * var(--ts)); } body[data-nar] .srvo { min-width: 2.75rem; justify-content: center; }
+body[data-nar] .srvb { height: 2.9rem; } body[data-nar] .srvb { font-size: 1rem; padding: 0 .7rem 0 .5rem; } body[data-nar] .srvb .tx b { font-size: calc(1.0625rem * var(--ts)); } body[data-nar] .srvb .tx small { font-size: calc(.75rem * var(--ts)); }
 .popv > .srvs { margin: 0 0 .6rem; } @media (max-width: 1000px) { body[data-view="cards"]:not([data-nar]) .tp { grid-template-columns: auto auto minmax(0, 1fr); } }
 .si { display: grid; place-items: center; flex: none; font-weight: 700; color: #14110d; }
 .cat { padding: .7rem .6rem .2rem; font-size: calc(.75rem * var(--ts)); font-weight: 600; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } body[data-rail] .nav .cat { display: none; }
@@ -1054,3 +1052,4 @@ body[data-nar] #notes > .gline { display: grid; grid-template-columns: auto minm
 /* «Тише всех» включено; подпись под именем постоянной ширины, чтобы полоса не сдвигалась и повторный клик попадал в ту же кнопку */
 .cb.q .i { background: color-mix(in srgb, var(--warn) 26%, transparent); color: var(--warn); } .cb.q > button { color: var(--warn) !important; }
 body:is([data-view="cards"], [data-view="isle"]):not([data-nar]) .dock .mec .tx { width: 7.4rem; }
+.srv-list { display: flex; flex-direction: column; gap: .1rem; max-height: min(26rem, 55vh); overflow: hidden auto; } .srv-row[hidden] { display: none; } .srv-row { flex: none; } #srv-q { margin: 0 0 .35rem; }
