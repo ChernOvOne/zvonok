@@ -15,7 +15,9 @@ const dns = require('dns');
 const net = require('net');
 const zlib = require('zlib');
 
-const VERSION = '0.13.0';
+const spareLib = require('./spare');
+
+const VERSION = '0.14.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -31,6 +33,8 @@ const CFG = {
   historyKeep: 3000,
   maxRooms: 30,
 };
+// копия чужого сервера, поднятая запасным: слушает только себя, адрес человека ей передаёт запасной
+const REPLICA = !!process.env.ZV_REPLICA;
 if (!CFG.groupPass || CFG.groupPass.length < 8) {
   console.error('ZV_GROUP_PASS не задан или короче 8 символов');
   process.exit(1);
@@ -43,6 +47,7 @@ const ROOMS_FILE = path.join(CFG.data, 'rooms.json');
 fs.mkdirSync(DIR_FILES, { recursive: true });
 fs.mkdirSync(DIR_HIST, { recursive: true });
 fs.mkdirSync(DIR_UPDATE, { recursive: true });
+if (!REPLICA) spareLib.returnSync(CFG.data); // были недоступны — сначала забираем то, что накопил запасной
 
 const newId = () => crypto.randomBytes(9).toString('base64url'); // 12 символов
 const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
@@ -67,9 +72,18 @@ const HAS_TURN = !!(CFG.publicIp && CFG.turnSecret); // без ретрансл�
 if (SET.groupPass) CFG.groupPass = SET.groupPass;
 if (SET.maxFileMB) CFG.maxFile = SET.maxFileMB * 1048576;
 if (SET.fileDays) CFG.fileDays = SET.fileDays;
-const saveSet = () => fsp.writeFile(SETTINGS_FILE, JSON.stringify(SET, null, 1), { mode: 0o600 }).catch((e) => console.error('server.json', e.message));
+// запись по очереди и через временный файл: при сбое питания или копировании на запасной файл всегда целый
+function saver(file, text, mode) {
+  let run = null, again = false;
+  const go = async () => {
+    do { again = false; try { await fsp.writeFile(file + '.tmp', text(), { mode }); await fsp.rename(file + '.tmp', file).catch(() => fsp.copyFile(file + '.tmp', file)); } catch (e) { console.error(path.basename(file), e.message); } } while (again);
+    run = null;
+  };
+  return () => { if (run) again = true; else run = go(); return run || Promise.resolve(); };
+}
+const saveSet = saver(SETTINGS_FILE, () => JSON.stringify(SET, null, 1), 0o600);
 const filesKeyFor = (pass) => crypto.createHmac('sha256', pass + '|' + CFG.turnSecret).update('files-v1').digest('base64url').slice(0, 32);
-let FILES_KEY = filesKeyFor(CFG.groupPass);
+let FILES_KEY = process.env.ZV_FILES_KEY || filesKeyFor(CFG.groupPass);
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('base64');
 const LV = { owner: 3, admin: 2, mod: 1 };
 // должности: встроенные (владелец, админ, модератор) и свои — «t:<id>» с уровнем прав 0–2
@@ -186,13 +200,13 @@ function checkRoomPass(room, pass) {
   return crypto.timingSafeEqual(Buffer.from(hashPass(pass, room.salt), 'base64'), Buffer.from(room.hash, 'base64'));
 }
 const cleanPass = (p) => (typeof p === 'string' ? p.slice(0, 64) : '');
-const saveRooms = () => fsp.writeFile(ROOMS_FILE, JSON.stringify(rooms, null, 1)).catch((e) => log('rooms save', e.message));
+const saveRooms = saver(ROOMS_FILE, () => JSON.stringify(rooms, null, 1));
 // ---------- личные чаты ----------
 // id = dm_ + хеш пары участников; комнатой их не считаем, но история и файлы — те же
 const DMS_FILE = path.join(CFG.data, 'dms.json');
 let dms = {};
 try { dms = JSON.parse(fs.readFileSync(DMS_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
-const saveDms = () => fsp.writeFile(DMS_FILE, JSON.stringify(dms)).catch((e) => log('dms save', e.message));
+const saveDms = saver(DMS_FILE, () => JSON.stringify(dms));
 const dmIdFor = (a, b) => 'dm_' + crypto.createHash('sha256').update([a, b].sort().join('|')).digest('base64url').slice(0, 20);
 const dmRoom = (id) => (dms[id] ? { id, dm: dms[id].who, group: !!dms[id].group } : null);
 // групповой чат (личка на несколько человек): те же история, файлы и звонки, участников до 12
@@ -205,7 +219,7 @@ const roomById = (id) => rooms.find((r) => r.id === id) || (typeof id === 'strin
 const SEEN_FILE = path.join(CFG.data, 'seen.json');
 let seen = {};
 try { seen = JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
-const saveSeen = () => fsp.writeFile(SEEN_FILE, JSON.stringify(seen)).catch(() => {});
+const saveSeen = saver(SEEN_FILE, () => JSON.stringify(seen));
 // разослать свежий список личных чатов всем онлайн-собеседникам пользователя
 function pushDmsToPartners(uid) {
   for (const d of Object.values(dms)) {
@@ -373,10 +387,7 @@ function download(req, res, u) {
   if (!authorized(req, u)) { res.writeHead(403); return res.end(); }
   const id = u.pathname.split('/')[2] || '';
   const meta = FILE_RE.test(id) && files.get(id);
-  if (!meta) { res.writeHead(404); return res.end(); }
-  const file = path.join(DIR_FILES, id);
-  const inline = INLINE_MIME.has(meta.mime) && u.searchParams.get('dl') !== '1';
-  const headers = {
+  const headersOf = (meta) => { const inline = INLINE_MIME.has(meta.mime) && u.searchParams.get('dl') !== '1'; return {
     'content-type': inline ? meta.mime : 'application/octet-stream',
     'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
     'x-content-type-options': 'nosniff',
@@ -384,7 +395,12 @@ function download(req, res, u) {
     'access-control-allow-origin': '*', // доступ всё равно только по ключу в ссылке
     'cache-control': 'private, max-age=31536000, immutable',
     'accept-ranges': 'bytes',
-  };
+  }; };
+  if (!meta) {
+    if (FILE_RE.test(id) && req.method === 'GET' && mainSide) return mainSide.through(id, res, headersOf).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } });
+    res.writeHead(404); return res.end();
+  }
+  const file = path.join(DIR_FILES, id), headers = headersOf(meta);
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   let start = 0, end = meta.size - 1, code = 200;
   if (m && (m[1] || m[2])) {
@@ -433,6 +449,7 @@ function onHttp(req, res) {
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   let u;
   try { u = new URL(req.url, 'https://local'); } catch { res.writeHead(400); return res.end(); }
+  if (hostSide && hostSide.http(req, res, u, ipOf(req).ip)) return;
   if (req.method === 'POST' && u.pathname === '/api/upload') return upload(req, res, u);
   if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname.startsWith('/f/')) return download(req, res, u);
   if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname.startsWith('/update/')) return updateFile(req, res, u);
@@ -465,7 +482,19 @@ server.requestTimeout = 0; // большие файлы грузятся дол�
 server.headersTimeout = 30e3;
 
 // ---------- WebSocket ----------
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
+const wss = new WebSocketServer({ noServer: true, path: '/ws', maxPayload: 256 * 1024 });
+server.on('upgrade', (req, sock, head) => {
+  if (hostSide && req.url.startsWith('/s/')) return hostSide.upgrade(req, sock, head, ipOf(req).ip);
+  if (req.url.split('?')[0] !== '/ws') { sock.on('error', () => {}); return sock.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n'); }
+  wss.handleUpgrade(req, sock, head, (ws) => wss.emit('connection', ws, req));
+});
+// адрес человека: чужому заголовку верим, только если его поставил наш запасной или веб-сервер на этой же машине
+function ipOf(req) {
+  const real = String(req.socket.remoteAddress || ''), key = process.env.ZV_VIA_KEY || SET.spare?.key, via = !!key && safeEqual(req.headers['x-zv-via'] || '', key);
+  const said = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return { ip: said && (via || /^(::1|127\.|::ffff:127\.)/.test(real)) ? said : real, via };
+}
+let hostSide = null, mainSide = null; // запасной сервер: храним чужие копии / отдаём свою
 const users = new Map(); // id -> user (только онлайн)
 const failures = new Map(); // ip -> {n, until}
 
@@ -758,7 +787,9 @@ function iceFor(uid) {
   if (!HAS_TURN) return [{ urls: ['stun:stun.l.google.com:19302'] }];
   const username = `${Math.floor(Date.now() / 1000) + 48 * 3600}:${uid}`;
   const credential = crypto.createHmac('sha1', CFG.turnSecret).update(username).digest('base64');
+  const more = mainSide?.ice() || []; // ретранслятор запасного: если основной пропадёт, разговор перейдёт на него сам
   return [
+    ...(more.length ? [more[parseInt(sha(uid).slice(0, 4).replace(/\W/g, ''), 36) % more.length || 0]] : []),
     { urls: [`stun:${CFG.publicIp}:3478`] },
     { urls: [`turn:${CFG.publicIp}:3478?transport=udp`, `turn:${CFG.publicIp}:3478?transport=tcp`], username, credential },
   ];
@@ -1424,6 +1455,23 @@ function handle(user, m, conn) {
       });
       return;
     }
+    // запасной сервер: только владелец. Приложение владельца знакомит два сервера: берёт у запасного ключ и отдаёт основному
+    case 'spare_get': { if (SET.roles[user.id] !== 'owner') return; user.spareEye = m.on !== false; return user.spareEye ? spareSend(user) : undefined; }
+    case 'spare_host': {
+      if (SET.roles[user.id] !== 'owner' || !hostSide) return send(conn.ws, { t: 'spare_host', error: 'owner' });
+      return hostSide.list().then((l) => (l.length >= 5 ? send(conn.ws, { t: 'spare_host', error: 'many' }) : hostSide.add(cleanText(m.name, 40), user.name).then((r) => { ev('spare', `${user.name}: храним копию «${r.name}»`); spareChanged(); send(conn.ws, { t: 'spare_host', id: r.id, key: r.key, cert: pemOf(), tls: !!tls, version: VERSION }); }))).catch((e) => log('запасной:', e.message));
+    }
+    case 'spare_set': {
+      if (SET.roles[user.id] !== 'owner' || !mainSide) return;
+      const s = { h: String(m.h || ''), p: +m.p | 0, tls: m.tls !== false, cert: String(m.cert || '').slice(0, 8000), f: String(m.f || '').slice(0, 100), id: String(m.id || ''), key: String(m.key || ''), name: cleanText(m.name, 40) };
+      if (!/^[A-Za-z0-9.-]{1,120}$/.test(s.h) || s.p < 1 || s.p > 65535 || !FILE_RE.test(s.id) || !/^[A-Za-z0-9_-]{40,60}$/.test(s.key) || (s.tls && !/^-----BEGIN CERTIFICATE-----/.test(s.cert)) || (s.h === CFG.publicIp && s.p === CFG.port)) return send(user.ws, { t: 'notice', text: 'Этот сервер нельзя сделать запасным' });
+      const old = SET.spare; SET.spare = s; saveSet(); ev('spare', `${user.name} → ${s.name}`); if (old) mainSide.drop(old); mainSide.changed(); broadcast(serverInfo()); return spareSend(user);
+    }
+    case 'spare_off': {
+      if (SET.roles[user.id] !== 'owner' || !mainSide || !SET.spare) return;
+      const old = SET.spare; SET.spare = null; saveSet(); ev('spare', `${user.name}: выключен`); mainSide.drop(old); mainSide.changed(); broadcast(serverInfo()); return spareSend(user);
+    }
+    case 'spare_drop': { if (SET.roles[user.id] !== 'owner' || !hostSide) return; return hostSide.drop(String(m.id || '')).then(() => { ev('spare', `${user.name}: копия удалена`); return spareSend(user); }); }
     case 'sys_get': {
       if (!can(user, 'stats')) return;
       return sysSend(user);
@@ -1475,7 +1523,8 @@ function handle(user, m, conn) {
 const kicks = new Map(); // id -> до какого времени нельзя войти
 // картинка сервера: маленькая, лежит прямо в настройках — видна и тогда, когда сервер у человека не открыт
 const okIcon = (s) => typeof s === 'string' && s.length <= 48000 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
-const serverInfo = () => ({ t: 'server_info', icon: SET.icon || '', home: SET.home || null, roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' });
+const serverInfo = () => ({ t: 'server_info', icon: SET.icon || '', home: SET.home || null, roles: rolesInfo(), name: SET.name, color: SET.color, version: VERSION, maxFile: CFG.maxFile, membersRooms: SET.membersRooms, managed: hasOwner(), invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct',
+  spare: SET.spare ? { h: SET.spare.h, p: SET.spare.p, tls: SET.spare.tls !== false, f: SET.spare.f || '', id: SET.spare.id } : null, replica: REPLICA || undefined });
 // одно подключение на человека снаружи, внутри — все его устройства
 function muxWs(user) {
   return {
@@ -1615,7 +1664,7 @@ async function makeBackup(withFiles) {
     const d = new Date();
     const name = `zvonok-backup-${d.toISOString().slice(0, 10)}${withFiles ? '-full' : ''}.tar.gz`;
     const out = path.join(DIR_FILES, id);
-    const items = fs.readdirSync(CFG.data).filter((x) => !['files', 'update', 'tls', 'sys-request', 'update-request', 'sys-status.json', 'sys-last.json'].includes(x));
+    const items = fs.readdirSync(CFG.data).filter((x) => !['files', 'update', 'tls', 'sys-request', 'update-request', 'sys-status.json', 'sys-last.json', 'spare', 'spare-try', 'spare-files.json', 'before-merge'].includes(x) && !x.endsWith('.tmp'));
     if (withFiles) items.push('files');
     await new Promise((res, rej) => execFile('tar', ['-czf', 'files/' + id, '--exclude', 'files/' + id, ...items], { cwd: CFG.data, timeout: 30 * 60e3 }, (e) => (e ? rej(e) : res())));
     const size = fs.statSync(out).size;
@@ -1644,7 +1693,7 @@ async function adminSend(user) {
 }
 
 wss.on('connection', (ws, req) => {
-  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').toString().split(',')[0].trim();
+  const { ip, via } = ipOf(req);
   const f = failures.get(ip);
   if (f && f.until > Date.now()) { send(ws, { t: 'error', code: 'blocked' }); return ws.close(4029, 'blocked'); }
   ws.isAlive = true;
@@ -1709,9 +1758,10 @@ wss.on('connection', (ws, req) => {
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(), talk: talks(),
         members: members(), events: eventsPayload(), gathers: gathersFor(user), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
-        server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 },
+        server: serverInfo(), via: via || undefined, role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 },
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
+      if (REPLICA && process.send) process.send({ used: true });
       broadcastPresence();
       log('вошёл', user.name, ip, fresh ? '' : `(устройств: ${user.conns.size})`); ev('join', user.name, ip);
       // всё, что пришло в личку, пока человека не было, теперь доставлено
@@ -1755,8 +1805,30 @@ setInterval(() => {
   for (const [ip, r] of failures) if (r.until < now && r.n === 0) failures.delete(ip);
 }, 25e3);
 
-server.listen(CFG.port, CFG.host, () => log(`Созвон ${VERSION} слушает ${tls ? 'https' : 'http'}://${CFG.host}:${CFG.port}`));
+// ---------- запасной сервер: мы чей-то основной и (или) храним чужие копии ----------
+const pemOf = () => { try { return tls ? fs.readFileSync(CFG.tlsCert, 'utf8') : ''; } catch { return ''; } };
+function spareChanged() { for (const u of users.values()) if (SET.roles[u.id] === 'owner' && u.spareEye) spareSend(u); }
+async function spareSend(u) { send(u.ws, { t: 'spare', main: mainSide ? mainSide.state() : { on: !!SET.spare, name: SET.spare?.name }, copies: hostSide ? await hostSide.list() : [], replica: REPLICA, version: VERSION }); }
+if (!REPLICA) {
+  hostSide = spareLib.createHost({
+    dir: CFG.data, log, version: VERSION, turn: { secret: CFG.turnSecret, ip: CFG.publicIp }, onChange: spareChanged,
+    ice: () => (!HAS_TURN ? [] : Array.from({ length: 8 }, (_, i) => { const username = `${Math.floor(Date.now() / 1000) + 72 * 3600}:spare${i}`; return { urls: [`turn:${CFG.publicIp}:3478?transport=udp`], username, credential: crypto.createHmac('sha1', CFG.turnSecret).update(username).digest('base64') }; })),
+  });
+  mainSide = spareLib.createMain({
+    dir: CFG.data, files, dirFiles: DIR_FILES, log, set: { get: () => SET.spare || null }, onChange: spareChanged, restart: shutdown, flush: flushHistory, busyLine: () => [...users.values()].some((u) => u.voice),
+    me: () => ({ version: VERSION, name: SET.name, main: { h: CFG.publicIp || '127.0.0.1', p: CFG.port, tls: !!tls, cert: pemOf() }, env: { groupPass: CFG.groupPass, filesKey: FILES_KEY, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays } }),
+  });
+}
 
-async function shutdown() { await flushHistory(); process.exit(0); }
+server.listen(CFG.port, CFG.host, () => { if (REPLICA && process.send) process.send({ port: server.address().port }); log(`Созвон ${VERSION} слушает ${tls ? 'https' : 'http'}://${CFG.host}:${server.address().port}`); });
+
+let closing = false;
+async function shutdown() {
+  if (closing) return; closing = true;
+  setTimeout(() => process.exit(0), 12e3).unref();
+  await hostSide?.close(); await flushHistory(); await Promise.all([saveSet(), saveRooms(), saveDms(), saveSeen()]);
+  process.exit(0);
+}
+if (REPLICA) { process.on('message', (m) => { if (m === 'stop') shutdown(); }); process.on('disconnect', shutdown); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

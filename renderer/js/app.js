@@ -1911,7 +1911,11 @@ net.on('welcome', (m) => {
   voice.relayOnly = wantRelay(); // до первых соединений; уже живые переключим, когда все вернутся в комнату
   if (m.openRoom) S.cfg.lastRoom = m.openRoom; // пришли по приглашению в комнату — сразу в неё
   const ce = curEntry();
-  if (ce && m.server) { ce.info = srvInfo(m.server); saveServers(); }
+  if (ce && m.server) { ce.info = srvInfo(m.server); learnSpare(ce, net, m.server); saveServers(); }
+  if (!!m.server?.replica !== !!S.onSpare) {
+    S.onSpare = !!m.server?.replica;
+    if (S.onSpare) toast('Основной сервер не отвечает, вы на запасном. Всё, что напишете, сохранится', 'warn', null, 7000); else toast('Основной сервер вернулся', 'ok');
+  }
   S.rooms = m.rooms; S.users = m.users; S.dms = m.dms || []; S.members = m.members || [];
   S.events = m.events || []; setTimeout(evSync, 1500); S.emoji = m.emoji || []; S.sounds = m.sounds || []; S.wt = null; S.gathers = m.gathers || [];
   S.mode = S.cfg.mode || null;
@@ -1961,7 +1965,7 @@ function noteEdit(id, room_, fn) { const r = S.rooms.find((x) => x.id === room_)
 net.on('server_info', (m) => {
   S.info = m; S.maxFile = m.maxFile;
   if (applyRoute(true) && voice.peers.size) toast(voice.relayOnly ? 'Связь теперь идёт через сервер' : 'Связь теперь идёт напрямую');
-  const e = curEntry(); if (e) { e.info = srvInfo(m); saveServers(); }
+  const e = curEntry(); if (e) { e.info = srvInfo(m); learnSpare(e, net, m); saveServers(); }
   renderServers();
   renderAdmin(); // права и должности могли поменяться
 });
@@ -4091,7 +4095,7 @@ function srvStatus(e) {
   const cur = e.id === S.cfg.cur;
   const n = cur ? net : S.bg.get(e.id)?.net;
   if (!n) return ['', 'не подключён'];
-  if (n.state === 'online') return ['ok', `${cur ? S.users.length : S.bg.get(e.id).users} в сети`];
+  if (n.state === 'online') { const b = cur ? null : S.bg.get(e.id), rep = b ? b.replica : S.onSpare; return [rep ? 'warn' : 'ok', `${b ? b.users : S.users.length} в сети` + (rep ? ' · запасной' : n.way ? ' · через запасной' : '')]; }
   return STATE_SHORT[n.state] || ['', ''];
 }
 function srvUnread(e) {
@@ -4101,6 +4105,14 @@ function srvUnread(e) {
   return n;
 }
 const okIcon = (s) => typeof s === 'string' && s.length <= 48000 && /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
+/** Сервер сообщил адрес запасного (или что его больше нет): запоминаем, чтобы перейти на него, когда понадобится. */
+function learnSpare(e, n, info) {
+  if (!e || !info || info.version === undefined) return;
+  const sp = info.spare ? { h: info.spare.h, p: info.spare.p, tls: info.spare.tls !== false, f: info.spare.f || '', id: info.spare.id } : null;
+  if (JSON.stringify(sp) === JSON.stringify(e.srv.spare || null)) return;
+  const srv = { ...e.srv, spare: sp || undefined }; srv.code = U.makeInvite(srv); e.srv = srv; n.server = srv;
+  if (e.id === S.cfg.cur) { S.server = srv; saveCfg({ servers: S.cfg.servers, server: srv }); } else saveServers();
+}
 const srvInfo = (m) => ({ name: m.name, color: m.color, icon: okIcon(m.icon) ? m.icon : '' });
 /** Картинка сервера от владельца или буквы на цвете. */
 function srvIcon(e, size = 34) {
@@ -4110,7 +4122,7 @@ function srvIcon(e, size = 34) {
 }
 const renderServers = () => view?.soon();
 // сервер, где вы сейчас: подпись «Сервер» и название; остальные — рядом, в один клик (view.js, srvBar)
-const srvAll = () => (S.onboarding ? [] : (S.cfg.servers || []).map((e) => { const [cls, txt] = srvStatus(e); return { id: e.id, cur: e.id === S.cfg.cur, name: srvName(e), cls, txt, n: srvUnread(e), ic: srvIcon(e, 30) }; }));
+const srvAll = () => (S.onboarding ? [] : (S.cfg.servers || []).map((e) => { const [cls, txt] = srvStatus(e); return { id: e.id, cur: e.id === S.cfg.cur, name: srvName(e), cls, txt, rep: e.id === S.cfg.cur && !!S.onSpare && net.state === 'online', n: srvUnread(e), ic: srvIcon(e, 30) }; }));
 function goServer(id, after) {
   const e = entryById(id); if (!e) return;
   if (id === S.cfg.cur) { after?.(); return; }
@@ -4125,7 +4137,7 @@ function serverMenu(at) {
     const [cls, txt] = srvStatus(e);
     const n = srvUnread(e);
     return `<div class="srv-row${cur ? ' cur' : ''}" data-go="${e.id}" role="button" tabindex="0">${srvIcon(e, 30)}
-      <span class="sp-t"><b>${esc(srvName(e))}</b><small><span class="dot ${cls}"></span>${esc(cur && cls === 'ok' ? 'вы здесь · ' + txt : txt)}</small></span>
+      <span class="sp-t"><b data-nt>${esc(srvName(e))}</b><small><span class="dot ${cls}"></span>${esc(cur && ['ok', 'warn'].includes(cls) && net.state === 'online' ? 'вы здесь · ' + txt : txt)}</small></span>
       ${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}${cur ? `<span class="srv-ok">${icon('check', 16)}</span>` : ''}
       <button type="button" class="srv-more" data-more="${e.id}" title="Ещё" aria-label="Ещё">${icon('dots', 16)}</button></div>`;
   }).join('');
@@ -4208,7 +4220,8 @@ function startBg(e) {
     b.rooms = m.rooms; b.dms = m.dms || []; b.users = m.users.length; b.online = m.users; b.members = m.members || []; b.filesKey = m.filesKey;
     syncAv(m.av, e, n, n.base, m.filesKey);
     { const meU = m.users.find((u) => u.id === m.you); const st = { t: 'status', mode: S.mode }; const want = statusWant(meU); if (want != null && meU && meU.stext !== want) st.text = want; if (S.mode || st.text != null) n.send(st); }
-    if (m.server) { e.info = srvInfo(m.server); saveServers(); }
+    b.role = m.role || null; b.ver = m.version || ''; b.replica = !!m.server?.replica;
+    if (m.server) { e.info = srvInfo(m.server); learnSpare(e, n, m.server); saveServers(); }
     b.unread.clear();
     for (const r of [...b.rooms, ...b.dms]) if (r.access !== false && r.lastTs > (lastRead()[r.id] || 0)) b.unread.set(r.id, 1);
     updateUnread();
@@ -4217,7 +4230,7 @@ function startBg(e) {
   n.on('members', (m) => { b.members = m.members || []; });
   n.on('rooms', (m) => { b.rooms = m.rooms; });
   n.on('dms', (m) => { b.dms = m.dms || []; });
-  n.on('server_info', (m) => { e.info = srvInfo(m); saveServers(); renderServers(); });
+  n.on('server_info', (m) => { e.info = srvInfo(m); learnSpare(e, n, m); saveServers(); renderServers(); });
   n.on('invite_update', (m) => { if (m.k) { e.srv = { ...e.srv, key: m.k }; e.srv.code = U.makeInvite(e.srv); saveServers(); } });
   n.on('msg', ({ m: msg }) => {
     if (msg.author.id === S.me.id) return;
@@ -4249,7 +4262,7 @@ function notify(title, body, onClick) {
 function addServer(srv, after = null) {
   const ex = (S.cfg.servers || []).find((e) => U.sameServer(e.srv, srv));
   if (ex) {
-    ex.srv = { ...ex.srv, key: srv.key, fp: srv.fp || ex.srv.fp, owner: srv.owner || ex.srv.owner || '', code: srv.code };
+    ex.srv = { ...ex.srv, spare: srv.spare || ex.srv.spare, key: srv.key, fp: srv.fp || ex.srv.fp, owner: srv.owner || ex.srv.owner || '', code: srv.code };
     saveServers();
     if (ex.id === S.cfg.cur) { S.afterWelcome = after; saveCfg({ server: ex.srv }); start(); } else { stopBg(ex.id); switchServer(ex.id, after); }
     return ex;
@@ -4473,6 +4486,7 @@ const FAQ = [
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
   ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
+  ['Запасной сервер', `<p>Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Созвон заберёт с запасного всё новое и вернёт людей обратно.</p><p>Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.</p><p>Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.</p>`],
   ['Тише всех', `<p>Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.</p><p>Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.</p>`],
   ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.</p><p>Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
@@ -4610,10 +4624,47 @@ const EV_NAME = {
   bad_owner_pass: 'неверный пароль владельца', owner_pass: 'сменён пароль владельца',
   join: 'вошёл', leave: 'вышел', bad_pass: 'неверная ссылка', id_taken: 'чужой профиль', banned: 'попытка входа заблокированного',
   kick: 'выгнан на 5 минут', ban: 'заблокирован', unban: 'разблокирован', role: 'новая роль', owner: 'вошёл по ссылке владельца',
-  invite: 'новая общая ссылка', update: 'обновление сервера', route: 'сменил(а) путь связи', invite_new: 'создал(а) приглашение',
+  invite: 'новая общая ссылка', spare: 'запасной сервер', update: 'обновление сервера', route: 'сменил(а) путь связи', invite_new: 'создал(а) приглашение',
   event: 'создал(а) событие', gather: 'собирает в игру', group: 'создал(а) группу', room_ban: 'доступ в комнату', voice_mute: 'микрофон участника', voice_kick: 'убран из разговора',
   backup: 'резервная копия', clean: 'чистка файлов', disk: 'мало места на диске', sys: 'настройки сервера',
 };
+// ---------- запасной сервер: второй сервер владельца хранит копию и подхватывает, если этот пропал ----------
+const SPARE_ERR = { offline: 'Запасной не отвечает. Когда вернётся, копия обновится сама', gone: 'На запасном копию удалили. Подключите его заново', space: 'На запасном кончилось место: новые файлы туда не копируются', cert: 'Запасной переустановили. Подключите его заново', merge: 'Забираю то, что накопилось на запасном…' };
+function renderSpare() {
+  const el = $('#ad-spare'); if (!el) return;
+  if (cmpVer(S.admin?.version || '0', '0.14.0') < 0) { el.innerHTML = '<span class="lbl">Запасной сервер</span><span class="hint">Появится, когда обновите этот сервер.</span>'; return; }
+  const m = S.spareSt, x = m?.main, ago = (ts) => (Date.now() - ts < 90e3 ? 'только что' : `${U.fmtDay(ts)}, ${U.fmtTime(ts)}`);
+  const st = !x?.on ? '' : x.err ? ['warn', SPARE_ERR[x.err] || `Не получается скопировать: ${x.err}`] : !x.ok ? ['warn', 'Подключаюсь…'] : x.have < x.total ? ['warn', `Комнаты и переписка скопированы, файлы: ${x.have} из ${x.total}`] : ['ok', `Копия полная, обновлена ${ago(x.last)}`];
+  el.innerHTML = `<span class="lbl">Запасной сервер</span>
+    <span class="hint">Второй ваш сервер хранит копию комнат, людей, переписки и файлов. Если этот перестанет отвечать, все сами перейдут туда, а потом вернутся, и ничего не потеряется. Ещё он выручает, когда до этого сервера не достучаться из какой-то сети.</span>
+    ${m?.replica ? '<span class="hint warn">Сейчас вы на запасном. Настроить его можно, когда вернётся основной.</span>' : x?.on ? `<div class="ad-m"><div class="ad-mn"><b data-nt>${esc(x.name || x.h)}</b><small><span class="dot ${st[0]}"></span> ${esc(st[1])}</small></div><button type="button" class="btn small" id="sp-off">Выключить</button></div>` : `<div><button type="button" class="btn" id="sp-on">${icon('plus', 14)}Подключить запасной сервер</button></div>`}
+    ${(m?.copies || []).map((c) => `<div class="ad-m"><div class="ad-mn"><b>Здесь хранится копия «${esc(c.name)}»</b><small>${c.serving ? 'Основной не отвечает, сейчас все работают отсюда' : c.ready ? `Обновлена ${esc(ago(c.last))} · файлов ${c.files}, ${U.fmtSize(c.size)}` : 'Копируется…'}</small></div><button type="button" class="btn small" data-spdrop="${c.id}">Удалить</button></div>`).join('')}`;
+  const on = $('#sp-on'), off = $('#sp-off'); if (on) on.onclick = spareDialog;
+  if (off) off.onclick = () => dialog({ title: 'Выключить запасной сервер?', ico: 'warn', danger: true, ok: 'Выключить', text: 'Копия на нём удалится. Если этот сервер перестанет отвечать, переходить будет некуда.', onOk: () => { net.send({ t: 'spare_off' }); setTimeout(toSpare, 50); } });
+  for (const b of el.querySelectorAll('[data-spdrop]')) b.onclick = () => { const c = m.copies.find((y) => y.id === b.dataset.spdrop); dialog({ title: `Удалить копию «${c.name}»?`, ico: 'trash', danger: true, ok: 'Удалить', text: c.serving ? 'Сейчас все работают отсюда! Всё, что написали после отказа основного, пропадёт.' : 'Этот сервер перестанет быть запасным для него.', onOk: () => { net.send({ t: 'spare_drop', id: c.id }); setTimeout(toSpare, 50); } }); };
+}
+// выбрать второй из своих серверов; знакомит их приложение: берёт у запасного ключ и передаёт основному
+const toSpare = () => { S.goSpare = true; openSettings('admin'); }; // обратно в управление, к этому разделу
+function spareDialog() {
+  let gone = false;
+  const why = (e) => { const b = S.bg.get(e.id); return !b || b.net.state !== 'online' ? 'не в сети' : b.replica ? 'сам сейчас на запасном' : b.role !== 'owner' ? 'вы там не владелец' : cmpVer(b.ver || '0', '0.14.0') < 0 ? `сначала обновите его (сейчас ${b.ver})` : ''; };
+  const l = (S.cfg.servers || []).filter((e) => e.id !== S.cfg.cur && !U.sameServer(e.srv, S.server));
+  openModal(`<div class="dlg"><h3>Запасной сервер</h3><p class="hint">${l.length ? 'Выберите, на каком из ваших серверов хранить копию. Его собственные комнаты и люди останутся как есть.' : 'Нужен второй сервер. Возьмите ещё один VPS, лучше у другой компании и в другой стране, и поставьте на него Созвон: «Добавить сервер».'}</p>
+    <div class="srv-list">${l.map((e) => { const w = why(e); return `<button type="button" class="srv-row" data-sp="${e.id}" ${w ? 'disabled' : ''}>${srvIcon(e, 30)}<span class="sp-t"><b data-nt>${esc(srvName(e))}</b><small>${esc(w || 'подходит')}</small></span></button>`; }).join('')}</div>
+    <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button>${l.length ? '' : '<button type="button" class="btn primary" id="sp-add">Добавить сервер</button>'}</div></div>`, { onClose: () => { if (!gone) setTimeout(toSpare, 0); } });
+  const ad = $('#sp-add'); if (ad) ad.onclick = () => { gone = true; closeModal(); addServerDialog(); };
+  for (const b of document.querySelectorAll('[data-sp]')) b.onclick = () => { closeModal(); spareSetup(entryById(b.dataset.sp)); };
+}
+function spareSetup(e) {
+  const n = S.bg.get(e.id)?.net, name = srvName(e); if (!n) return;
+  const done = (m) => {
+    clearTimeout(t); off();
+    if (!m || m.error) return toast(m?.error === 'many' ? 'На этом сервере уже много чужих копий' : 'Запасной сервер не ответил, попробуйте ещё раз', 'warn');
+    net.send({ t: 'spare_set', h: e.srv.host, p: e.srv.port, tls: e.srv.tls !== false, f: e.srv.fp || '', cert: m.cert, id: m.id, key: m.key, name }); toast(`Запасной сервер — «${name}». Копирую`, 'ok');
+  };
+  const off = n.on('spare_host', done), t = setTimeout(done, 10e3); n.send({ t: 'spare_host', name: S.info?.name || srvName(curEntry()) });
+}
+net.on('spare', (m) => { S.spareSt = m; renderSpare(); });
 function renderAdmin() {
   const body = S.adminBody;
   if (!body || !body.isConnected || !S.admin) return;
@@ -4644,6 +4695,7 @@ function renderAdmin() {
     ${me >= 3 ? `<div class="group"><span class="lbl">Пароль владельца</span>
       <span class="hint">${a.ownerPass ? 'Пароль задан.' : 'Сейчас работает только пароль из установки сервера — длинный и неудобный.'} С ним на любом устройстве: «Настройки → Сервер и приглашение → Войти как владелец».</span>
       <div><button type="button" class="btn small" id="ad-opw">${icon('lock', 14)}${a.ownerPass ? 'Сменить пароль' : 'Задать свой пароль'}</button></div></div>` : ''}
+    ${me >= 3 ? '<div class="group" id="ad-spare"></div>' : ''}
     ${rolesGroupHtml(me)}
     <div class="group"><span class="lbl">Участники — ${a.members.length}</span><div class="ad-list">${a.members.map((u) => `<div class="ad-m">${avatar(u, 30)}
       <div class="ad-mn"><b>${esc(u.name)}${u.id === S.me.id ? ' (вы)' : ''}${roleTag(u.role)}</b>
@@ -4659,6 +4711,8 @@ function renderAdmin() {
     ${me >= 3 ? `<div class="switches"><div class="sw"><div>Обновлять автоматически<small>Ночью, с 4 до 6 по времени сервера, если вышел новый выпуск и никто не разговаривает. Перерыв — несколько секунд</small></div>${tg('ad-auto', a.autoUpdate !== false)}</div></div>` : ''}
     <div class="group"><span class="lbl">Журнал подключений</span><div class="ad-log">${a.log.length ? a.log.map((e) => `<div><span>${esc(when(e.ts))}</span><span class="${['bad_pass', 'id_taken', 'banned', 'bad_owner_pass'].includes(e.kind) ? 'w' : ''}">${esc(EV_NAME[e.kind] || e.kind)}</span><span>${esc(e.name)}</span><span>${esc(e.ip)}</span></div>`).join('')
       : '<span class="hint">Пока пусто — журнал ведётся с последнего запуска сервера</span>'}</div></div>`;
+  if (S.goSpare && me >= 3) { S.goSpare = false; setTimeout(() => $('#ad-spare')?.scrollIntoView({ block: 'center' }), 60); }
+  if (me >= 3) { renderSpare(); if (cmpVer(a.version, '0.14.0') >= 0) net.send({ t: 'spare_get' }); }
   let col = st.color;
   const ac = $('#ad-col', body);
   if (ac) ac.onclick = (ev) => { const b = ev.target.closest('button'); if (!b) return; col = b.dataset.c; for (const x of ac.children) x.classList.toggle('sel', x === b); };

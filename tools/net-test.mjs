@@ -12,7 +12,7 @@ async function stand() {
   const srv = http.createServer();
   const wss = new WebSocketServer({ noServer: true });
   srv.on('upgrade', (req, sock, head) => {
-    s.tries++; s.socks.add(sock); sock.on('error', () => {});
+    s.tries++; s.path = req.url; s.socks.add(sock); sock.on('error', () => {});
     if (s.hang) return; // запрос дошёл, ответа нет
     wss.handleUpgrade(req, sock, head, (ws) => {
       const deaf = () => s.mute === true || ws.dead;
@@ -26,7 +26,7 @@ async function stand() {
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  s.port = srv.address().port;
+  s.port = srv.address().port; s.path = null;
   s.net = new Net();
   s.log = []; s.net.on('status', (st) => s.log.push(st));
   s.go = () => s.net.connect({ host: '127.0.0.1', port: s.port, tls: false }, () => ({ id: 'x' }));
@@ -74,6 +74,20 @@ const T = {
   'сервер лежит: совет один раз и не сразу': async (s) => {
     let stuck = 0; s.net.on('stuck', () => stuck++); s.net.connect({ host: '127.0.0.1', port: 1, tls: false }, () => ({}));
     await sleep(10e3); const early = stuck; await sleep(25e3); return [early === 0 && stuck === 1, `${early} → ${stuck}`];
+  },
+  'основной молчит: через запасной за 4 с, и дальше тоже': async (s) => {
+    const dead = await stand(); dead.hang = true; const sp = { h: '127.0.0.1', p: s.port, tls: false, f: '', id: 'abcdefghijkl' };
+    s.net.connect({ host: '127.0.0.1', port: dead.port, tls: false, spare: sp }, () => ({ id: 'x' })); const t = await s.until('online', 5000);
+    const r = [t !== null && t < 4 && s.path === '/s/abcdefghijkl/ws' && s.net.base.endsWith('/s/abcdefghijkl'), `${t} ${s.path}`]; dead.end(); return r;
+  },
+  'основной отказал: запасной сразу; ожил — после обрыва назад': async (s) => {
+    const main = await stand(); const sp = { h: '127.0.0.1', p: main.port, tls: false, f: '', id: 'abcdefghijkl' };
+    s.net.connect({ host: '127.0.0.1', port: 1, tls: false, spare: sp }, () => ({ id: 'x' })); const t = await s.until('online', 3000), via = main.path;
+    s.net.server.port = s.port; main.last.close(); await sleep(200); const t2 = await s.until('online', 3000); const r = [t !== null && via === '/s/abcdefghijkl/ws' && t2 !== null && s.path === '/ws' && s.net.way === 0 && main.hellos === 1, `${t} ${via} → ${t2} ${s.path}`]; main.end(); return r;
+  },
+  'основной здоров: запасной не трогаем': async (s) => {
+    const sp = await stand(); s.net.connect({ host: '127.0.0.1', port: s.port, tls: false, spare: { h: '127.0.0.1', p: sp.port, tls: false, f: '', id: 'abcdefghijkl' } }, () => ({ id: 'x' }));
+    await s.until('online', 3000); await sleep(4000); const r = [sp.tries === 0 && s.hellos === 1, `${sp.tries} ${s.hellos}`]; sp.end(); return r;
   },
 };
 let bad = 0;

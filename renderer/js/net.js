@@ -2,6 +2,7 @@
 // На Android адрес-IP заменяется именем с настоящим сертификатом (zvMapHost задаёт мобильный мост).
 const hostOf = (h) => (globalThis.zvMapHost ? globalThis.zvMapHost(h) : h);
 const CONNECT_MS = 12e3; // столько ждём, пока соединение откроется
+const SECOND_MS = 2500; // через столько рядом пробуем запасной сервер
 const HELLO_MS = 25e3; // столько ждём первого ответа сервера (на слабой сети он идёт долго)
 const QUIET_MS = 19e3; // столько ждём ответа на обычную проверку связи
 const PROBE_MS = 5e3; // столько — на срочную, после смены сети
@@ -13,6 +14,7 @@ export class Net {
     this.retry = 0;
     this.everOnline = false;
     this.rtt = null;
+    this.way = 0;
   }
   on(type, fn) {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
@@ -27,23 +29,35 @@ export class Net {
     this.hello = hello;
     this.stopped = false;
     this.retry = 0;
+    this.way = 0; this.mute = false;
     this.everOnline = false;
     this.lostAt = 0; this.told = false;
     this._open();
   }
-  get base() { const s = this.server; return `${s.tls === false ? 'http' : 'https'}://${hostOf(s.host)}:${s.port}`; }
+  // way 0 — сам сервер, 1 — запасной: он передаёт связь на основной или, если тот лежит, работает вместо него
+  _url(way) { const s = this.server, b = way ? s.spare : null, tls = (b ? b.tls : s.tls) !== false; return `${tls ? 's' : ''}://${hostOf(b ? b.h : s.host)}:${b ? b.p : s.port}${b ? `/s/${b.id}` : ''}`; }
+  get base() { return 'http' + this._url(this.way && this.server.spare ? 1 : 0); }
 
+  // Сначала сам сервер. Не открылся за пару секунд или отказал — рядом пробуем запасной: кто первый ответил, с тем и работаем
   _open() {
-    const s = this.server;
-    const url = `${s.tls === false ? 'ws' : 'wss'}://${hostOf(s.host)}:${s.port}/ws`;
     this._set(this.everOnline ? 'reconnecting' : 'connecting');
-    let ws;
-    try { ws = new WebSocket(url); } catch { return this._schedule(); }
+    const ways = !this.server.spare ? [0] : this.mute ? [1, 0] : [0, 1], race = this.race = new Set(); this.mute = false;
+    const next = () => {
+      clearTimeout(this.second);
+      if (!ways.length) { if (!race.size && this.race === race) { this._drop(); this._schedule(); } return; }
+      const way = ways.shift(); let ws;
+      try { ws = new WebSocket(`ws${this._url(way)}/ws`); } catch { return next(); }
+      race.add(ws); ws.onerror = () => {}; ws.onclose = () => { race.delete(ws); next(); };
+      ws.onopen = () => { race.delete(ws); if (this.race !== race) return; clearTimeout(this.second); this._dropRace(); this.way = way; this._use(ws); };
+      if (ways.length) this.second = setTimeout(next, this.way ? 1000 : SECOND_MS);
+    };
+    // Попытка может зависнуть навсегда (VPN или провайдер теряют ответы) — тогда бросаем её и начинаем новую
+    this._limit(CONNECT_MS); next();
+  }
+  _use(ws) {
     this.ws = ws;
     this.seen = this.pingAt = performance.now();
-    // Попытка может зависнуть навсегда (VPN или провайдер теряют ответы) — тогда бросаем её и начинаем новую
-    this._limit(CONNECT_MS);
-    ws.onopen = () => { this._limit(HELLO_MS); ws.send(JSON.stringify({ t: 'hello', ...this.hello() })); };
+    this._limit(HELLO_MS, true); ws.send(JSON.stringify({ t: 'hello', ...this.hello() }));
     ws.onmessage = (e) => {
       this.seen = performance.now();
       let m;
@@ -74,10 +88,11 @@ export class Net {
     }, 5e3);
   }
   _ping() { this.pingAt = performance.now(); this.ws.send('{"t":"ping"}'); }
-  _limit(ms) { clearTimeout(this.limit); this.limit = setTimeout(() => { this._drop(); this._schedule(); }, ms); }
+  _limit(ms, said) { clearTimeout(this.limit); this.limit = setTimeout(() => { if (said && !this.way) this.mute = true; this._drop(); this._schedule(); }, ms); }
+  _dropRace() { const r = this.race; this.race = null; clearTimeout(this.second); for (const ws of r || []) { ws.onopen = ws.onclose = null; try { ws.close(); } catch { /* */ } } }
   // забыть соединение совсем: даже если оно оживёт позже, второго входа не будет
   _drop() {
-    clearInterval(this.pingTimer); clearTimeout(this.limit); clearTimeout(this.probe);
+    clearInterval(this.pingTimer); clearTimeout(this.limit); clearTimeout(this.probe); this._dropRace();
     const ws = this.ws; this.ws = null;
     if (!ws) return;
     ws.onopen = ws.onmessage = ws.onclose = null;

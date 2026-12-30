@@ -14,6 +14,7 @@ export function parseInvite(raw) {
   } catch { throw new Error('Ссылка повреждена. Скопируйте её ещё раз целиком'); }
   if (!j || typeof j.h !== 'string' || !/^[A-Za-z0-9.:-]+$/.test(j.h) || typeof j.k !== 'string') throw new Error('Код повреждён');
   const srv = { host: j.h, port: Number(j.p) || 443, fp: typeof j.f === 'string' ? j.f : '', key: j.k, tls: j.s !== 0, owner: typeof j.a === 'string' ? j.a : '' };
+  const r = j.b; if (r && /^[A-Za-z0-9.-]{1,120}$/.test(r.h) && /^[A-Za-z0-9_-]{12}$/.test(r.i) && r.p > 0 && r.p < 65536) srv.spare = { h: r.h, p: +r.p, tls: r.s !== 0, f: typeof r.f === 'string' ? r.f : '', id: r.i };
   srv.code = makeInvite(srv); // в code ключа владельца нет: эту ссылку показываем и копируем друзьям
   return srv;
 }
@@ -23,6 +24,7 @@ const unb64u = (s) => { let b = s.replace(/-/g, '+').replace(/_/g, '/'); while (
 export function makeInvite(srv, withOwner) {
   const j = { h: srv.host, p: srv.port, f: srv.fp, k: srv.key };
   if (srv.tls === false) j.s = 0;
+  if (srv.spare) j.b = { h: srv.spare.h, p: srv.spare.p, f: srv.spare.f, i: srv.spare.id, ...(srv.spare.tls === false ? { s: 0 } : {}) }; // запасной сервер: войти можно, даже если основной лежит
   if (withOwner && srv.owner) j.a = srv.owner;
   return 'ZV1.' + b64u(JSON.stringify(j));
 }

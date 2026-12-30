@@ -84,7 +84,7 @@ apt_ -y -qq install nodejs coturn ufw openssl curl certbot unattended-upgrades >
 
 id zvonok >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin zvonok
 mkdir -p "$APP" "$DATA/tls"
-cp "$SRC/server.js" "$SRC/package.json" "$APP/"
+cp "$SRC/server.js" "$SRC/spare.js" "$SRC/package.json" "$APP/"
 install -m 755 -o root -g root "$SRC/sysadmin.sh" "$APP/sysadmin.sh"
 (cd "$APP" && npm install --omit=dev --no-audit --no-fund --silent)
 

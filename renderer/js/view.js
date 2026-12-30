@@ -165,7 +165,7 @@ export function createView(A) {
   // Какой сервер открыт: одна кнопка с названием, остальные серверы — в раскрывающемся списке. Число — непрочитанное на остальных
   function srvBtn() {
     const l = A.srvAll(), x = l.find((y) => y.cur); if (!x) return '<span></span>';
-    return `<div class="srvs"><button type="button" class="srvb" id="srv-pick" data-a="srv" aria-haspopup="menu" title="Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один" aria-label="Сервер «${esc(x.name)}». Открыть список серверов">${x.ic}<span class="tx"><small class="el">${x.cls === 'ok' ? 'Сервер' : `<span class="dot ${x.cls}"></span>${esc(x.txt)}`}</small><b class="el" data-nt>${esc(x.name)}</b></span>${nbn(l.reduce((a, y) => a + (y.cur ? 0 : y.n), 0))}${ico('down', 16)}</button></div>`;
+    return `<div class="srvs"><button type="button" class="srvb" id="srv-pick" data-a="srv" aria-haspopup="menu" title="Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один" aria-label="Сервер «${esc(x.name)}». Открыть список серверов">${x.ic}<span class="tx"><small class="el">${x.rep ? '<span class="dot warn"></span>Запасной сервер' : x.cls === 'ok' ? 'Сервер' : `<span class="dot ${x.cls}"></span>${esc(x.txt)}`}</small><b class="el" data-nt>${esc(x.name)}</b></span>${nbn(l.reduce((a, y) => a + (y.cur ? 0 : y.n), 0))}${ico('down', 16)}</button></div>`;
   }
   const srvPre = () => { const l = G.nar ? A.srvAll() : []; return l.length > 1 ? `${nt(l.find((x) => x.cur)?.name || '')} · ` : ''; };
   const find = (c = '') => `<button type="button" class="find ${c}" data-a="find" aria-label="Найти" title="Найти или перейти, Ctrl K">${ico('search', 17)}<span>Найти или перейти</span><kbd data-nt>Ctrl K</kbd></button>`;

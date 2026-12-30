@@ -754,8 +754,8 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     const verify = (req, cb) => {
       // любой из серверов в списке: отпечаток сертификата должен совпасть с тем, что в приглашении
       const all = [...(cfg.servers || []).map((e) => e.srv), cfg.server].filter(Boolean);
-      const s = all.find((x) => x.fp && x.host === req.hostname);
-      if (s) return cb(req.certificate.fingerprint === s.fp ? 0 : -2);
+      const own = all.flatMap((x) => [x.fp && x.host === req.hostname && x.fp, x.spare?.f && x.spare.h === req.hostname && x.spare.f]).filter(Boolean); // и адрес запасного сервера
+      if (own.length) return cb(own.includes(req.certificate.fingerprint) ? 0 : -2);
       cb(-3);
     };
     ses.setCertificateVerifyProc(verify);
