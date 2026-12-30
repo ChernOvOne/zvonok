@@ -1,4 +1,4 @@
-// Созвон — интерфейс: комнаты, голос, чат, файлы, настройки.
+// Rumpus — интерфейс: комнаты, голос, чат, файлы, настройки.
 import { Net } from './net.js';
 import { Mic, AUDIO_DEFAULTS, listDevices } from './audio.js';
 import { Voice } from './voice.js';
@@ -66,7 +66,7 @@ const ROLE_NAME = { owner: 'владелец', admin: 'админ', mod: 'мод
 const curEntry = () => (S.cfg.servers || []).find((e) => e.id === S.cfg.cur);
 const entryById = (id) => (S.cfg.servers || []).find((e) => e.id === id);
 const srvBase = (e) => e?.info?.name || e?.name || e?.srv?.host || 'Сервер';
-// одинаковые названия и цвета у разных серверов путают: второй «Созвон» показываем как «Созвон 2» и другим цветом
+// одинаковые названия и цвета у разных серверов путают: второй «Rumpus» показываем как «Rumpus 2» и другим цветом
 const srvTwin = (e, f) => { const l = S.cfg?.servers || []; let n = 0; for (const x of l) { if (x.id === e.id) break; if (f(x) === f(e)) n++; } return n; };
 const srvName = (e) => { const n = e ? srvTwin(e, srvBase) : 0; return srvBase(e) + (n ? ` ${n + 1}` : ''); };
 const SRV_COL = ['#c98d58', '#6fb6ff', '#46d17e', '#c89bff', '#ffd166', '#ff8fab'];
@@ -401,7 +401,7 @@ function updateUnread() {
   for (const [sid, b] of S.bg) for (const [id, v] of b.unread) n += plus.loud(id, false, entryById(sid)?.st) ? v : 0;
   zv.setUnread(n);
   renderServers();
-  document.title = n ? `(${n}) Созвон` : 'Созвон';
+  document.title = n ? `(${n}) Rumpus` : 'Rumpus';
 }
 
 // ---------- голос ----------
@@ -1219,7 +1219,7 @@ function showRing(m, srv) {
   $('#ring-vid').onclick = () => accept(true);
   $('#ring-no').onclick = () => { (srv ? S.bg.get(srv)?.net : net)?.send({ t: 'ring_end', room: m.room, reason: 'decline' }); hideRing(); };
   if ((S.cfg.app || {}).notify !== false && !S.focused) {
-    try { const n = new Notification(`${m.from.name} звонит`, { body: sname ? `Личный звонок · ${sname}` : 'Личный звонок в Созвоне', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
+    try { const n = new Notification(`${m.from.name} звонит`, { body: sname ? `Личный звонок · ${sname}` : 'Личный звонок в Rumpus', silent: true, icon: 'img/icon.png' }); n.onclick = () => zv.showWindow(); } catch { /* */ }
   }
   S.ring.timer = setTimeout(() => { if (S.ring?.room === m.room) { hideRing(); missedCall(m.room, m.from, srv); } }, 50000);
 }
@@ -1289,9 +1289,10 @@ function vpUpdate() {
     const bars = el.querySelectorAll('.vwave i');
     const k = Math.min(1, pos / dur) * bars.length;
     bars.forEach((b, i) => b.classList.toggle('on', i < k));
-    el.querySelector('.vdur').textContent = vp.audio.paused && pos === 0 ? fmtDur(dur) : fmtDur(pos);
-    el.classList.toggle('playing', !vp.audio.paused);
-    el.querySelector('.vplay').innerHTML = icon(vp.audio.paused ? 'play' : 'pause', 16);
+    const on = !vp.audio.paused, t = vp.audio.paused && pos === 0 ? fmtDur(dur) : fmtDur(pos), d = el.querySelector('.vdur');
+    if (d.textContent !== t) d.textContent = t;
+    // значок меняем только при смене состояния: если перерисовывать его каждый кадр, нажатие на паузу теряется
+    if (el.classList.contains('playing') !== on) { el.classList.toggle('playing', on); const b = el.querySelector('.vplay'); b.innerHTML = icon(on ? 'pause' : 'play', 16); b.title = on ? 'Пауза' : 'Слушать'; }
   }
   if (!vp.audio.paused) vp.raf = requestAnimationFrame(vpUpdate);
 }
@@ -1317,7 +1318,7 @@ function resetVoiceEl(id) {
   el.classList.remove('playing');
   el.querySelectorAll('.vwave i').forEach((b) => b.classList.remove('on'));
   el.querySelector('.vdur').textContent = fmtDur(Number(el.dataset.dur) || 0);
-  el.querySelector('.vplay').innerHTML = icon('play', 16);
+  const b = el.querySelector('.vplay'); b.innerHTML = icon('play', 16); b.title = 'Слушать';
 }
 function seekVoice(el, e) {
   const w = el.querySelector('.vwave').getBoundingClientRect();
@@ -1624,7 +1625,7 @@ async function voiceTab(body) {
     if (warn) {
       const p = !ok ? 'nomic' : mic.problem;
       warn.hidden = !p;
-      if (p) warn.textContent = p === 'nomic' ? (MOBILE ? 'Нет доступа к микрофону. Разрешите его: Настройки телефона → Приложения → Созвон → Разрешения → Микрофон' : 'Микрофон не найден или запрещён. Проверьте, что он подключён, и разрешите доступ: Параметры Windows → Конфиденциальность → Микрофон')
+      if (p) warn.textContent = p === 'nomic' ? (MOBILE ? 'Нет доступа к микрофону. Разрешите его: Настройки телефона → Приложения → Rumpus → Разрешения → Микрофон' : 'Микрофон не найден или запрещён. Проверьте, что он подключён, и разрешите доступ: Параметры Windows → Конфиденциальность → Микрофон')
         : (MOBILE ? 'С микрофона не идёт сигнал. Проверьте, не занят ли он другим приложением, и попробуйте ещё раз' : 'С микрофона не идёт сигнал. Проверьте, не выключен ли он кнопкой на самом микрофоне или в Windows');
     }
     if (lvl) {
@@ -1681,7 +1682,7 @@ function profileTab(body) {
   body.insertAdjacentHTML('beforeend', `<div class="group"><span class="lbl">Перенос на другое устройство</span>
     <span class="hint">Тот же аккаунт на телефоне или другом компьютере: ник, все ваши серверы и права админа. Работает одновременно на нескольких устройствах — сообщения и звонки приходят на все.</span>
     <div class="keyrow"><button type="button" class="btn primary small" id="pf-qr">${icon('users', 14)}${MOBILE ? 'Войти на другом устройстве' : 'Подключить телефон'}</button><button type="button" class="btn small" id="pf-code">${icon('copy', 14)}Скопировать код профиля</button></div>
-    <span class="hint">Код профиля пригодится и после переустановки Созвона: вставьте его на первом экране вместо ссылки-приглашения. Он даёт полный доступ к аккаунту — храните как пароль.</span></div>`);
+    <span class="hint">Код профиля пригодится и после переустановки Rumpus: вставьте его на первом экране вместо ссылки-приглашения. Он даёт полный доступ к аккаунту — храните как пароль.</span></div>`);
   $('#pf-qr').onclick = linkDeviceDialog;
   $('#pf-code').onclick = () => { zv.copy(U.makeProfileCode(S.me, S.cfg.servers || [])); toast('Код профиля скопирован — сохраните его в надёжном месте', 'ok', null, 7000); };
   $('#pf-name').oninput = U.debounce((e) => { const n = e.target.value.trim(); if (n) { S.me = { ...S.me, name: n }; apply(); } }, 400);
@@ -1704,7 +1705,7 @@ function serverTab(body) {
       </div>
       <span class="hint">Касается голоса и трансляции экрана. Сейчас ${(() => { const ps = [...voice.peers.values()].filter((p) => p.state === 'connected'); return ps.length ? `через сервер: ${ps.filter((p) => p.relay).length} из ${ps.length}` : 'вы ни с кем не соединены'; })()}</span></div>
     <div class="group"><span class="lbl">Пригласить</span>
-      ${canInvite() ? `<span class="hint">Создайте ссылку — на весь сервер или сразу в комнату, на день или навсегда, для одного человека или для многих. Друг нажмёт на неё — скачает Созвон или сразу подключится.</span>
+      ${canInvite() ? `<span class="hint">Создайте ссылку — на весь сервер или сразу в комнату, на день или навсегда, для одного человека или для многих. Друг нажмёт на неё — скачает Rumpus или сразу подключится.</span>
       <div><button type="button" class="btn primary small" id="inv-new">${icon('plus', 14)}Создать приглашение</button></div>`
       : '<span class="hint">На этом сервере приглашать могут только ' + (S.info?.invitePerm === 'admin' ? 'админы' : 'модераторы') + '. Попросите их прислать ссылку другу.</span>'}</div>
     ${myCan('settings') && S.info?.managed ? `<div class="group"><span class="lbl">Общая ссылка сервера</span>
@@ -1712,10 +1713,10 @@ function serverTab(body) {
       <button type="button" class="btn small" id="code-show">Показать</button><button type="button" class="btn small" id="code-copy">${icon('copy', 14)}Копировать</button></div>
       <span class="hint">Бессрочная и без ограничений — видят только админы. Если утекла, сделайте новую в «Управлении сервером».</span></div>` : ''}
     ${s.owner ? `<div class="group"><span class="lbl">Ссылка владельца</span>
-      <span class="hint">Она делает админом сервера. Откройте её на другом устройстве или после переустановки Созвона. Никому не отправляйте.</span>
+      <span class="hint">Она делает админом сервера. Откройте её на другом устройстве или после переустановки Rumpus. Никому не отправляйте.</span>
       <div><button type="button" class="btn small" id="own-copy">${icon('copy', 14)}Скопировать ссылку владельца</button></div></div>` : ''}
     ${myLvl() >= 3 ? '' : `<div class="group"><span class="lbl">Владелец сервера</span>
-      <span class="hint">Вы ставили этот сервер? Введите пароль владельца — Созвон запомнит, что вы админ.</span>
+      <span class="hint">Вы ставили этот сервер? Введите пароль владельца — Rumpus запомнит, что вы админ.</span>
       <div><button type="button" class="btn small" id="claim">${icon('unlock', 14)}Войти как владелец</button></div></div>`}
     <div class="group"><span class="lbl">Другие серверы</span>
       <span class="hint">Добавить сервер, переключиться или убрать его из списка — в плашке с названием сервера слева вверху.</span></div>`;
@@ -1740,27 +1741,28 @@ async function appTab(body) {
       <div class="seg2" id="ap-lang">${[['auto', 'Как в системе'], ['ru', 'Русский'], ['en', 'English'], ['de', 'Deutsch']].map(([v, t]) => `<button type="button" data-v="${v}" class="${L.pref === v || (v === 'auto' && !['ru', 'en', 'de'].includes(L.pref)) ? 'sel' : ''}" ${v === 'auto' ? '' : 'data-nt'}>${t}</button>`).join('')}</div>
     </div>
     <div class="switches">
-      ${MOBILE ? `<div class="sw"><div>Оставаться в сети в фоне<small>Звонки и сообщения приходят, даже когда Созвон свёрнут. В шторке будет значок Созвона</small></div>${tg('ap-bg', ap.background !== false)}</div>`
-        : `<div class="sw"><div>Запускать вместе с Windows<small>Созвон стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
+      ${MOBILE ? `<div class="sw"><div>Оставаться в сети в фоне<small>Звонки и сообщения приходят, даже когда Rumpus свёрнут. В шторке будет значок Rumpus</small></div>${tg('ap-bg', ap.background !== false)}</div>`
+        : `<div class="sw"><div>Запускать вместе с Windows<small>Rumpus стартует свёрнутым в трей</small></div>${tg('ap-auto', !!ap.autostart)}</div>
       <div class="sw"><div>Сворачивать в трей при закрытии<small>Крестик прячет окно, голос продолжает работать. Выйти — через значок в трее</small></div>${tg('ap-tray', ap.tray !== false)}</div>`}
-      <div class="sw"><div>Уведомления о сообщениях<small>${MOBILE ? 'Когда Созвон свёрнут' : 'Когда окно неактивно'}</small></div>${tg('ap-notify', ap.notify !== false)}</div>
+      <div class="sw"><div>Уведомления о сообщениях<small>${MOBILE ? 'Когда Rumpus свёрнут' : 'Когда окно неактивно'}</small></div>${tg('ap-notify', ap.notify !== false)}</div>
     </div>
     ${zv.overlay ? `<div class="group"><span class="lbl">Оверлей поверх игр</span>
-      <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Когда Созвон свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div>
+      <div class="switches"><div class="sw"><div>Показывать, кто говорит, поверх игры<small>Когда Rumpus свёрнут или вы в игре — список комнаты в углу экрана, говорящий подсвечивается зелёным. Работает в играх в окне и в «полноэкранном оконном» режиме</small></div>${tg('ap-ovl', !!S.cfg.overlay?.on)}</div>
         <div class="sw"><div>Показывать, во что я играю<small>Пока запущена известная игра, статус сам станет «Играет в …» — если вы не написали свой</small></div>${tg('ap-game', ap.game !== false)}</div></div>
       <div class="seg2" id="ap-ovc">${[['tl', 'Слева сверху'], ['tr', 'Справа сверху'], ['bl', 'Слева снизу'], ['br', 'Справа снизу']].map(([v, t]) => `<button type="button" data-v="${v}" class="${(S.cfg.overlay?.corner || 'tl') === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>` : ''}
     ${zv.game?.running ? plus.gamesHtml() : ''}
     ${zv.rc ? `<div class="group"><span class="lbl">Удалённое управление</span>
       <span class="hint">Друг в той же комнате или звонке может попросить управление вашим компьютером — на его трансляции кнопка «Управлять». Вы каждый раз решаете сами; прекратить — кнопкой «Прекратить» или трижды Esc.</span>
       ${Object.keys(S.cfg.rcTrust || {}).length ? `<span class="lbl">Разрешено без вопроса</span><div class="ad-list">${Object.entries(S.cfg.rcTrust).map(([id, n]) => `<div class="ad-m"><span style="flex:1">${esc(user(id)?.name || n)}</span><button type="button" class="btn small" data-rcuntrust="${esc(id)}">Убрать</button></div>`).join('')}</div>` : ''}
-      <span class="hint">Игры и программы, запущенные от администратора, принимают управление, только если Созвон тоже запущен от администратора.</span></div>` : ''}
+      <span class="hint">Игры и программы, запущенные от администратора, принимают управление, только если Rumpus тоже запущен от администратора.</span></div>` : ''}
     <div class="group"><span class="lbl">Громкость участников</span>
       <div><button type="button" class="btn" id="ap-vol">Сбросить всем на 100%</button></div></div>
     <div class="group"><span class="lbl">Обновления</span>
       <div class="keyrow"><span class="hint" id="upd-info">${esc(S.updInfo || 'Проверяются автоматически каждые 2 часа')}</span><button type="button" class="btn small" id="upd-check">Проверить сейчас</button><button type="button" class="btn small primary" id="upd-now" ${S.updReady ? '' : 'hidden'}>Установить сейчас</button></div>
-      <span class="hint">${MOBILE ? 'Когда выходит новая версия, Созвон предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы разговариваете — после того, как закончите.'}</span></div>
-    ${MOBILE ? '' : `<div class="group"><span class="lbl">Созвон на телефон</span><div class="qr-row"><div class="qr">${qrSvg('https://chernovone.github.io/zvonok/')}</div>
-      <span class="hint" style="flex:1;min-width:200px">Наведите камеру телефона — откроется страница, где можно скачать Созвон для Android. Чтобы войти на телефоне в этот же аккаунт, после установки откройте здесь «Профиль → Подключить телефон».</span></div></div>`}
+      <span class="hint">${MOBILE ? 'Когда выходит новая версия, Rumpus предложит её скачать — установка в одно касание.' : 'Новые версии ставятся сами. Если вы разговариваете — после того, как закончите.'}</span></div>
+    ${MOBILE ? '' : `<div class="group"><span class="lbl">Rumpus на телефон</span><div class="qr-row"><div class="qr">${qrSvg('https://chernovone.github.io/zvonok/')}</div>
+      <span class="hint" style="flex:1;min-width:200px">Наведите камеру телефона — откроется страница, где можно скачать Rumpus для Android. Чтобы войти на телефоне в этот же аккаунт, после установки откройте здесь «Профиль → Подключить телефон».</span></div></div>`}
+    <span class="logo-mark sm" role="img" aria-label="Rumpus"></span>
     <div class="kv"><span>Версия</span><span>${esc(ver)}</span><span>Где хранятся файлы</span><span>На вашем сервере, ${Math.round(S.maxFile / 1048576)} МБ на файл, 30 дней</span></div>`;
   $('#ap-lang').onclick = (e) => {
     const b = e.target.closest('button'); if (!b || b.classList.contains('sel')) return;
@@ -1827,9 +1829,9 @@ function showWelcome(err) {
   const name = S.cfg.profile?.name || '';
   const color = S.cfg.profile?.color || U.COLORS[Math.floor(Math.random() * U.COLORS.length)];
   w.innerHTML = `<form class="card" id="wf" autocomplete="off">
-    <span class="logo-mark">${icon('wave', 24, 2.6)}</span>
+    <span class="logo-mark" role="img" aria-label="Rumpus"></span>
     <h2>Голос, чат и файлы для своих</h2>
-    <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна. Переустановили Созвон — вставьте код профиля.</p>
+    <p>Откройте ссылку-приглашение от друга или вставьте её ниже. Регистрация не нужна. Переустановили Rumpus — вставьте код профиля.</p>
     <label class="field"><span class="lbl">Ваш ник</span><input class="txt" id="w-name" maxlength="32" value="${esc(name)}" placeholder="Как вас будут видеть" autofocus></label>
     <div class="field"><span class="lbl">Цвет</span><div class="swatches" id="w-col">${U.COLORS.map((c) => `<button type="button" data-c="${c}" class="${c === color ? 'sel' : ''}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}</div></div>
      <div class="field"><span class="lbl">Аватарка — потом можно поставить свою</span><div class="w-av" id="w-av">${view.heroes().slice(0, 24).map((h) => `<button type="button" data-h="${h}" aria-label="Аватарка"><img src="hero/${h}-s.webp" alt=""></button>`).join('')}</div></div>
@@ -2554,7 +2556,7 @@ function recordStart() {
       clearInterval(S.rec2?.timer); ctx.close().catch(() => {});
       const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
       const r = room(S.rec2?.room); const d = new Date(S.rec2?.since || Date.now());
-      const name = `Созвон ${(r?.name || '').replace(/[\\/:*?\x22<>|]/g, '')} ${d.toLocaleDateString('ru-RU')} ${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}.webm`;
+      const name = `Rumpus ${(r?.name || '').replace(/[\\/:*?\x22<>|]/g, '')} ${d.toLocaleDateString('ru-RU')} ${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}.webm`;
       S.rec2 = null; sendState(); renderAll();
       zv.download(URL.createObjectURL(blob), name);
       toast('Запись готова — выберите, куда сохранить', 'ok');
@@ -2792,7 +2794,7 @@ function rcIncoming(from) {
   const close = openModal(`<div class="dlg" role="alertdialog" aria-label="Запрос на управление">
     <span class="dlg-ico warn">${icon('mouse', 22)}</span>
     <h3>${esc(u.name)} просит управление вашим компьютером</h3>
-    <p>Он увидит ваш экран и сможет двигать мышь и нажимать клавиши. По краю экрана будет красная рамка. Прекратить можно в любой момент — кнопкой в Созвоне или трижды нажав Esc.</p>
+    <p>Он увидит ваш экран и сможет двигать мышь и нажимать клавиши. По краю экрана будет красная рамка. Прекратить можно в любой момент — кнопкой в Rumpus или трижды нажав Esc.</p>
     <label class="chk"><input type="checkbox" id="rc-trust"> Разрешать ${esc(u.name)} без вопроса</label>
     <div class="dlg-btns"><button type="button" class="btn" id="rc-no">Отказать</button><button type="button" class="btn primary" id="rc-yes">Разрешить</button></div></div>`,
   { onClose: () => { if (!answered) voice.rcSend(from, { t: 'no' }); } });
@@ -3201,7 +3203,13 @@ async function ytClipStart() {
   refreshClipBtns();
 }
 function clipStop() { if (S.clip && S.clip.rec.state !== 'inactive') S.clip.rec.stop(); }
-function refreshClipBtns() { for (const b of document.querySelectorAll('[data-clip]')) b.outerHTML = clipBtn(); }
+// пока идёт запись, меняем только время: если заменять кнопку целиком, нажатие в этот миг теряется
+function refreshClipBtns() {
+  for (const b of document.querySelectorAll('[data-clip]')) {
+    if (S.clip && b.classList.contains('rec')) b.lastChild.textContent = fmtClip((Date.now() - S.clip.since) / 1000);
+    else b.outerHTML = clipBtn();
+  }
+}
 function clipDialog(blob, srcName, dur) {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // иначе окно не видно поверх полноэкранного видео
   const url = URL.createObjectURL(blob);
@@ -3602,7 +3610,7 @@ async function openSharePicker() {
       <div class="seg2" id="sp-tab"><button type="button" data-v="screen" class="sel">Экран целиком</button><button type="button" data-v="window">Окно</button></div></div>
     <div class="sp-grid" id="sp-grid"></div>
     <div class="seg two" id="sp-q">${Object.entries(SHARE_Q).filter(([, v]) => !v.hidden).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
-    <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Созвона в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Созвона — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
+    <div class="sw"><div>Звук компьютера<small>${ownAudioSafe ? 'Зрители услышат игру или видео. Голоса из Rumpus в трансляцию не попадут' : 'Зрители услышат весь звук компьютера, включая голоса из Rumpus — собеседники могут слышать себя с задержкой'}</small></div>${tg('sp-audio', withAudio)}</div>
     <div class="sw"><div>Зрители могут рисовать<small>Обведут место на экране — вы увидите рисунок поверх всех окон, через 5 секунд он погаснет</small></div>${tg('sp-ink', prefs.ink !== false)}</div>
     <span class="hint">${voice.relayOnly ? 'Видео идёт через ваш сервер.' : 'Видео идёт напрямую каждому зрителю, через сервер — только если напрямую не выходит.'} Отправляется только тем, кто нажал «Смотреть».</span>
     <div class="dlg-btns"><button type="button" class="btn" id="sp-cancel">Отмена</button><button type="button" class="btn primary" id="sp-go" disabled>${icon('screen', 16)}Начать трансляцию</button></div>
@@ -3648,7 +3656,7 @@ function phoneShare() {
   openModal(`<div class="dlg" role="dialog" aria-label="Показать экран"><h3>Показать экран</h3>
     <div class="seg two" id="sp-q">${Object.entries(SHARE_PH).map(([k, v]) => `<button type="button" data-v="${k}" class="${q === k ? 'sel' : ''}"><b>${v.t}</b><small>${v.d}</small></button>`).join('')}</div>
     ${zv.phoneShare.sound() ? `<div class="sw"><div>Звук телефона<small>Зрители услышат игру или видео. Некоторые приложения свой звук отдавать не разрешают</small></div>${tg('sp-audio', snd)}</div>` : ''}
-    <span class="hint">Собеседники увидят всё, что на экране, вместе с уведомлениями и паролями. Можно свернуть Созвон и открыть любое приложение.</span>
+    <span class="hint">Собеседники увидят всё, что на экране, вместе с уведомлениями и паролями. Можно свернуть Rumpus и открыть любое приложение.</span>
     <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn primary" id="sp-go">${icon('screen', 16)}Показать</button></div></div>`);
   $('#sp-q').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; q = b.dataset.v; for (const x of $('#sp-q').children) x.classList.toggle('sel', x === b); };
   if ($('#sp-audio')) bindTg('sp-audio', (v) => { snd = v; });
@@ -3826,7 +3834,7 @@ let updTimer = null;
 function maybeInstallUpdate() {
   if (!S.updReady || updTimer) return;
   if (S.voiceRoom || S.joining || S.sending) return; // не обрываем разговор и загрузку
-  toast(`Обновление ${S.updReady} установлено, перезапускаю Созвон…`, 'ok', null, 6000);
+  toast(`Обновление ${S.updReady} установлено, перезапускаю Rumpus…`, 'ok', null, 6000);
   updTimer = setTimeout(() => {
     updTimer = null;
     if (S.voiceRoom || S.joining || S.sending) return;
@@ -3842,7 +3850,7 @@ zv.onUpdate((d) => {
   if (d.state === 'available') {
     S.updAvail = d.version;
     S.updInfo = `Вышла версия ${d.version}`;
-    if (!S.updToasted) { S.updToasted = true; toast(`Вышла новая версия Созвона: ${d.version}`, 'ok', { label: 'Скачать', fn: () => zv.updates.install() }, 15000); }
+    if (!S.updToasted) { S.updToasted = true; toast(`Вышла новая версия Rumpus: ${d.version}`, 'ok', { label: 'Скачать', fn: () => zv.updates.install() }, 15000); }
   }
   if (d.state === 'ready') {
     S.updReady = d.version;
@@ -4277,12 +4285,12 @@ function addServerDialog(pre) {
   const canInstall = !!zv.installServer;
   openModal(`<form class="dlg add-srv" id="as" autocomplete="off">
     <span class="dlg-ico">${icon('plus', 22)}</span><h3>Новый сервер</h3>
-    ${canInstall ? `<div class="seg two" id="as-mode"><button type="button" data-v="link" class="sel"><b>По ссылке</b><small>Друг уже держит сервер и прислал приглашение</small></button><button type="button" data-v="inst"><b>Свой сервер</b><small>Есть свой VPS — Созвон сам всё поставит</small></button></div>` : ''}
+    ${canInstall ? `<div class="seg two" id="as-mode"><button type="button" data-v="link" class="sel"><b>По ссылке</b><small>Друг уже держит сервер и прислал приглашение</small></button><button type="button" data-v="inst"><b>Свой сервер</b><small>Есть свой VPS — Rumpus сам всё поставит</small></button></div>` : ''}
     <div id="as-link">
       <label class="field"><span class="lbl">Ссылка-приглашение</span><textarea class="txt" id="as-code" placeholder="https://chernovone.github.io/zvonok/#ZV1.…">${pre ? esc(U.inviteLink(U.makeInvite(pre, true))) : ''}</textarea></label>
     </div>
     <div id="as-inst" hidden>
-      <p>Подойдёт любой VPS с Ubuntu 22.04 или 24.04: 1 ядро, 1 ГБ памяти. Пароль нужен один раз — Созвон зайдёт на сервер, поставит всё сам и никуда пароль не сохранит.</p>
+      <p>Подойдёт любой VPS с Ubuntu 22.04 или 24.04: 1 ядро, 1 ГБ памяти. Пароль нужен один раз — Rumpus зайдёт на сервер, поставит всё сам и никуда пароль не сохранит.</p>
       <div class="ad-row"><label class="field"><span class="lbl">IP-адрес сервера</span><input class="txt" id="as-ip" placeholder="Например, 203.0.113.7"></label>
         <label class="field" style="max-width:120px"><span class="lbl">Логин</span><input class="txt" id="as-user" value="root"></label></div>
       <label class="field"><span class="lbl">Пароль от сервера</span><input class="txt" id="as-pass" type="password" placeholder="Из письма или панели хостинга"></label>
@@ -4376,7 +4384,7 @@ function renderSys(m) {
   const row = (key, title, desc, on, btn) => `<div class="sec-row"><span class="sec-dot ${on ? 'on' : 'off'}"></span><div class="sec-t"><b>${title}</b><small>${desc}</small></div>${btn}</div>`;
   const tb = (act, label, primary) => `<button type="button" class="btn small${primary ? ' primary' : ''}" data-sys="${act}">${label}</button>`;
   body.innerHTML = `<h2>Состояние сервера</h2>
-    <span class="hint" data-nt>${esc(m.os)} · ${m.cores} ${U.plural(m.cores, 'ядро', 'ядра', 'ядер')} · работает ${fmtUp(m.uptime)} · Созвон без перезапуска ${fmtUp(m.procUptime)}</span>
+    <span class="hint" data-nt>${esc(m.os)} · ${m.cores} ${U.plural(m.cores, 'ядро', 'ядра', 'ядер')} · работает ${fmtUp(m.uptime)} · Rumpus без перезапуска ${fmtUp(m.procUptime)}</span>
     <div class="sys-grid">
       ${meter('Процессор', m.cpu, m.cpu + '%', `нагрузка ${m.load.join(' · ')}`, spark(h.map((x) => x.cpu), 100, 'c1'))}
       ${meter('Память', memPct, memPct + '%', `${U.fmtSize(m.mem.used)} из ${U.fmtSize(m.mem.total)}`, spark(h.map((x) => x.mem), 100, 'c2'))}
@@ -4400,7 +4408,7 @@ function renderSys(m) {
       <div class="sys-btns"><button type="button" class="btn small" data-backup="0">${icon('download', 14)}Сделать копию</button><button type="button" class="btn small" data-backup="1">С файлами чата — ${U.fmtSize(m.files.size)}</button></div>
       ${m.backups.map((b) => `<div class="sys-bk">${icon('file', 16)}<span data-nt>${esc(b.name)}</span><small>${U.fmtSize(b.size)} · ${U.fmtTime(b.ts)}</small><button type="button" class="btn small primary" data-dl="${b.id}" data-name="${esc(b.name)}">Скачать</button></div>`).join('')}</div>
     <div class="group"><span class="lbl">Перезапуск</span><span class="hint">Если что-то зависло. Перерыв — несколько секунд, все переподключатся сами.</span>
-      <div><button type="button" class="btn small" data-sys="restart">${icon('refresh', 14)}Перезапустить Созвон на сервере</button></div></div>` : ''}`;
+      <div><button type="button" class="btn small" data-sys="restart">${icon('refresh', 14)}Перезапустить Rumpus на сервере</button></div></div>` : ''}`;
   body.onclick = (e) => {
     const a = e.target.closest('[data-sys]');
     if (a) {
@@ -4478,20 +4486,20 @@ function groupMenu(anchor, r) {
 // ---------- помощь ----------
 const FAQ = [
   ['Как сделать свой сервер', `<p>Нужен VPS — арендованный сервер: Ubuntu 22.04 или 24.04, 1 ядро, 1 ГБ памяти и обязательно <b>белый IPv4-адрес</b>. Подойдёт самый дешёвый тариф почти у любого хостера, обычно 150–400 ₽ в месяц. Хостер пришлёт IP-адрес и пароль от пользователя root.</p>
-    <p><b>Из приложения</b> (на компьютере): плашка сервера слева вверху → «Добавить сервер» → «Свой сервер». Введите IP и пароль — Созвон сам зайдёт на сервер и всё поставит за 3–5 минут. Пароль никуда не сохраняется. Вы сразу станете владельцем.</p>
+    <p><b>Из приложения</b> (на компьютере): плашка сервера слева вверху → «Добавить сервер» → «Свой сервер». Введите IP и пароль — Rumpus сам зайдёт на сервер и всё поставит за 3–5 минут. Пароль никуда не сохраняется. Вы сразу станете владельцем.</p>
     <p><b>Или командой</b>: зайдите на сервер по SSH и выполните<br><code>curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | sudo bash</code><br>В конце будет ссылка-приглашение для друзей, ссылка и пароль владельца.</p>
     <p>Если у хостера есть файрвол в панели управления, откройте там порты 22, 80, 443, 3478 и 49160–50159/udp.</p>`],
   ['Как пригласить друзей', `<p>Плашка сервера → «Пригласить людей», или в меню комнаты «Пригласить в комнату». Выберите срок и сколько человек смогут войти — получится ссылка и QR-код.</p>
-    <p>Друг открывает ссылку: если Созвона нет — скачает его (Windows или Android), если есть — сразу подключится. В комнату с паролем по такой ссылке можно войти без пароля.</p>
+    <p>Друг открывает ссылку: если Rumpus нет — скачает его (Windows или Android), если есть — сразу подключится. В комнату с паролем по такой ссылке можно войти без пароля.</p>
     <p>Кто может приглашать — решает владелец в «Управлении сервером».</p>`],
-  ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Созвона на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
+  ['Как зайти с телефона в тот же аккаунт', `<p>На компьютере: «Настройки → Профиль → Подключить телефон». Наведите камеру телефона на QR-код и откройте ссылку. Если Rumpus на телефоне ещё нет, страница предложит скачать его — после установки откройте ссылку ещё раз.</p>
     <p>На телефоне будет тот же ник, все серверы и права. Сообщения и звонки приходят на все устройства, а разговаривать можно с одного: если войти в комнату или ответить на звонок с телефона, компьютер выйдет из него сам.</p>`],
-  ['Запасной сервер', `<p>Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Созвон заберёт с запасного всё новое и вернёт людей обратно.</p><p>Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.</p><p>Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.</p>`],
+  ['Запасной сервер', `<p>Если у вас два своих сервера, второй может хранить копию первого: комнаты, людей, переписку и файлы. Когда первый перестаёт отвечать, все сами переходят на запасной, обычно меньше чем за минуту. Разговор, который идёт напрямую, при этом не прерывается. Когда первый вернётся, Rumpus заберёт с запасного всё новое и вернёт людей обратно.</p><p>Настраивает владелец: «Управление сервером → Запасной сервер → Подключить». Участникам ничего делать не нужно. Запасной выручает и тогда, когда до основного сервера не достучаться из какой-то сети: связь пойдёт через него.</p><p>Лучше, чтобы серверы были у разных компаний и в разных странах. На запасном может спокойно жить и ваш другой сервер со своими комнатами.</p>`],
   ['Тише всех', `<p>Нужно прислушаться в игре, а все кричат? Кнопка «Тише» внизу приглушает всех собеседников разом. Нажмите ещё раз, и громкость вернётся прежней, у каждого своя.</p><p>Насколько тише, выбирается в «Голос и звук» или по стрелке у кнопки «Звук». Там же можно выбрать, чтобы становилось тише, только пока вы держите клавишу. Клавишу для игры назначьте в «Горячих клавишах». На телефоне кнопка есть прямо в уведомлении о разговоре.</p>`],
-  ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.</p><p>Через три точки сервер можно убрать из списка. Если вы в разговоре, Созвон сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
+  ['Несколько серверов', `<p>Кнопка «Сервер» слева вверху показывает, на каком вы сейчас сервере. Нажмите на неё, и откроется список: выберите другой сервер, пригласите людей или добавьте новый. Число на кнопке показывает, сколько непрочитанных сообщений на остальных серверах.</p><p>Через три точки сервер можно убрать из списка. Если вы в разговоре, Rumpus сначала переспросит: при переходе вы из него выйдете.</p><p>Название и картинку сервера меняет владелец или админ: «Управление сервером». Можно загрузить свою картинку или взять готовую, увидят её все.</p>
     <p>Новые сообщения и звонки приходят со всех серверов, даже если вы сейчас на другом.</p>`],
   ['Владелец, админы и модераторы', `<p><b>Владелец</b> настраивает сервер, назначает админов и может обновить сервер кнопкой. <b>Админ</b> меняет название и правила, назначает модераторов, блокирует и делает новую общую ссылку. <b>Модератор</b> удаляет чужие сообщения, управляет комнатами и может выгнать человека на 5 минут.</p>
-    <p>Переустановили Созвон? «Настройки → Сервер и приглашение → Войти как владелец» и пароль владельца. Пароль показывается в конце установки сервера; свой, запоминающийся, можно задать в «Управлении сервером».</p>
+    <p>Переустановили Rumpus? «Настройки → Сервер и приглашение → Войти как владелец» и пароль владельца. Пароль показывается в конце установки сервера; свой, запоминающийся, можно задать в «Управлении сервером».</p>
     <p>Пока владельца у сервера нет, комнатами могут управлять все — как раньше.</p>`],
   ['Не подключается к серверу', `<p><b>«Сервер не отвечает»</b> — проверьте интернет. Иногда провайдер блокирует адрес сервера: попробуйте с VPN или мобильного интернета. Если VPN уже включён, наоборот, выключите его или выберите в нём другую страну: с некоторых адресов VPN сервер недоступен. Если не помогает никому — сервер выключен, напишите владельцу.</p>
     <p><b>«Код не подошёл»</b> — ссылка устарела: владелец сделал новую. Попросите свежую.</p>
@@ -4502,13 +4510,13 @@ const FAQ = [
   ['Видео и звонки', `<p>Личный звонок — кнопка «Позвонить» в чате с человеком. Своя камера показывается окошком в углу: его можно перетащить, щелчок меняет вас местами. Кнопка со стрелками разворачивает звонок на всё окно.</p>
     <p>В голосовых комнатах камеры можно перетаскивать, тянуть за уголок, чтобы сделать больше, и «Крупно» — один человек на всю ширину.</p>`],
   ['Собрать в игру', `<p>Кнопка «Собрать в игру» на главном экране, в «Событиях» и в меню «+» у поля сообщения. Выберите игру, сколько нужно человек и где встречаетесь. Всем, кому открыта комната, придёт приглашение с кнопками «Иду», «Через 15 минут» и «Пас» — ответить можно прямо из уведомления.</p>
-    <p>Когда людей хватает, у всех появится «Все в сборе» и кнопка «Зайти». Тем, кто выбрал «Через 15 минут», Созвон напомнит сам. Сбор исчезает через 3 часа.</p>
+    <p>Когда людей хватает, у всех появится «Все в сборе» и кнопка «Зайти». Тем, кто выбрал «Через 15 минут», Rumpus напомнит сам. Сбор исчезает через 3 часа.</p>
     <p>Вашей игры нет в статусе «Играет в …»? «Настройки → Приложение → Мои игры» — добавьте её из запущенных программ.</p>`],
   ['Упоминания и уведомления комнат', `<p>Напишите @ и выберите человека: ему придёт отдельный звук, а у комнаты появится значок «@». <b>@все</b> зовёт всех, кому открыта комната.</p>
     <p>Уведомления настраиваются для каждой комнаты отдельно: откройте её меню «⋯» → «Уведомления»: «Все», «Упоминания» или «Нет». Настройка только ваша.</p>`],
-  ['Сохранить момент', `<p>В разговоре: «Ещё» → «Включить «Момент»». Созвон держит в памяти последние 30 или 60 секунд разговора. Случилось смешное — «Сохранить момент», и запись появится в чате. На компьютере для этого можно назначить клавишу в «Горячих клавишах».</p>
+  ['Сохранить момент', `<p>В разговоре: «Ещё» → «Включить «Момент»». Rumpus держит в памяти последние 30 или 60 секунд разговора. Случилось смешное — «Сохранить момент», и запись появится в чате. На компьютере для этого можно назначить клавишу в «Горячих клавишах».</p>
     <p>Все в комнате видят жёлтый значок у того, кто включил «Момент», и получают об этом сообщение. Пока вы не нажали «Сохранить», запись никуда не отправляется и сама стирается.</p>`],
-  ['Показ экрана и рисование', `<p>На компьютере — кнопка «Экран»: монитор целиком или одно окно. На телефоне — «Ещё» → «Показать экран»: можно свернуть Созвон и открыть любое приложение, его увидят те, кто нажал «Смотреть». Остановить — кнопкой в Созвоне или в шторке.</p>
+  ['Показ экрана и рисование', `<p>На компьютере — кнопка «Экран»: монитор целиком или одно окно. На телефоне — «Ещё» → «Показать экран»: можно свернуть Rumpus и открыть любое приложение, его увидят те, кто нажал «Смотреть». Остановить — кнопкой в Rumpus или в шторке.</p>
     <p>Зрители могут рисовать: карандаш над трансляцией, обведите место. Рисунок видят все зрители и ведущий поверх своего экрана, через 5 секунд он гаснет. Рисовать на вашем экране можно запретить в окне «Показать экран». Поверх игр в режиме «полный экран» рисунок не виден — включите в игре «окно без рамки». На экране телефона рисовать нельзя.</p>`],
   ['Временные комнаты и повторяющиеся события', `<p>При создании комнаты отметьте «Временная»: она исчезнет вместе с чатом через минуту после того, как все выйдут. Передумали — «Оставить комнату насовсем» в её меню.</p>
     <p>Событие может повторяться каждый день, каждую неделю, раз в две недели или раз в месяц. Напоминания приходят каждый раз. Один раз можно пропустить: «⋯» у события → «Пропустить этот раз».</p>`],
@@ -4519,7 +4527,7 @@ const FAQ = [
   ['Как оформить комнаты', `<p>На главном экране вида «Карточки» нажмите «Оформить». Карточки можно перетаскивать, а за край — растягивать, остальные подстроятся сами. Кисточка на карточке меняет название, картинку, цвет и значок комнаты.</p>
     <p>Расстановку делают админы и модераторы, её видят все. Вернуть первоначальную: «Готовые расстановки» → «Как было с самого начала».</p>
     <p>Фон личного чата меняется в меню «⋯» самого чата, его увидит и собеседник.</p>`],
-  ['Обновления', `<p>На компьютере Созвон обновляется сам — если вы разговариваете, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
+  ['Обновления', `<p>На компьютере Rumpus обновляется сам — если вы разговариваете, то после выхода из него. На Android приложение предложит скачать новую версию — установка в одно касание. Сервер владелец обновляет кнопкой в «Управлении сервером».</p>`],
   ['Где хранятся сообщения и насколько это безопасно', `<p>Всё хранится только на вашем сервере: сообщения, файлы и голосовые. Соединение с сервером зашифровано, голос и видео — тоже (WebRTC, DTLS-SRTP). Файлы удаляются через 30 дней (владелец может изменить).</p>
     <p>Ссылка-приглашение и код профиля — это ключи. Не выкладывайте их в открытый доступ.</p>`],
 ];
@@ -4574,12 +4582,12 @@ function qrSvg(text) {
     return q.createSvgTag({ cellSize: 4, margin: 3, scalable: true });
   } catch { return '<span class="hint">QR-код не поместился — скопируйте ссылку</span>'; }
 }
-// подключить телефон: QR с кодом профиля; камера телефона откроет ссылку, Созвон войдёт в этот же аккаунт
+// подключить телефон: QR с кодом профиля; камера телефона откроет ссылку, Rumpus войдёт в этот же аккаунт
 function linkDeviceDialog() {
   const link = U.inviteLink(U.makeProfileCode(S.me, S.cfg.servers || []));
   openModal(`<div class="dlg link-dlg">
     <h3>Подключить телефон</h3>
-    <p>Наведите камеру телефона на код и откройте ссылку. Если Созвона на телефоне нет — страница предложит его скачать, после установки откройте ссылку ещё раз.</p>
+    <p>Наведите камеру телефона на код и откройте ссылку. Если Rumpus на телефоне нет — страница предложит его скачать, после установки откройте ссылку ещё раз.</p>
     <div class="qr big" id="ld-qr">${qrSvg(link)}</div>
     <p class="hint">На телефоне будет тот же аккаунт: ник, серверы и права. Никому не показывайте этот код — он открывает ваш аккаунт.</p>
     <div class="dlg-btns"><button type="button" class="btn" id="ld-copy">${icon('copy', 14)}Скопировать ссылку</button><button type="button" class="btn primary" id="ld-ok">Готово</button></div>
@@ -4649,7 +4657,7 @@ function spareDialog() {
   let gone = false;
   const why = (e) => { const b = S.bg.get(e.id); return !b || b.net.state !== 'online' ? 'не в сети' : b.replica ? 'сам сейчас на запасном' : b.role !== 'owner' ? 'вы там не владелец' : cmpVer(b.ver || '0', '0.14.0') < 0 ? `сначала обновите его (сейчас ${b.ver})` : ''; };
   const l = (S.cfg.servers || []).filter((e) => e.id !== S.cfg.cur && !U.sameServer(e.srv, S.server));
-  openModal(`<div class="dlg"><h3>Запасной сервер</h3><p class="hint">${l.length ? 'Выберите, на каком из ваших серверов хранить копию. Его собственные комнаты и люди останутся как есть.' : 'Нужен второй сервер. Возьмите ещё один VPS, лучше у другой компании и в другой стране, и поставьте на него Созвон: «Добавить сервер».'}</p>
+  openModal(`<div class="dlg"><h3>Запасной сервер</h3><p class="hint">${l.length ? 'Выберите, на каком из ваших серверов хранить копию. Его собственные комнаты и люди останутся как есть.' : 'Нужен второй сервер. Возьмите ещё один VPS, лучше у другой компании и в другой стране, и поставьте на него Rumpus: «Добавить сервер».'}</p>
     <div class="srv-list">${l.map((e) => { const w = why(e); return `<button type="button" class="srv-row" data-sp="${e.id}" ${w ? 'disabled' : ''}>${srvIcon(e, 30)}<span class="sp-t"><b data-nt>${esc(srvName(e))}</b><small>${esc(w || 'подходит')}</small></span></button>`; }).join('')}</div>
     <div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button>${l.length ? '' : '<button type="button" class="btn primary" id="sp-add">Добавить сервер</button>'}</div></div>`, { onClose: () => { if (!gone) setTimeout(toSpare, 0); } });
   const ad = $('#sp-add'); if (ad) ad.onclick = () => { gone = true; closeModal(); addServerDialog(); };
@@ -4687,7 +4695,7 @@ function renderAdmin() {
           <button type="button" data-v="relay" class="${st.route === 'relay' ? 'sel' : ''}"><b>Через сервер</b><small>Стабильнее в строгих сетях, IP участников скрыты друг от друга. Голос и трансляции тратят трафик сервера</small></button>
         </div>
         <span class="hint">Действует сразу: если идёт разговор, звук пропадёт на мгновение. Кто выбрал путь сам в «Сервер и приглашение», у того останется свой.</span>`
-        : '<span class="hint">На этом сервере нет ретранслятора, поэтому связь идёт только напрямую. Поставьте сервер установщиком Созвона — он настроит ретранслятор сам.</span>'}</div>` : ''}
+        : '<span class="hint">На этом сервере нет ретранслятора, поэтому связь идёт только напрямую. Поставьте сервер установщиком Rumpus — он настроит ретранслятор сам.</span>'}</div>` : ''}
       <div><button type="button" class="btn primary" id="ad-save">Сохранить</button></div></div>
     <div class="group"><span class="lbl">Ссылка-приглашение</span>
       <span class="hint">Если ссылка попала не к тем людям — сделайте новую. Кто сейчас в сети, получит её автоматически, старая перестанет работать.</span>
@@ -4749,7 +4757,7 @@ function renderAdmin() {
   const up = $('#ad-upd', body);
   if (up) up.onclick = () => dialog({
     title: `Обновить сервер до ${a.latest}?`, ico: 'refresh', ok: 'Обновить',
-    text: 'Сервер скачает новую версию и перезапустится — у всех на минуту пропадёт связь, потом Созвон переподключится сам.',
+    text: 'Сервер скачает новую версию и перезапустится — у всех на минуту пропадёт связь, потом Rumpus переподключится сам.',
     onOk: () => { net.send({ t: 'server_update' }); },
   });
   body.onclick = (ev) => {
@@ -4834,7 +4842,7 @@ async function boot() {
   if (inv) acceptInvite(inv);
 }
 
-// приглашение пришло по ссылке zvonok://join/…
+// приглашение пришло по ссылке rumpus://join/… или прежней zvonok://
 function acceptInvite(code) {
   if (/^ZVP1\./.test(code)) {
     let pc; try { pc = U.parseProfileCode(code); } catch (e) { toast(e.message, 'warn'); return; }

@@ -4,7 +4,7 @@ export function parseInvite(raw) {
   const txt = String(raw || '').trim().replace(/\s+/g, '');
   if (!txt) throw new Error('Вставьте ссылку-приглашение');
   const m = /ZV1\.[A-Za-z0-9_-]+/.exec(txt);
-  if (!m) throw new Error('Это не приглашение в Созвон. Скопируйте ссылку целиком');
+  if (!m) throw new Error('Это не приглашение в Rumpus. Скопируйте ссылку целиком');
   let b = m[0].slice(4).replace(/-/g, '+').replace(/_/g, '/');
   while (b.length % 4) b += '=';
   let j;

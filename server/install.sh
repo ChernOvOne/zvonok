@@ -1,5 +1,5 @@
 #!/bin/bash
-# Установка или обновление сервера «Созвон» на чистом Ubuntu 22.04/24.04.
+# Установка или обновление сервера «Rumpus» на чистом Ubuntu 22.04/24.04.
 #   sudo bash server/install.sh            — установить/обновить (IP определится сам)
 #   sudo bash server/install.sh 1.2.3.4    — указать публичный IP вручную
 #   sudo bash server/install.sh --invite   — показать ссылку-приглашение и ссылку владельца ещё раз
@@ -30,13 +30,13 @@ invite() {
   echo
   echo "  $(link "$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$pass")")"
   echo
-  echo "Ссылка владельца — откройте её у себя, и Созвон сделает вас админом сервера."
+  echo "Ссылка владельца — откройте её у себя, и Rumpus сделает вас админом сервера."
   echo "Никому её не отправляйте. Пригодится и после переустановки приложения:"
   echo
   echo "  $(link "$(printf '{"h":"%s","p":%s,"f":"%s","k":"%s","a":"%s"}' "$ZV_PUBLIC_IP" "$ZV_PORT" "$fp" "$pass" "$ZV_OWNER_KEY")")"
   echo
   echo "Или пароль владельца: $ZV_OWNER_KEY"
-  echo "(в Созвоне: Настройки → Сервер и приглашение → Войти как владелец; там же его можно сменить на свой)"
+  echo "(в Rumpus: Настройки → Сервер и приглашение → Войти как владелец; там же его можно сменить на свой)"
   echo
 }
 
@@ -119,7 +119,7 @@ chown -R zvonok:zvonok "$DATA"; chmod 700 "$DATA/tls"; chmod 600 "$DATA/tls/"*.p
 
 cat > /etc/systemd/system/zvonok.service <<'EOF'
 [Unit]
-Description=Zvonok group voice/chat server
+Description=Rumpus group voice/chat server
 After=network-online.target
 Wants=network-online.target
 
@@ -222,7 +222,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/zvonok-update.service <<EOF
 [Unit]
-Description=Zvonok server self-update
+Description=Rumpus server self-update
 
 [Service]
 Type=oneshot
@@ -239,7 +239,7 @@ WantedBy=multi-user.target
 EOF
 cat > /etc/systemd/system/zvonok-sys.service <<EOF
 [Unit]
-Description=Zvonok server maintenance
+Description=Rumpus server maintenance
 
 [Service]
 Type=oneshot

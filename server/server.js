@@ -1,5 +1,5 @@
 'use strict';
-// Созвон — сервер группы: вход по коду, комнаты, присутствие, сигналинг WebRTC,
+// Rumpus — сервер группы: вход по коду, комнаты, присутствие, сигналинг WebRTC,
 // чат с историей, файлы. Голос идёт напрямую между участниками или через coturn.
 const http = require('http');
 const https = require('https');
@@ -58,8 +58,8 @@ const OWNER_KEY = process.env.ZV_OWNER_KEY || '';
 const SETTINGS_FILE = path.join(CFG.data, 'server.json');
 let SET = {};
 try { SET = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {}; } catch { /* первый запуск */ }
-SET.name = SET.name || 'Созвон';
-SET.color = SET.color || '#f0893b';
+SET.name = SET.name || 'Rumpus';
+SET.color = SET.color || '#c98d58';
 for (const k of ['roles', 'secrets', 'bans', 'names', 'invites', 'access', 'status', 'emoji', 'sounds']) SET[k] = SET[k] && typeof SET[k] === 'object' ? SET[k] : {};
 if (SET.membersRooms === undefined) SET.membersRooms = true;
 if (!Array.isArray(SET.events)) SET.events = [];
@@ -455,7 +455,7 @@ function onHttp(req, res) {
   if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname.startsWith('/update/')) return updateFile(req, res, u);
   if (u.pathname === '/health') return json(res, 200, { ok: true, version: VERSION });
   res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end('Созвон: сервер работает. Подключайтесь через приложение.');
+  res.end('Rumpus: сервер работает. Подключайтесь через приложение.');
 }
 
 const tls = CFG.tlsCert && CFG.tlsKey;
@@ -1820,7 +1820,7 @@ if (!REPLICA) {
   });
 }
 
-server.listen(CFG.port, CFG.host, () => { if (REPLICA && process.send) process.send({ port: server.address().port }); log(`Созвон ${VERSION} слушает ${tls ? 'https' : 'http'}://${CFG.host}:${server.address().port}`); });
+server.listen(CFG.port, CFG.host, () => { if (REPLICA && process.send) process.send({ port: server.address().port }); log(`Rumpus ${VERSION} слушает ${tls ? 'https' : 'http'}://${CFG.host}:${server.address().port}`); });
 
 let closing = false;
 async function shutdown() {

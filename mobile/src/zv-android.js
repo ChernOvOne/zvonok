@@ -187,10 +187,10 @@
   document.addEventListener('DOMContentLoaded', () => {
   const tr = globalThis.ZV_LANG?.tr || ((x) => x);
   Nat.setTexts?.({
-    chOnline: tr('Созвон в сети'), chOnlineDesc: tr('Значок, пока Созвон работает в фоне'), onTitle: tr('Созвон в сети'),
+    chOnline: tr('Rumpus в сети'), chOnlineDesc: tr('Значок, пока Rumpus работает в фоне'), onTitle: tr('Rumpus в сети'),
     scrTitle: tr('Вы показываете экран'), scrStop: tr('Остановить показ'), quietOn: tr('Тише всех'), quietOff: tr('Вернуть громкость'),
-    onText: tr('Звонки и сообщения будут приходить'), callTitle: tr('Идёт разговор'), callText: tr('Нажмите, чтобы вернуться в Созвон'),
-    chCalls: tr('Входящие звонки'), ringVideo: tr('Видеозвонок в Созвоне'), ringVoice: tr('Звонит вам в Созвоне'),
+    onText: tr('Звонки и сообщения будут приходить'), callTitle: tr('Идёт разговор'), callText: tr('Нажмите, чтобы вернуться в Rumpus'),
+    chCalls: tr('Входящие звонки'), ringVideo: tr('Видеозвонок в Rumpus'), ringVoice: tr('Звонит вам в Rumpus'),
   }).catch(noop);
   });
   const bg = load().app?.background !== false;

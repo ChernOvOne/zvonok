@@ -1,5 +1,5 @@
 #!/bin/bash
-# Установка сервера «Созвон» одной командой:
+# Установка сервера «Rumpus» одной командой:
 #   curl -fsSL https://raw.githubusercontent.com/ChernOvOne/zvonok/main/server/get.sh | sudo bash
 # Повторный запуск обновляет сервер до последней версии (пароли, история и файлы сохраняются).
 set -euo pipefail

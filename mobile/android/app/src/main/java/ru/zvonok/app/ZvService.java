@@ -14,7 +14,7 @@ import android.os.PowerManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 
-/** Держит Созвон в сети в фоне, а во время разговора — микрофон. */
+/** Держит Rumpus в сети в фоне, а во время разговора — микрофон. */
 public class ZvService extends Service {
     static final String CH = "zv_online";
     static final int ID = 1;
@@ -28,8 +28,8 @@ public class ZvService extends Service {
     static void ensureChannel(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel(CH, t("chOnline", "Созвон в сети"), NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription(t("chOnlineDesc", "Значок, пока Созвон работает в фоне"));
+        NotificationChannel ch = new NotificationChannel(CH, t("chOnline", "Rumpus в сети"), NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription(t("chOnlineDesc", "Значок, пока Rumpus работает в фоне"));
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }
@@ -44,8 +44,8 @@ public class ZvService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_stat_zv)
-            .setContentTitle(scr ? t("scrTitle", "Вы показываете экран") : call ? t("callTitle", "Идёт разговор") : t("onTitle", "Созвон в сети"))
-            .setContentText(call ? t("callText", "Нажмите, чтобы вернуться в Созвон") : t("onText", "Звонки и сообщения будут приходить"))
+            .setContentTitle(scr ? t("scrTitle", "Вы показываете экран") : call ? t("callTitle", "Идёт разговор") : t("onTitle", "Rumpus в сети"))
+            .setContentText(call ? t("callText", "Нажмите, чтобы вернуться в Rumpus") : t("onText", "Звонки и сообщения будут приходить"))
             .setContentIntent(pi)
             .setOngoing(true)
             .setSilent(true)

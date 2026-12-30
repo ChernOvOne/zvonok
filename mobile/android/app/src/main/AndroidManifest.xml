@@ -25,11 +25,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- ссылка-приглашение zvonok://join/… -->
+            <!-- ссылка-приглашение rumpus://join/… и прежняя zvonok:// -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rumpus" />
                 <data android:scheme="zvonok" />
             </intent-filter>
 

@@ -1,4 +1,4 @@
-// Созвон — то, что надстроено над комнатами и чатом: упоминания, уведомления по комнатам, «Собрать в игру»,
+// Rumpus — то, что надстроено над комнатами и чатом: упоминания, уведомления по комнатам, «Собрать в игру»,
 // карточки ссылок, «Момент» и рисование на трансляции. Общее состояние S и помощники приходят из app.js.
 import { icon } from './icons.js';
 import * as U from './util.js';
@@ -206,7 +206,7 @@ export function createPlus(A) {
   function momToggle() {
     if (momOn()) { momSet(false); return toast('«Момент» выключен'); }
     if (!srv()) return toast('Для этого нужно обновить сервер', 'warn');
-    A.dialog({ title: 'Включить «Момент»?', ico: 'clock', ok: 'Включить', text: 'Созвон будет помнить последнюю минуту разговора, чтобы вы могли одним нажатием отправить её в чат. Звук лежит только у вас в памяти и сам стирается. Все в разговоре увидят значок, что у вас это включено.', onOk: () => { momSet(true); toast('Включено. Нажмите «Сохранить момент», когда случится что-то смешное', 'ok'); } });
+    A.dialog({ title: 'Включить «Момент»?', ico: 'clock', ok: 'Включить', text: 'Rumpus будет помнить последнюю минуту разговора, чтобы вы могли одним нажатием отправить её в чат. Звук лежит только у вас в памяти и сам стирается. Все в разговоре увидят значок, что у вас это включено.', onOk: () => { momSet(true); toast('Включено. Нажмите «Сохранить момент», когда случится что-то смешное', 'ok'); } });
   }
   async function momSave() {
     if (!S.voiceRoom) return toast('Сначала войдите в комнату', 'warn');
@@ -259,7 +259,7 @@ export function createPlus(A) {
 
   // ---------- свои игры в статусе (Windows) ----------
   const myGames = () => (Array.isArray(S.cfg.games) ? S.cfg.games : []);
-  const gamesHtml = () => `<div class="group"><span class="lbl">Мои игры</span><span class="hint">Созвон сам знает больше 300 игр. Если вашей нет, добавьте её: статус станет «Играет в …»</span>
+  const gamesHtml = () => `<div class="group"><span class="lbl">Мои игры</span><span class="hint">Rumpus сам знает больше 300 игр. Если вашей нет, добавьте её: статус станет «Играет в …»</span>
     ${myGames().length ? `<div class="ad-list">${myGames().map((g, i) => `<div class="ad-m"><div class="ad-mn"><b data-nt>${esc(g.name || g.exe)}</b><small>${g.name ? `<span data-nt>${esc(g.exe)}</span>` : 'не показывать в статусе'}</small></div><button type="button" class="btn small" data-gdel="${i}">Убрать</button></div>`).join('')}</div>` : ''}
     <div><button type="button" class="btn small" id="ap-gadd">${icon('plus', 14)}Добавить игру</button></div></div>`;
   const saveGames = (l) => { A.saveCfg({ games: l }); zv.game?.check?.(); };

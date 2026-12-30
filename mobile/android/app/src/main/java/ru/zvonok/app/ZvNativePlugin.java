@@ -128,12 +128,12 @@ public class ZvNativePlugin extends Plugin {
         }
         Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String name = pc.getString("name", "Созвон");
+        String name = pc.getString("name", "Rumpus");
         boolean video = Boolean.TRUE.equals(pc.getBoolean("video", false));
         Notification n = new NotificationCompat.Builder(c, CH_CALL)
             .setSmallIcon(R.drawable.ic_stat_zv)
             .setContentTitle(name)
-            .setContentText(ZvService.t(video ? "ringVideo" : "ringVoice", video ? "Видеозвонок в Созвоне" : "Звонит вам в Созвоне"))
+            .setContentText(ZvService.t(video ? "ringVideo" : "ringVoice", video ? "Видеозвонок в Rumpus" : "Звонит вам в Rumpus"))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(pi)

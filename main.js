@@ -1,5 +1,5 @@
 'use strict';
-// Созвон — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
+// Rumpus — главный процесс Electron: окно, трей, доверие только сертификату своего сервера,
 // глобальные клавиши (нажми-и-говори работает и в играх), загрузки, настройки.
 const { app, BrowserWindow, ipcMain, session, shell, protocol, Menu, Tray, nativeImage, clipboard, desktopCapturer, powerMonitor, screen, Notification } = require('electron');
 const path = require('path');
@@ -7,7 +7,10 @@ const fs = require('fs');
 const fsp = fs.promises;
 
 const TEST = process.env.ZV_TEST ? JSON.parse(process.env.ZV_TEST) : null;
+// до 0.10 программа называлась «Созвон»: вход и настройки остаются в прежней папке, чтобы после смены имени никто не входил заново
+const OLD_DATA = path.join(app.getPath('appData'), '\u0421\u043e\u0437\u0432\u043e\u043d'); // «Созвон»; кодами, чтобы имя папки не попало в переводы
 if (process.env.ZV_USERDATA) app.setPath('userData', process.env.ZV_USERDATA);
+else if (fs.existsSync(path.join(OLD_DATA, 'config.json'))) app.setPath('userData', OLD_DATA);
 if (TEST && TEST.fakeMedia !== false) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
@@ -61,7 +64,7 @@ function placeOverlay() {
 // Окно входа Google в той же сессии — дальше плеер в приложении открывается от аккаунта. Пароль видит только Google.
 let lw = null; // окно входа в YouTube
 const LOGIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
-const CHROME_UA = () => session.defaultSession.getUserAgent().replace(/\s*(Electron|zvonok|Созвон)\/\S+/gi, '');
+const CHROME_UA = () => session.defaultSession.getUserAgent().replace(/\s*(Electron|zvonok|Созвон|Rumpus)\/\S+/gi, '');
 async function ytSigned() {
   const c = await session.defaultSession.cookies.get({ domain: '.youtube.com' }).catch(() => []);
   return c.some((x) => x.name === 'LOGIN_INFO' || x.name === 'SAPISID');
@@ -190,7 +193,7 @@ function wireYouTube() {
     return ytSigned();
   });
 }
-// оверлей виден, только когда Созвон не на переднем плане: свёрнут, спрятан в трей или вы в игре
+// оверлей виден, только когда Rumpus не на переднем плане: свёрнут, спрятан в трей или вы в игре
 function ovlSync() {
   if (!ovl || ovl.webContents.isLoading()) return;
   const front = win && win.isVisible() && !win.isMinimized() && win.isFocused();
@@ -229,7 +232,7 @@ function wireGames() {
     const ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; @(Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { [pscustomobject]@{ e = $_.ProcessName; t = $_.MainWindowTitle } }) | ConvertTo-Json -Compress";
     require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 15000, encoding: 'utf8' }, (err, out) => {
       let l = []; try { l = JSON.parse(out); } catch { /* пусто */ }
-      const skip = /^(applicationframehost|textinputhost|explorer|systemsettings|zvonok|созвон|electron)$/i, seen = new Set();
+      const skip = /^(applicationframehost|textinputhost|explorer|systemsettings|zvonok|созвон|rumpus|electron)$/i, seen = new Set();
       resolve([].concat(l || []).filter((x) => x?.e && !skip.test(x.e) && !seen.has(x.e.toLowerCase()) && seen.add(x.e.toLowerCase())).map((x) => ({ exe: `${x.e}.exe`.toLowerCase(), title: String(x.t || '').slice(0, 80), name: GAMES[`${x.e}.exe`.toLowerCase()] || '' })));
     });
   }));
@@ -454,7 +457,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: b.w || 1280, height: b.h || 820, x: b.x ?? TEST?.pos?.[0], y: b.y ?? TEST?.pos?.[1],
     minWidth: 260, minHeight: 180, // совсем маленькое окно показывает только людей и кнопки
-    backgroundColor: look.color, show: false, title: 'Созвон', icon: ICON,
+    backgroundColor: look.color, show: false, title: 'Rumpus', icon: ICON,
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: look.symbol, height: look.height },
     webPreferences: {
@@ -507,9 +510,9 @@ function T(s) {
 }
 function createTray() {
   if (!tray) { tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'img', 'tray.png'))); tray.on('click', showWin); }
-  tray.setToolTip(T('Созвон'));
+  tray.setToolTip(T('Rumpus'));
   const menu = Menu.buildFromTemplate([
-    { label: T('Открыть Созвон'), click: showWin },
+    { label: T('Открыть Rumpus'), click: showWin },
     { label: T('Микрофон вкл/выкл'), click: () => send('hk', { action: 'mute', down: true, toggle: true }) },
     { label: T('Тише всех'), click: () => send('hk', { action: 'quiet', down: true, toggle: true }) },
     { label: T('Звук вкл/выкл'), click: () => send('hk', { action: 'deaf', down: true, toggle: true }) },
@@ -663,7 +666,7 @@ function wireIpc() {
   ipcMain.on('win:theme', (_e, t) => setTheme(t));
   ipcMain.on('win:incall', (_e, on) => { inCall = !!on; });
   ipcMain.on('win:unread', (_e, n) => {
-    if (tray) tray.setToolTip(n ? `${T('Созвон')} — ${n}` : T('Созвон'));
+    if (tray) tray.setToolTip(n ? `${T('Rumpus')} — ${n}` : T('Rumpus'));
   });
   ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text)));
   // из буфера отдаём только код приглашения, остальное окну не нужно
@@ -720,10 +723,10 @@ function wireIpc() {
   });
 }
 
-// ---------- ссылки-приглашения zvonok://join/ZV1.… ----------
+// ---------- ссылки-приглашения rumpus://join/ZV1.… (и прежние zvonok://) ----------
 const inviteFrom = (argv) => {
   for (const a of argv || []) {
-    if (!/^zvonok:/i.test(String(a))) continue;
+    if (!/^(rumpus|zvonok):/i.test(String(a))) continue;
     const m = /ZVP?1\.[A-Za-z0-9_-]{20,}/.exec(String(a));
     if (m) return m[0];
   }
@@ -737,8 +740,10 @@ if (!app.requestSingleInstanceLock() && !TEST) {
   app.quit();
 } else {
   if (!TEST) {
-    if (app.isPackaged) app.setAsDefaultProtocolClient('zvonok');
-    else app.setAsDefaultProtocolClient('zvonok', process.execPath, [path.resolve(__dirname)]);
+    for (const p of ['rumpus', 'zvonok']) {
+      if (app.isPackaged) app.setAsDefaultProtocolClient(p);
+      else app.setAsDefaultProtocolClient(p, process.execPath, [path.resolve(__dirname)]);
+    }
   }
   app.on('second-instance', (_e, argv) => {
     showWin();
@@ -761,7 +766,7 @@ if (!app.requestSingleInstanceLock() && !TEST) {
     ses.setCertificateVerifyProc(verify);
     session.fromPartition('electron-updater', { cache: false }).setCertificateVerifyProc(verify);
     const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'speaker-selection', 'display-capture', 'fullscreen']);
-    // трансляция экрана: источник выбирается в окне Созвона, сюда приходит готовый выбор
+    // трансляция экрана: источник выбирается в окне Rumpus, сюда приходит готовый выбор
     ses.setDisplayMediaRequestHandler(async (_req, cb) => {
       const pick = screenPick; screenPick = null;
       try {

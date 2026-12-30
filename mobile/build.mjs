@@ -1,5 +1,5 @@
 // Сборка Android-версии: интерфейс из renderer + мост zv-android.js → www → APK.
-//   node build.mjs          — собрать подписанный APK (dist/Zvonok-<версия>.apk)
+//   node build.mjs          — собрать подписанный APK (dist/Rumpus-<версия>.apk)
 //   node build.mjs --debug  — отладочную сборку
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +29,7 @@ const run = (cmd, cwd = here) => execSync(cmd, { cwd, stdio: 'inherit', env: { .
 run('npx cap sync android');
 run(`.\\gradlew.bat ${debug ? 'assembleDebug' : 'assembleRelease'} -q`, path.join(here, 'android'));
 const out = path.join(here, 'android/app/build/outputs/apk', debug ? 'debug/app-debug.apk' : 'release/app-release.apk');
-const dest = path.join(root, 'dist', `Zvonok-${ver}${debug ? '-debug' : ''}.apk`);
+const dest = path.join(root, 'dist', `Rumpus-${ver}${debug ? '-debug' : ''}.apk`);
 fs.mkdirSync(path.dirname(dest), { recursive: true });
 fs.copyFileSync(out, dest);
 console.log('APK:', dest, Math.round(fs.statSync(dest).size / 1048576 * 10) / 10, 'МБ');

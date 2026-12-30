@@ -1,4 +1,4 @@
-﻿# Выпуск новой версии Созвона:
+﻿# Выпуск новой версии Rumpus:
 #   1) поднимите "version" в package.json (например 0.1.1)
 #   2) powershell -File tools/release.ps1 -Notes "Что нового"
 # Скрипт соберёт установщик, создаст релиз на GitHub и положит обновление на сервер.
@@ -27,20 +27,20 @@ if (-not $NoBuild) {
   node mobile\build.mjs
   if ($LASTEXITCODE) { throw 'Сборка APK не удалась' }
 }
-$exe = "dist\Zvonok-Setup-$v.exe"
-$apk = "dist\Zvonok-$v.apk"
-[IO.File]::WriteAllText("$root\dist\android.json", "{`"version`":`"$v`",`"file`":`"Zvonok-$v.apk`"}", [Text.UTF8Encoding]::new($false))
+$exe = "dist\Rumpus-Setup-$v.exe"
+$apk = "dist\Rumpus-$v.apk"
+[IO.File]::WriteAllText("$root\dist\android.json", "{`"version`":`"$v`",`"file`":`"Rumpus-$v.apk`"}", [Text.UTF8Encoding]::new($false))
 $files = @($exe, "$exe.blockmap", 'dist\latest.yml', $apk)
 foreach ($f in $files) { if (-not (Test-Path $f)) { throw "Нет файла $f" } }
 
 # GitHub: релиз с установщиком (ссылка для друзей + запасной источник обновлений)
-if (-not $Notes) { $Notes = "Созвон $v" }
+if (-not $Notes) { $Notes = "Rumpus $v" }
 $notesFile = Join-Path $env:TEMP "zv-notes-$v.md"
-[IO.File]::WriteAllText($notesFile, "$Notes`n`n**Установка на Windows:** скачайте ``Zvonok-Setup-$v.exe`` ниже и запустите.`n**На Android:** скачайте ``Zvonok-$v.apk`` на телефоне и откройте (разрешите установку из браузера).`nУже установленные приложения обновятся сами.`n", [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($notesFile, "$Notes`n`n**Установка на Windows:** скачайте ``Rumpus-Setup-$v.exe`` ниже и запустите.`n**На Android:** скачайте ``Rumpus-$v.apk`` на телефоне и откройте (разрешите установку из браузера).`nУже установленные приложения обновятся сами.`n", [Text.UTF8Encoding]::new($false))
 git tag -f $tag | Out-Null
 $ErrorActionPreference = 'Continue'
 git push -f origin $tag *> $null
-gh release create $tag @files --title "Созвон $v" --notes-file $notesFile --latest
+gh release create $tag @files --title "Rumpus $v" --notes-file $notesFile --latest
 if ($LASTEXITCODE) { throw 'Не удалось создать релиз на GitHub' }
 
 # Сервер: основной источник обновлений
@@ -53,8 +53,8 @@ D=/var/lib/zvonok/update
 mkdir -p $D
 mv /tmp/zv-upd/* $D/
 chown -R zvonok:zvonok $D
-cd $D && ls -t Zvonok-Setup-*.exe 2>/dev/null | tail -n +3 | while read f; do rm -f "$f" "$f.blockmap"; done
-ls -t Zvonok-*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
+cd $D && ls -t Rumpus-Setup-*.exe Zvonok-Setup-*.exe 2>/dev/null | tail -n +3 | while read f; do rm -f "$f" "$f.blockmap"; done
+ls -t Rumpus-*.apk Zvonok-*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
 ls -la $D | tail -n +2
 '@
 }
