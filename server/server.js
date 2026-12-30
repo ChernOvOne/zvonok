@@ -11,8 +11,11 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const os = require('os');
 const { execFile } = require('child_process');
+const dns = require('dns');
+const net = require('net');
+const zlib = require('zlib');
 
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -55,6 +58,8 @@ SET.color = SET.color || '#f0893b';
 for (const k of ['roles', 'secrets', 'bans', 'names', 'invites', 'access', 'status', 'emoji', 'sounds']) SET[k] = SET[k] && typeof SET[k] === 'object' ? SET[k] : {};
 if (SET.membersRooms === undefined) SET.membersRooms = true;
 if (!Array.isArray(SET.events)) SET.events = [];
+if (!Array.isArray(SET.gathers)) SET.gathers = []; // «Собрать в игру»: кто зовёт, сколько нужно, кто что ответил
+if (SET.links === undefined) SET.links = true; // карточки ссылок: заголовок и картинка страницы
 if (SET.autoUpdate === undefined) SET.autoUpdate = true; // ночное автообновление до опубликованного выпуска
 if (!['all', 'mod', 'admin'].includes(SET.invitePerm)) SET.invitePerm = 'all';
 if (SET.route !== 'relay') SET.route = 'direct'; // как идёт связь у всех, кто не выбрал сам: напрямую или через сервер
@@ -221,7 +226,7 @@ function dmsPayload(u) {
       out.push({
         id, group: true, name: d.name, color: d.color, by: d.by, with: { id: '', name: d.name, color: d.color },
         members: d.who.map((x) => ({ id: x, ...(d.names[x] || knownName(x) || { name: 'Без имени', color: '#888888' }), lastSeen: users.has(x) ? 0 : (seen[x] || 0) })),
-        lastTs: last ? last.ts : d.ts, last: last ? [brief(last)] : undefined, bg: d.bg || undefined, otherRead: 0, otherDelivered: 0,
+        lastTs: last ? last.ts : d.ts, at: lastAt(h, u.id) || undefined, last: last ? [brief(last)] : undefined, bg: d.bg || undefined, otherRead: 0, otherDelivered: 0,
       });
       continue;
     }
@@ -470,7 +475,7 @@ function broadcast(obj, except) {
   for (const u of users.values()) if (u !== except && u.ws.readyState === 1) u.ws.send(s);
 }
 const pub = (u) => ({ id: u.id, name: u.name, color: u.color, av: SET.names[u.id]?.av || undefined, role: SET.roles[u.id] || null, voice: u.voice, muted: u.muted, deaf: u.deaf, problem: u.problem || null, screen: !!(u.voice && u.screen), cam: !!(u.voice && u.cam),
-  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc) });
+  mode: u.mode || null, stext: SET.status[u.id]?.text || '', rec: !!(u.voice && u.rec), smuted: !!(u.voice && u.smuted), pc: !!(u.voice && u.pc), mom: !!(u.voice && u.mom) || undefined });
 const MODES = new Set(['away', 'dnd']);
 const NAME_RE = /^[a-z0-9_]{2,24}$/;
 const assets = (kind) => Object.entries(SET[kind]).map(([name, v]) => ({ name, file: v.file, by: v.by }));
@@ -482,6 +487,200 @@ function toVoice(roomId, obj, except) {
 // совместный просмотр: что сейчас смотрит голосовая комната
 const watches = new Map(); // roomId -> { kind: 'yt'|'file', vid, name, t, playing, at, by }
 const wtNow = (w) => w && { ...w, t: w.playing ? w.t + (Date.now() - w.at) / 1000 : w.t, at: Date.now() };
+// ---------- упоминания: @ник и @все ----------
+const AT_ALL = ['все', 'всем', 'всех', 'all', 'everyone', 'alle'];
+const WORD = /[\p{L}\p{N}_]/u;
+const canAccessId = (id, r) => (r.dm ? r.dm.includes(id) : !(SET.roomBans[r.id] || []).includes(id) && (!r.hash || !!users.get(id)?.unlocked.has(r.id) || (SET.access[id] || []).includes(r.id)));
+function mentions(text, r) {
+  if (!text.includes('@')) return undefined;
+  const low = text.toLowerCase(), names = (r.dm || Object.keys(SET.names).filter((id) => !SET.bans[id])).filter((id) => canAccessId(id, r)).map((id) => [id, (knownName(id)?.name || '').toLowerCase()]).filter((x) => x[1]);
+  for (const w of AT_ALL) names.push(['*', w]);
+  names.sort((a, b) => b[1].length - a[1].length); // сначала длинные: «@Кот Базилио», а не «@Кот»
+  const out = new Map(), end = (c) => !c || !WORD.test(c);
+  for (let i = low.indexOf('@'); i >= 0 && out.size < 20; i = low.indexOf('@', i + 1)) {
+    if (!end(low[i - 1])) continue; // адрес почты
+    const rest = low.slice(i + 1, i + 40), hit = names.find(([, n]) => rest.startsWith(n) && end(rest[n.length]));
+    if (hit) for (const [id, n] of names) if (n === hit[1] && !out.has(id)) out.set(id, text.slice(i + 1, i + 1 + n.length));
+  }
+  return out.size ? [...out].map(([id, n]) => ({ id, n })) : undefined;
+}
+const atMe = (m, id) => !!m.at && m.author.id !== id && m.at.some((x) => x.id === '*' || x.id === id);
+// когда человека последний раз упомянули: по этому видно, что его ждут, даже если он был не в сети
+function lastAt(h, id) { for (let i = h.length - 1; i >= 0 && i > h.length - 200; i--) if (atMe(h[i], id)) return h[i].ts; return 0; }
+
+// ---------- карточки ссылок ----------
+// Страницу открывает сервер, а не собеседники: их адреса сайту не видны. Во внутреннюю сеть сервер по чужой ссылке не ходит.
+const BAD_NET = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]]) BAD_NET.addSubnet(a, n);
+const V6_OK = new net.BlockList(); V6_OK.addSubnet('2000::', 3, 'ipv6');
+const V6_BAD = new net.BlockList(); for (const [a, n] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]]) V6_BAD.addSubnet(a, n, 'ipv6');
+function publicIp(ip) {
+  const t = net.isIP(ip);
+  if (t === 4) return ip !== CFG.publicIp && !BAD_NET.check(ip);
+  return t === 6 && V6_OK.check(ip, 'ipv6') && !V6_BAD.check(ip, 'ipv6');
+}
+const LINK_TEST = process.env.ZV_LINK_TEST || ''; // проверка сервера: один разрешённый адрес на этой же машине
+function getPage(url, { max, accept, hops = 3 }) {
+  return new Promise((ok, no) => {
+    let u; try { u = new URL(url); } catch { return no(new Error('url')); }
+    const test = LINK_TEST && u.host === LINK_TEST, host = u.hostname.replace(/^\[|\]$/g, '');
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || (u.port && !test) || (net.isIP(host) && !publicIp(host) && !test)) return no(new Error('адрес'));
+    const lookup = (name, o, cb) => dns.lookup(name, { all: true }, (e, l) => {
+      const good = e ? [] : l.filter((x) => publicIp(x.address));
+      if (!good.length) return cb(e || new Error('внутренний адрес'));
+      if (o.all) cb(null, good); else cb(null, good[0].address, good[0].family);
+    });
+    const req = (u.protocol === 'https:' ? https : http).request(u, { agent: false, ...(test ? {} : { lookup }), headers: { 'user-agent': 'Mozilla/5.0 (compatible; LinkPreview/1.0)', accept, 'accept-language': 'ru,en;q=0.8', 'accept-encoding': 'gzip, deflate, br' } });
+    let done = false;
+    const fin = (f, v) => { if (done) return; done = true; clearTimeout(t); req.destroy(); f(v); };
+    const t = setTimeout(() => fin(no, new Error('время')), 6000);
+    req.on('error', (e) => fin(no, e));
+    req.on('response', (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        let next; try { next = new URL(res.headers.location, u).href; } catch { return fin(no, new Error('переход')); }
+        if (!hops) return fin(no, new Error('переходы'));
+        done = true; clearTimeout(t); req.destroy();
+        return getPage(next, { max, accept, hops: hops - 1 }).then(ok, no);
+      }
+      if (res.statusCode !== 200) return fin(no, new Error('код ' + res.statusCode));
+      const type = String(res.headers['content-type'] || '').toLowerCase(), enc = String(res.headers['content-encoding'] || ''), html = /html/.test(type);
+      if (!html && +res.headers['content-length'] > max) return fin(no, new Error('большой файл'));
+      const src = /gzip|deflate/.test(enc) ? res.pipe(zlib.createUnzip()) : /br/.test(enc) ? res.pipe(zlib.createBrotliDecompress()) : res;
+      const buf = []; let n = 0;
+      const end = () => fin(ok, { url: u.href, type, body: Buffer.concat(buf) });
+      src.on('data', (c) => { buf.push(c); n += c.length; if (n > max) { if (html) end(); else fin(no, new Error('большой файл')); } });
+      src.on('end', end); src.on('error', () => (html && n ? end() : fin(no, new Error('чтение')))); res.on('error', () => fin(no, new Error('чтение')));
+    });
+    req.end();
+  });
+}
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…' };
+const unent = (s) => String(s || '').replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, (all, k) => { if (k[0] !== '#') return ENT[k.toLowerCase()] ?? all; const c = /^#x/i.test(k) ? parseInt(k.slice(2), 16) : +k.slice(1); try { return String.fromCodePoint(c); } catch { return ''; } });
+const oneLine = (s, max) => cleanText(unent(s), 2000).replace(/\s+/g, ' ').trim().slice(0, max);
+function pageMeta({ url, type, body }) {
+  let cs = /charset=["']?([\w-]+)/.exec(type)?.[1] || /<meta[^>]{0,200}charset=["']?([\w-]+)/i.exec(body.subarray(0, 4096).toString('latin1'))?.[1] || 'utf-8', html;
+  try { html = new TextDecoder(cs).decode(body); } catch { html = body.toString('utf8'); }
+  const og = {};
+  for (const [tag] of html.matchAll(/<meta\s[^>]{1,3000}>/gi)) {
+    const a = {}; for (const x of tag.matchAll(/([a-z:-]{2,20})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) a[x[1].toLowerCase()] ??= x[2] ?? x[3] ?? x[4] ?? '';
+    const k = (a.property || a.name || '').toLowerCase(); if (k && a.content && !(k in og)) og[k] = a.content;
+  }
+  const pick = (...k) => k.map((x) => og[x]).find((x) => x && x.trim()) || '';
+  const img = unent(pick('og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src')).trim();
+  let pic = ''; try { if (img) pic = new URL(img, url).href; } catch { /* битая ссылка */ }
+  return { title: oneLine(pick('og:title', 'twitter:title') || /<title[^>]{0,200}>([^<]{1,600})/i.exec(html)?.[1], 140), desc: oneLine(pick('og:description', 'twitter:description', 'description'), 220), site: oneLine(pick('og:site_name'), 40), pic };
+}
+const ytId = (u) => { const h = u.hostname.replace(/^(www|m|music)\./, ''); const v = h === 'youtu.be' ? u.pathname.slice(1) : h === 'youtube.com' ? u.searchParams.get('v') || /^\/(?:shorts|live|embed)\/([\w-]{11})/.exec(u.pathname)?.[1] : ''; return /^[\w-]{11}$/.test(v || '') ? v : ''; };
+async function savePic(url) {
+  const r = await getPage(url, { max: 1500e3, accept: 'image/webp,image/png,image/jpeg,image/gif;q=0.8' });
+  const mime = /^image\/(png|jpeg|webp|gif)/.exec(r.type)?.[0]; if (!mime || r.body.length < 200) return null;
+  const id = newId(), meta = { id, name: 'link.' + mime.slice(6), size: r.body.length, mime, ts: Date.now(), link: true };
+  await fsp.writeFile(path.join(DIR_FILES, id), r.body); await fsp.writeFile(path.join(DIR_FILES, id + '.json'), JSON.stringify(meta));
+  files.set(id, meta); return id;
+}
+const linkCache = new Map(); // адрес → готовая карточка, на час
+let linkBusy = 0;
+async function linkCard(url) {
+  const c = linkCache.get(url);
+  if (c && Date.now() - c.at < 3600e3 && (!c.card?.img || files.has(c.card.img))) { if (c.card?.img) addRef(c.card.img); return c.card; }
+  const u = new URL(url), yt = ytId(u); let m;
+  if (yt) {
+    const j = JSON.parse((await getPage(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + yt)}`, { max: 65536, accept: 'application/json' })).body.toString('utf8'));
+    m = { title: oneLine(j.title, 140), desc: oneLine(j.author_name, 80), site: 'YouTube', pic: `https://i.ytimg.com/vi/${yt}/hq720.jpg` };
+  } else {
+    const r = await getPage(url, { max: 600e3, accept: 'text/html,application/xhtml+xml' });
+    if (!/html/.test(r.type)) throw new Error('не страница');
+    m = pageMeta(r);
+  }
+  let card = null;
+  if (m.title) {
+    const img = m.pic ? await savePic(m.pic).catch(() => (yt ? savePic(`https://i.ytimg.com/vi/${yt}/mqdefault.jpg`).catch(() => null) : null)) : null;
+    card = { url, title: m.title, desc: m.desc && m.desc !== m.title ? m.desc : '', site: m.site || u.hostname.replace(/^www\./, ''), ...(img ? { img } : {}), ...(yt ? { yt } : {}) };
+  }
+  linkCache.set(url, { at: Date.now(), card }); if (linkCache.size > 300) linkCache.delete(linkCache.keys().next().value);
+  return card;
+}
+/** Карточка для первой ссылки сообщения: само сообщение уходит сразу, карточка догоняет. */
+function linkLater(user, room, msg) {
+  if (!SET.links || linkBusy >= 4) return;
+  const url = /(?:^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/.exec(msg.text.replace(/```[\s\S]*?```|`[^`\n]*`|\|\|[\s\S]*?\|\|/g, ' '))?.[1];
+  if (!url || url.length > 1000 || /ZVP?1\./.test(url)) return; // приглашения никуда не отправляем
+  const now = Date.now(); user.linkAt = (user.linkAt || []).filter((t) => now - t < 60e3); if (user.linkAt.length >= 15) return; user.linkAt.push(now);
+  linkBusy++;
+  linkCard(url).then((card) => {
+    if (!card || !hist(room.id).includes(msg) || !msg.text.includes(url)) { if (card?.img) releaseFile(card.img); return; }
+    msg.link = card; markDirty(room.id);
+    broadcastRoom(room.id, { t: 'link', room: room.id, id: msg.id, link: card });
+  }).catch(() => {}).finally(() => { linkBusy--; });
+}
+
+// ---------- «Собрать в игру» ----------
+const GATHER_LATE = 15 * 60e3, GATHER_LIFE = 3 * 3600e3;
+const gathersFor = (u) => SET.gathers.filter((g) => canAccess(u, roomById(g.room))).map((g) => ({ ...g, ans: Object.fromEntries(Object.entries(g.ans).map(([id, a]) => [id, { ...a, name: knownName(id)?.name || '?' }])) }));
+function pushGathers(extra = {}) { saveSet(); for (const u of users.values()) send(u.ws, { t: 'gathers', list: gathersFor(u), ...extra }); }
+const gatherN = (g) => Object.values(g.ans).filter((a) => a.s === 'go' || a.s === 'late').length;
+function gatherCheck(g) {
+  if (g.done || gatherN(g) < g.need) return {};
+  g.done = Date.now(); return { ready: g.id };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const g of SET.gathers) for (const [id, a] of Object.entries(g.ans)) {
+    if (a.s !== 'late' || a.p || now < a.ts + GATHER_LATE) continue;
+    a.p = 1; const u = users.get(id); if (u && u.voice !== g.room) send(u.ws, { t: 'gather_ping', id: g.id });
+  }
+  const keep = SET.gathers.filter((g) => rooms.some((r) => r.id === g.room) && now < (g.done ? g.done + 3600e3 : g.ts + GATHER_LIFE));
+  if (keep.length !== SET.gathers.length) { SET.gathers = keep; pushGathers(); }
+}, 10e3).unref();
+
+// ---------- временные комнаты: исчезают, когда все вышли ----------
+const TMP_WAIT = +(process.env.ZV_TMP_WAIT || 60e3), TMP_NEW = 10 * 60e3; // минута — чтобы пережить обрыв связи; в новую есть 10 минут зайти
+function newRoom(user, name, { pass = '', cat = '', tmp = false } = {}) {
+  const room = { id: newId(), name, by: user.id, ...(tmp ? { tmp: 1, at: Date.now() } : {}) };
+  if (cat) room.cat = cat;
+  setRoomPass(room, pass);
+  rooms.push(room); saveRooms();
+  user.unlocked.add(room.id);
+  return room;
+}
+function dropRoom(r) {
+  rooms = rooms.filter((x) => x !== r); saveRooms();
+  if (r.bg?.f) picKeep(r.bg.f, false);
+  for (const msg of hist(r.id)) { for (const f of msg.files || []) removeFile(f.id); if (msg.link?.img) releaseFile(msg.link.img); }
+  history.delete(r.id); dirty.delete(r.id);
+  fs.rm(path.join(DIR_HIST, r.id + '.json'), { force: true }, () => {});
+  if (SET.gathers.some((g) => g.room === r.id)) { SET.gathers = SET.gathers.filter((g) => g.room !== r.id); pushGathers(); }
+}
+setInterval(() => {
+  const now = Date.now(); let ch = false;
+  for (const r of rooms.filter((x) => x.tmp)) {
+    if (inCallOf(r.id).length) { r.used = 1; r.free = 0; continue; }
+    if (SET.gathers.some((g) => g.room === r.id && !g.done)) { r.free = 0; continue; } // сюда ещё собираются
+    r.free = r.free || now;
+    if (now - r.free >= (r.used ? TMP_WAIT : TMP_NEW) && rooms.length > 1) { dropRoom(r); ch = true; log('временная комната закрыта'); }
+  }
+  if (ch) broadcastRooms();
+}, Math.min(10e3, TMP_WAIT)).unref();
+
+// ---------- повторяющиеся события ----------
+const REP = new Set(['d', 'w', '2w', 'm']);
+const cleanTz = (z) => { try { new Intl.DateTimeFormat('en', { timeZone: z }); return typeof z === 'string' && z.length < 50 ? z : ''; } catch { return ''; } };
+// сдвиг пояса в этот момент: «каждую пятницу в 21:00» остаётся в 21:00 и после перевода часов
+function tzOff(ts, tz) {
+  if (!tz) return 0;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ts).map((x) => [x.type, +x.value]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ts / 1000) * 1000;
+}
+function nextTs(e) {
+  const wall = new Date(e.ts + tzOff(e.ts, e.tz));
+  if (e.rep === 'm') { const d = e.day || wall.getUTCDate(), y = wall.getUTCFullYear(), m = wall.getUTCMonth() + 1; wall.setUTCDate(1); wall.setUTCMonth(m); wall.setUTCDate(Math.min(d, new Date(Date.UTC(y, m + 1, 0)).getUTCDate())); }
+  else wall.setUTCDate(wall.getUTCDate() + { d: 1, w: 7, '2w': 14 }[e.rep]);
+  const guess = wall.getTime() - tzOff(e.ts, e.tz);
+  return wall.getTime() - tzOff(guess, e.tz);
+}
+// номер у следующего раза новый: приложения помнят, о каких событиях уже напомнили
+function moveOn(e, now = Date.now()) { do e.ts = nextTs(e); while (e.ts <= now); e.id = newId(); delete e.n1; delete e.n2; e.going = []; }
+
 // события: напоминание за 15 минут и в момент начала
 const eventsPayload = () => SET.events.map(({ n1, n2, ...e }) => e);
 setInterval(() => {
@@ -490,8 +689,9 @@ setInterval(() => {
     if (!e.n1 && now >= e.ts - 15 * 60e3 && now < e.ts) { e.n1 = 1; ch = true; broadcast({ t: 'event_alert', ev: e, soon: true }); }
     if (!e.n2 && now >= e.ts) { e.n2 = 1; e.n1 = 1; ch = true; broadcast({ t: 'event_alert', ev: e, soon: false }); }
   }
-  const keep = SET.events.filter((e) => now < e.ts + 6 * 3600e3);
-  if (keep.length !== SET.events.length) { SET.events = keep; ch = true; broadcast({ t: 'events', events: eventsPayload() }); }
+  const keep = SET.events.filter((e) => e.rep || now < e.ts + 6 * 3600e3), again = keep.filter((e) => e.rep && now > e.ts + 3 * 3600e3);
+  for (const e of again) moveOn(e, now);
+  if (again.length || keep.length !== SET.events.length) { SET.events = keep.sort((a, b) => a.ts - b.ts); ch = true; broadcast({ t: 'events', events: eventsPayload() }); }
   if (ch) saveSet();
 }, 20e3).unref();
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
@@ -529,7 +729,7 @@ const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
   const bans = SET.roomBans[r.id] || [];
-  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, last: h.length ? h.slice(-4).map(brief) : undefined, pics: picsOf(h),
+  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, at: lastAt(h, u.id) || undefined, tmp: r.tmp || undefined, last: h.length ? h.slice(-4).map(brief) : undefined, pics: picsOf(h),
     banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
@@ -540,7 +740,7 @@ function broadcastRoom(roomId, obj, except) {
 
 function leaveVoice(user) {
   const was = user.voice;
-  user.voice = null; user.voiceConn = null; user.screen = false; user.cam = false; user.rec = false; user.smuted = false;
+  user.voice = null; user.voiceConn = null; user.screen = false; user.cam = false; user.rec = false; user.smuted = false; user.mom = false;
   if (was && !inCallOf(was).length) watches.delete(was);
   else if (was && watches.get(was)?.kind === 'local' && watches.get(was).host === user.id) {
     watches.delete(was); toVoice(was, { t: 'wt', room: was, w: null, by: user.name, act: 'stop' });
@@ -637,6 +837,7 @@ function handle(user, m, conn) {
       user.screen = !!m.screen;
       user.cam = !!m.cam;
       user.pc = !!m.pc;
+      user.mom = !!m.mom; // помнит последнюю минуту разговора — это видно всем
       if (!!m.rec !== !!user.rec && user.voice) { user.rec = !!m.rec; toVoice(user.voice, { t: 'rec', from: pub(user), on: user.rec }, user); }
       return broadcastPresence();
     }
@@ -679,6 +880,7 @@ function handle(user, m, conn) {
       const msg = { id: newId(), room: room.id, ts: Date.now(), author: { id: user.id, name: user.name, color: user.color }, text, files: fl };
       if (fwd) { msg.fwd = { name: cleanName(fwd.name), color: cleanColor(fwd.color) }; if (src.voice) msg.voice = src.voice; }
       if (poll) msg.poll = poll;
+      const at = mentions(text, room); if (at) msg.at = at;
       // ответ: снимок исходного сообщения из этой же переписки
       if (typeof m.reply === 'string') {
         const o = hist(room.id).find((x) => x.id === m.reply);
@@ -693,6 +895,8 @@ function handle(user, m, conn) {
         const dur = Math.max(0, Math.min(3600, Number(m.voice.dur) || 0));
         const wave = (Array.isArray(m.voice.wave) ? m.voice.wave : []).slice(0, 64).map((x) => Math.max(0, Math.min(31, Math.round(Number(x) || 0))));
         msg.voice = { dur: Math.round(dur * 10) / 10, wave };
+        // «Сохранить момент»: кусок разговора, подписываем, кто в нём был
+        if (m.voice.mom && user.voice === room.id) msg.voice.mom = inCallOf(room.id).map((u) => u.name).slice(0, 12);
       }
       hist(room.id).push(msg); markDirty(room.id);
       if (room.dm) {
@@ -704,7 +908,8 @@ function handle(user, m, conn) {
         dmTouch(room.id, user);
         for (const id of room.dm) { const u = users.get(id); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) }); }
       }
-      return broadcastRoom(room.id, { t: 'msg', m: msg, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
+      broadcastRoom(room.id, { t: 'msg', m: msg, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
+      return text.includes('://') ? linkLater(user, room, msg) : undefined;
     }
     case 'history': {
       if (!canAccess(user, roomById(m.room))) return send(conn.ws, { t: 'history', room: m.room, msgs: [], more: false, denied: true });
@@ -721,7 +926,10 @@ function handle(user, m, conn) {
       const text = cleanText(m.text, 4000).trim();
       if (!text && !(msg.files || []).length) return;
       msg.text = text; msg.edited = Date.now(); markDirty(m.room);
-      return broadcastRoom(m.room, { t: 'edit', room: m.room, id: msg.id, text, edited: msg.edited });
+      const at = mentions(text, roomById(m.room)); if (at) msg.at = at; else delete msg.at;
+      if (msg.link && !text.includes(msg.link.url)) { if (msg.link.img) releaseFile(msg.link.img); delete msg.link; }
+      broadcastRoom(m.room, { t: 'edit', room: m.room, id: msg.id, text, edited: msg.edited, at: msg.at, link: msg.link || null });
+      return text.includes('://') && !msg.link ? linkLater(user, roomById(m.room), msg) : undefined;
     }
     case 'del': {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
@@ -730,6 +938,7 @@ function handle(user, m, conn) {
       if (i < 0 || (h[i].author.id !== user.id && !roomById(m.room).dm && !can(user, 'msg_del'))) return;
       const [msg] = h.splice(i, 1); markDirty(m.room);
       for (const f of msg.files || []) releaseFile(f.id);
+      if (msg.link?.img) releaseFile(msg.link.img);
       return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
     }
     case 'typing': {
@@ -801,7 +1010,8 @@ function handle(user, m, conn) {
       if (!title || ts < Date.now() - 60e3 || ts > Date.now() + 366 * 864e5) return send(user.ws, { t: 'notice', text: 'Укажите название и время в будущем' });
       if (SET.events.length >= 50) return send(user.ws, { t: 'notice', text: 'Слишком много событий — удалите прошедшие' });
       const room = rooms.find((r) => r.id === m.room) ? m.room : null;
-      SET.events.push({ id: newId(), title, ts, room, desc: cleanText(m.desc, 300).trim(), by: { id: user.id, name: user.name }, going: [user.id] });
+      const rep = REP.has(m.rep) ? m.rep : null, tz = rep ? cleanTz(m.tz) : '';
+      SET.events.push({ id: newId(), title, ts, room, desc: cleanText(m.desc, 300).trim(), by: { id: user.id, name: user.name }, going: [user.id], ...(rep ? { rep, ...(tz ? { tz } : {}), ...(rep === 'm' ? { day: new Date(ts + tzOff(ts, tz)).getUTCDate() } : {}) } : {}) });
       SET.events.sort((a, b) => a.ts - b.ts); saveSet();
       ev('event', `${user.name}: ${title}`);
       return broadcast({ t: 'events', events: eventsPayload(), created: true, by: user.id });
@@ -811,6 +1021,40 @@ function handle(user, m, conn) {
       if (!e || (e.by.id !== user.id && !can(user, 'events') && hasOwner())) return;
       SET.events = SET.events.filter((x) => x !== e); saveSet();
       return broadcast({ t: 'events', events: eventsPayload() });
+    }
+    case 'event_skip': {
+      // повторяющееся событие: в этот раз не собираемся, следующий — по расписанию
+      const e = SET.events.find((x) => x.id === m.id);
+      if (!e || !e.rep || (e.by.id !== user.id && !can(user, 'events') && hasOwner())) return;
+      moveOn(e, Math.max(Date.now(), e.ts)); SET.events.sort((a, b) => a.ts - b.ts); saveSet();
+      return broadcast({ t: 'events', events: eventsPayload() });
+    }
+    case 'gather_new': {
+      const game = cleanText(m.game, 60).replace(/\s+/g, ' ').trim(), need = Math.max(2, Math.min(20, Math.round(+m.need) || 0));
+      if (!game) return send(user.ws, { t: 'notice', text: 'Напишите, во что играем' });
+      let r = m.room === 'tmp' ? null : rooms.find((x) => x.id === m.room && canAccess(user, x));
+      if (!r) {
+        if (m.room !== 'tmp' || (!SET.membersRooms && hasOwner() && !can(user, 'rooms')) || rooms.length >= CFG.maxRooms) return send(user.ws, { t: 'notice', text: 'Выберите комнату, где собираетесь' });
+        r = newRoom(user, game.slice(0, 40), { tmp: true }); broadcastRooms();
+      }
+      SET.gathers = SET.gathers.filter((g) => g.by.id !== user.id); // новый сбор заменяет прежний
+      if (SET.gathers.length >= 10) return send(user.ws, { t: 'notice', text: 'Сборов уже слишком много' });
+      const g = { id: newId(), game, need, room: r.id, note: cleanText(m.note, 120).replace(/\s+/g, ' ').trim() || undefined, by: { id: user.id, name: user.name, color: user.color }, ts: Date.now(), ans: { [user.id]: { s: 'go', ts: Date.now() } } };
+      SET.gathers.push(g); ev('gather', `${user.name}: ${game}`);
+      return pushGathers({ created: g.id });
+    }
+    case 'gather_ans': {
+      const g = SET.gathers.find((x) => x.id === m.id);
+      if (!g || !canAccess(user, roomById(g.room)) || !['go', 'late', 'no'].includes(m.s)) return;
+      if (g.ans[user.id]?.s === m.s) return;
+      g.ans[user.id] = { s: m.s, ts: Date.now() };
+      return pushGathers({ who: { id: user.id, name: user.name, s: m.s, g: g.id }, ...gatherCheck(g) });
+    }
+    case 'gather_end': {
+      const g = SET.gathers.find((x) => x.id === m.id);
+      if (!g || (g.by.id !== user.id && !can(user, 'events'))) return;
+      SET.gathers = SET.gathers.filter((x) => x !== g);
+      return pushGathers();
     }
     case 'event_go': {
       const e = SET.events.find((x) => x.id === m.id);
@@ -940,13 +1184,9 @@ function handle(user, m, conn) {
       if (!name) return;
       const pass = cleanPass(m.pass);
       if (pass && pass.length < 4) return send(user.ws, { t: 'notice', text: 'Пароль комнаты — минимум 4 символа' });
-      const room = { id: newId(), name, by: user.id };
-      const cat = cleanText(m.cat, 40).trim(); if (cat) room.cat = cat;
-      setRoomPass(room, pass);
-      rooms.push(room); saveRooms();
-      user.unlocked.add(room.id);
+      const room = newRoom(user, name, { pass, cat: cleanText(m.cat, 40).trim(), tmp: !!m.tmp });
       broadcastRooms();
-      return send(user.ws, { t: 'room_created', id: room.id, nonce: m.nonce });
+      return send(user.ws, { t: 'room_created', id: room.id, nonce: m.nonce, tmp: room.tmp });
     }
     case 'room_update': {
       const r = roomById(m.id);
@@ -954,6 +1194,7 @@ function handle(user, m, conn) {
       if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Менять комнату могут её создатель и модераторы' });
       const name = cleanText(m.name ?? r.name, 40).trim();
       if (name) r.name = name;
+      if (r.tmp && m.tmp === false) { delete r.tmp; delete r.free; delete r.used; delete r.at; } // временная стала обычной
       if ('topic' in m) r.topic = cleanText(m.topic, 200).trim();
       if ('cat' in m) { const c = cleanText(m.cat, 40).trim(); if (c) r.cat = c; else delete r.cat; }
       if ('icon' in m) { const i = cleanIcon(m.icon); if (i) r.icon = i; else delete r.icon; }
@@ -983,11 +1224,7 @@ function handle(user, m, conn) {
       if (!canAccess(user, r) || r.dm || rooms.length <= 1) return;
       if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Удалить комнату могут её создатель и модераторы' });
       if ([...users.values()].some((u) => u.voice === r.id)) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор, удалить нельзя' });
-      rooms = rooms.filter((x) => x !== r); saveRooms();
-      if (r.bg?.f) picKeep(r.bg.f, false);
-      for (const msg of hist(r.id)) for (const f of msg.files || []) removeFile(f.id);
-      history.delete(r.id); dirty.delete(r.id);
-      fs.rm(path.join(DIR_HIST, r.id + '.json'), { force: true }, () => {});
+      dropRoom(r);
       return broadcastRooms();
     }
     case 'dm_bg': {
@@ -1020,6 +1257,7 @@ function handle(user, m, conn) {
       if (m.maxFileMB !== undefined) { SET.maxFileMB = Math.max(1, Math.min(4000, Math.round(+m.maxFileMB) || 500)); CFG.maxFile = SET.maxFileMB * 1048576; }
       if (m.fileDays !== undefined) { SET.fileDays = Math.max(1, Math.min(3650, Math.round(+m.fileDays) || 30)); CFG.fileDays = SET.fileDays; }
       if (m.membersRooms !== undefined) SET.membersRooms = !!m.membersRooms;
+      if (m.links !== undefined) SET.links = !!m.links;
       if (['all', 'mod', 'admin'].includes(m.invitePerm)) SET.invitePerm = m.invitePerm;
       if (HAS_TURN && ['direct', 'relay'].includes(m.route) && m.route !== SET.route) { SET.route = m.route; ev('route', `${user.name} → ${m.route === 'relay' ? 'через сервер' : 'напрямую'}`); }
       saveSet();
@@ -1394,7 +1632,7 @@ async function adminSend(user) {
   send(user.ws, {
     t: 'admin', you: SET.roles[user.id] || null, perms: SET.roles[user.id] === 'owner' ? PERMS : permsOf(SET.roles[user.id]), version: VERSION, latest: await latestVersion(), autoUpdate: SET.autoUpdate,
     ownerPass: !!SET.ownerPass,
-    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' },
+    settings: { name: SET.name, color: SET.color, maxFileMB: Math.round(CFG.maxFile / 1048576), fileDays: CFG.fileDays, membersRooms: SET.membersRooms, links: SET.links, invitePerm: SET.invitePerm, turn: HAS_TURN, route: HAS_TURN ? SET.route : 'direct' },
     invites: can(user, 'settings') ? (cleanInvites(), Object.entries(SET.invites).map(([code, v]) => ({ id: sha(code).slice(0, 10), by: SET.names[v.by]?.name || '?', room: v.room ? (roomById(v.room)?.name || '') : '', uses: v.uses, max: v.max, exp: v.exp, ts: v.ts }))) : [],
     members, bans: can(user, 'ban') ? Object.entries(SET.bans).map(([id, b]) => ({ id, name: b.name, ts: b.ts, by: b.by })) : [],
     log: events.slice(-200).reverse().map((e) => (seeIp ? e : { ...e, ip: '' })),
@@ -1466,7 +1704,7 @@ wss.on('connection', (ws, req) => {
       for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(), talk: talks(),
-        members: members(), events: eventsPayload(), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
+        members: members(), events: eventsPayload(), gathers: gathersFor(user), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
         server: serverInfo(), role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 },
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });

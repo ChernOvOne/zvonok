@@ -585,6 +585,89 @@ function client(id, name, p = pass, extra = {}) {
     check(pt.talk.games >= 0 && pt.talk.games < 3, 'разговор начался — время идёт с нуля');
     q3.ws.close();
   }
+  // ---------- 0.13: упоминания, карточки ссылок, сборы в игру, повторы событий, временные комнаты ----------
+  {
+    const ja = await client('newsAAAAAA', 'Кот', iu.k, { secret: 'secret-news-1111111111' }); await ja.wait((m) => m.t === 'welcome');
+    const jb = await client('newsBBBBBB', 'Кот Базилио', iu.k, { secret: 'secret-news-2222222222' }); await jb.wait((m) => m.t === 'welcome');
+    const say = async (c, text, room = 'general') => { c.send({ t: 'msg', room, text }); return (await ja.wait((m) => m.t === 'msg' && m.m.text === text.trim())).m; };
+    let m1 = await say(own, 'Привет, @кот базилио! пиши на a@Кот.ru');
+    check(JSON.stringify(m1.at) === JSON.stringify([{ id: 'newsBBBBBB', n: 'кот базилио' }]), 'упоминание: длинный ник, почта не считается');
+    m1 = await say(own, '@все собираемся, @Котик мимо');
+    check(m1.at?.length === 1 && m1.at[0].id === '*', '@все — упоминание для всех, похожее слово — нет');
+    own.send({ t: 'edit', room: 'general', id: m1.id, text: 'теперь @Кот' });
+    check((await ja.wait((m) => m.t === 'edit' && m.id === m1.id)).at?.[0]?.id === 'newsAAAAAA', 'после правки упоминания пересчитаны');
+    ja.ws.close(); await ja.closed;
+    const jc = await client('newsAAAAAA', 'Кот', iu.k, { secret: 'secret-news-1111111111' }); const wj = await jc.wait((m) => m.t === 'welcome');
+    check(wj.rooms.find((r) => r.id === 'general').at === m1.ts && Array.isArray(wj.gathers), 'был не в сети — видно, что упоминали');
+
+    // сборы
+    own.send({ t: 'gather_new', game: 'Arena Breakout', need: 3, room: 'games' });
+    let g = (await jc.wait((m) => m.t === 'gathers' && m.created)).list[0];
+    check(g.game === 'Arena Breakout' && g.need === 3 && g.ans.ownerOOOOO.s === 'go', 'сбор виден всем, тот, кто зовёт, уже идёт');
+    jc.send({ t: 'gather_ans', id: g.id, s: 'late' });
+    check(!(await own.wait((m) => m.t === 'gathers' && m.who?.id === 'newsAAAAAA')).ready, 'двое из трёх — ещё ждём');
+    jb.send({ t: 'gather_ans', id: g.id, s: 'no' }); await own.wait((m) => m.t === 'gathers' && m.who?.s === 'no');
+    jb.send({ t: 'gather_ans', id: g.id, s: 'go' });
+    check((await jc.wait((m) => m.t === 'gathers' && m.ready)).ready === g.id, 'передумал и пошёл — собрались');
+    jb.send({ t: 'gather_end', id: g.id }); own.send({ t: 'gather_end', id: g.id });
+    check((await jc.wait((m) => m.t === 'gathers' && !m.list.length)).list.length === 0, 'закончить сбор может тот, кто зовёт');
+
+    // временная комната
+    own.send({ t: 'gather_new', game: 'Rust', need: 5, room: 'tmp' });
+    g = (await jc.wait((m) => m.t === 'gathers' && m.created)).list[0];
+    const tr = (await jc.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.tmp))).rooms.find((r) => r.tmp);
+    check(tr.name === 'Rust' && tr.id === g.room, 'сбор сам создал временную комнату');
+    own.send({ t: 'gather_end', id: g.id });
+    own.send({ t: 'room_create', name: 'На вечер', tmp: true, nonce: 'tt' });
+    const tc = await own.wait((m) => m.t === 'room_created' && m.nonce === 'tt');
+    jc.send({ t: 'join_voice', room: tc.id }); await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.voice === tc.id));
+    if (process.env.ZV_TMP_WAIT) {
+      await new Promise((r) => setTimeout(r, +process.env.ZV_TMP_WAIT + 800));
+      jc.send({ t: 'leave_voice' });
+      check(!!(await own.wait((m) => m.t === 'rooms' && !m.rooms.some((r) => r.id === tc.id), 8000)), 'все вышли — временная комната исчезла');
+    }
+
+    // повторы
+    const ts = Date.UTC(2027, 2, 26, 20, 0); // пятница перед переводом часов в Германии
+    own.send({ t: 'event_create', title: 'Каждую пятницу', ts, rep: 'w', tz: 'Europe/Berlin' });
+    let e = (await jc.wait((m) => m.t === 'events' && m.created)).events.find((x) => x.rep);
+    check(e.rep === 'w' && e.tz === 'Europe/Berlin', 'повторяющееся событие создано');
+    jc.send({ t: 'event_skip', id: e.id }); own.send({ t: 'event_skip', id: e.id });
+    const e2 = (await jc.wait((m) => m.t === 'events' && !m.created)).events.find((x) => x.rep);
+    check(e2.ts === ts + 7 * 864e5 - 3600e3 && e2.id !== e.id && !e2.going.length, 'пропустили раз — следующее через неделю в то же время по часам');
+    own.send({ t: 'event_del', id: e2.id }); await jc.wait((m) => m.t === 'events' && !m.events.some((x) => x.rep));
+    own.send({ t: 'event_create', title: 'Раз в месяц', ts: Date.UTC(2027, 0, 31, 12), rep: 'm' });
+    e = (await jc.wait((m) => m.t === 'events' && m.created)).events.find((x) => x.rep);
+    own.send({ t: 'event_skip', id: e.id }); e = (await jc.wait((m) => m.t === 'events' && !m.created)).events.find((x) => x.rep);
+    const feb = e.ts; own.send({ t: 'event_skip', id: e.id }); e = (await jc.wait((m) => m.t === 'events' && !m.created)).events.find((x) => x.rep);
+    check(feb === Date.UTC(2027, 1, 28, 12) && e.ts === Date.UTC(2027, 2, 31, 12), 'раз в месяц: 31 января → 28 февраля → 31 марта');
+    own.send({ t: 'event_del', id: e.id });
+
+    // карточки ссылок
+    const lt = process.env.ZV_LINK_TEST;
+    if (lt) {
+      const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(400, 7)]);
+      const site = require('http').createServer((q, r) => {
+        if (q.url === '/p.png') { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(png); }
+        if (q.url === '/go') { r.writeHead(302, { location: '/page' }); return r.end(); }
+        if (q.url === '/in') { r.writeHead(302, { location: 'http://127.0.0.1:1/' }); return r.end(); }
+        r.writeHead(200, { 'content-type': 'text/html; charset=windows-1251', 'content-encoding': 'gzip' });
+        r.end(require('zlib').gzipSync(Buffer.concat([Buffer.from('<html><head><meta property="og:title" content="'), Buffer.from([0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]), Buffer.from(' &amp; &lt;b&gt;"><meta content="Desc" name="description"><meta property="og:image" content="/p.png">')])));
+      }).listen(+lt.split(':')[1], '127.0.0.1');
+      await new Promise((r) => (site.listening ? r() : site.once('listening', r)));
+      own.send({ t: 'msg', room: 'general', text: `смотри http://${lt}/go` });
+      const lk = await jc.wait((m) => m.t === 'link', 8000);
+      check(lk.link.title === 'Привет & <b>' && lk.link.desc === 'Desc' && !!lk.link.img, 'карточка ссылки: заголовок в чужой кодировке, описание, картинка');
+      const pic = await fetch(`${base}/f/${lk.link.img}?k=${wj.filesKey}`);
+      check(pic.status === 200 && pic.headers.get('content-type') === 'image/png', 'картинка карточки лежит на своём сервере');
+      own.send({ t: 'edit', room: 'general', id: lk.id, text: 'без ссылки' });
+      check((await jc.wait((m) => m.t === 'edit' && m.id === lk.id)).link === null && (await fetch(`${base}/f/${lk.link.img}?k=${wj.filesKey}`)).status === 404, 'ссылку убрали — карточка и картинка удалены');
+      for (const x of [`http://${lt}/in`, 'http://127.0.0.1:22/', 'http://192.168.0.1/', 'http://[::1]/', 'http://localhost/', 'http://2130706433/']) own.send({ t: 'msg', room: 'general', text: x });
+      check(await jc.wait((m) => m.t === 'link', 2500).then(() => false, () => true), 'во внутреннюю сеть сервер по ссылкам не ходит');
+      site.close();
+    }
+    jc.ws.close(); jb.ws.close();
+  }
   // участники не в сети видны, им можно написать
   guest.ws.close();
   const mm = await own.wait((m) => m.t === 'members' && m.members.some((x) => x.id === 'guestGGGGG'));

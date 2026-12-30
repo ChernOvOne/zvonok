@@ -224,10 +224,10 @@ export function createView(A) {
   }
   // собеседники строкой: сколько бы их ни было, видно всех
   function strip(n, id) {
-    const jb = G.here || !(G.nar || S.voiceRoom) || !G.ok ? '' : btn('join:' + id, S.voiceRoom ? 'Перейти сюда' : 'Зайти', 'go jn', 'phone');
+    const jb = G.here || G.nar || !S.voiceRoom || !G.ok ? '' : btn('join:' + id, S.voiceRoom ? 'Перейти сюда' : 'Зайти', 'go jn', 'phone');
     if (!G.nar) { const free = G.cw - 40 - (jb ? 130 : 0), sm = n.length * 150 > free, m = Math.max(1, Math.floor(free / 124)) * 2, a = sm && n.length > m ? n.slice(0, m - 1) : n; return `<div class="strip${sm ? ' sm' : ''}">${a.map(chip).join('')}${a.length < n.length ? `<button type="button" class="chip" data-a="panel">Ещё ${n.length - a.length}</button>` : ''}${jb}</div>`; }
     const w = G.w - 24, lo = G.h < 520, l = n.length, m = lo ? Math.floor(w / 42) : 21, a = l > m ? n.slice(0, m - 1) : n, q = a.length + (l > m ? 1 : 0), c = lo ? q : q <= 5 ? q : q <= 14 ? Math.ceil(q / 2) : 7, cw = Math.min(92, (w - 6 * (c - 1)) / c), f = lo ? 32 : Math.min(56, cw - 10);
-    return `<div class="strip gr${lo ? ' lo' : ''}" style="--c:${c};--cc:${(cw / 16).toFixed(3)}rem;--fs:${(f / 16).toFixed(3)}rem">${a.map(chip).join('')}${l > m ? `<span class="chip" data-nt>+${l - m + 1}</span>` : ''}</div>${jb}`;
+    return `<div class="strip gr${lo ? ' lo' : ''}" style="--c:${c};--cc:${(cw / 16).toFixed(3)}rem;--fs:${(f / 16).toFixed(3)}rem">${a.map(chip).join('')}${l > m ? `<span class="chip" data-nt>+${l - m + 1}</span>` : ''}</div>`;
   }
   function stage() {
     const t = $('#talk'), st = $('#stage'), r = G.p, id = G.id, n = G.n, show = !!r && G.ok && (n.length > 0 || G.tall);
@@ -274,8 +274,9 @@ export function createView(A) {
   // ---------- шапка разговора ----------
   function hdBtns(few) {
     const r = G.p; if (!r) return ''; const id = r.id, here = G.here, dm = r.dm, off = dm && !r.online && !G.n.length, j = S.joining;
-    const call = !dm || here || j ? '' : r.group ? btn('join:' + id, G.n.length ? 'Присоединиться' : 'Позвонить всем', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Никого нет в сети"' : ''}`) : btn('join:' + id, 'Позвонить', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Собеседник не в сети"' : ''}`);
-    const vid = !call || (few && G.isle) ? '' : btn('joinv:' + id, 'Видео', 'cl', 'video', `id="h-vcall"${off ? ' disabled' : ''}`);
+    // на телефоне нижней полосы вне разговора нет, поэтому войти в комнату можно прямо из шапки, даже если в ней пусто
+    const call = here || j ? '' : !dm ? (!G.nar || !G.ok ? '' : G.isle ? ib('join:' + id, 'phone', 'Зайти', 'gi', 'id="h-call"') : btn('join:' + id, 'Зайти', 'go cl', 'phone', 'id="h-call"')) : r.group ? btn('join:' + id, G.n.length ? 'Присоединиться' : 'Позвонить всем', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Никого нет в сети"' : ''}`) : btn('join:' + id, 'Позвонить', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Собеседник не в сети"' : ''}`);
+    const vid = !call || !dm || (few && G.isle) ? '' : btn('joinv:' + id, 'Видео', 'cl', 'video', `id="h-vcall"${off ? ' disabled' : ''}`);
     const lk = !dm && !G.ok ? btn('open:' + id, G.nar ? 'Пароль' : 'Ввести пароль', 'pri', 'unlock', 'id="h-unlock"') : '';
     return `${call}${vid}${lk}${G.nar && here && !G.isle && !G.one && !G.mode ? ib('grow', 'grid', G.big ? 'Собеседники одной строкой' : 'Собеседники крупно', '', `aria-pressed="${G.big}"`) : ''}${G.isle && G.side && !S.stageBig ? ib('nochat', 'chat', G.solo ? 'Показать чат' : 'Убрать чат', '', `aria-pressed="${!G.solo}"`) : G.n.length && !G.nar && !G.isle && !S.stageBig && G.cw >= 820 && (here || G.people) ? ib('split', 'side', G.side ? 'Чат под разговором' : 'Чат сбоку от разговора', '', `aria-pressed="${G.side}"`) : ''}${here && G.big ? ib('big', S.stageBig ? 'mini' : 'max', S.stageBig ? 'Показать чат' : 'Развернуть на всё окно', '', `aria-pressed="${!!S.stageBig}"`) : ''}${!G.ok || few || G.nar ? '' : ib('search', 'search', 'Поиск по сообщениям')}${G.one && !G.nar && !few ? ib('fav', 'star', A.isFav(r.with.id) ? 'Убрать из избранного' : 'В избранное — будет сверху в списке людей', A.isFav(r.with.id) ? 'fav on' : 'fav') : ''}${few && G.isle ? '' : ib('panel', G.one && !G.nar ? 'pic' : 'users', G.one && !G.nar ? 'Сведения о человеке' : 'Кто в сети', '', `aria-pressed="${G.panel}"`)}${ib('pop:room', 'more', 'Ещё', '', 'id="h-more"')}`;
   }
