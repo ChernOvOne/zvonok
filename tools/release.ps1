@@ -47,7 +47,8 @@ if ($LASTEXITCODE) { throw 'Не удалось создать релиз на G
 if (-not $NoServer) {
   ssh -o BatchMode=yes $Server 'mkdir -p /tmp/zv-upd && rm -f /tmp/zv-upd/*'
   scp -q -o BatchMode=yes @files 'dist\android.json' "${Server}:/tmp/zv-upd/"
-  ssh -o BatchMode=yes $Server @'
+  if ($LASTEXITCODE) { throw 'Файлы не загрузились на сервер' }
+  $put = @'
 set -e
 D=/var/lib/zvonok/update
 mkdir -p $D
@@ -57,5 +58,8 @@ cd $D && ls -t Rumpus-Setup-*.exe Zvonok-Setup-*.exe 2>/dev/null | tail -n +3 | 
 ls -t Rumpus-*.apk Zvonok-*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
 ls -la $D | tail -n +2
 '@
+  # git на Windows может выдать файл с CRLF, а bash на сервере понимает только LF
+  ssh -o BatchMode=yes $Server ($put -replace "`r", '')
+  if ($LASTEXITCODE) { throw 'На GitHub релиз есть, а на сервер файлы не разложились: /tmp/zv-upd' }
 }
 Write-Host "Готово: https://github.com/ChernOvOne/zvonok/releases/tag/$tag" -ForegroundColor Green
