@@ -1243,7 +1243,22 @@
   "В «{0}» нет картинок": "There are no images in “{0}”",
   "Новый пак": "New pack",
   "Пак «{0}» добавлен": "Pack “{0}” added",
-  "Стикер теперь в паке «{0}»": "The sticker is now in pack “{0}”"
+  "Стикер теперь в паке «{0}»": "The sticker is now in pack “{0}”",
+  ": говорить, показывать экран и писать.": ": talk, share your screen and chat.",
+  ": темы, как на форуме, у каждой своя переписка.": ": topics like on a forum, each with its own thread.",
+  ": только переписка, например для мемов или объявлений.": ": chat only, for example for memes or announcements.",
+  "В обсуждениях звук приходит только из тем, где вы пишете, и когда вас упомянули. Поменять это можно в меню комнаты → «Уведомления».": "In discussions you only hear sounds from topics you write in and when someone mentions you. You can change this in the room menu → “Notifications”.",
+  "Вид выбирают при создании.": "You choose the type when creating a room.",
+  "Голосовую можно сделать текстовой и обратно: меню комнаты «⋯». Сообщения при этом остаются.": "You can turn a voice room into a text room and back in the room menu “⋯”. Messages are kept.",
+  "Добавлено паков: {0}": "Packs added: {0}",
+  "Какие бывают комнаты": "Types of rooms",
+  "Картинку из чата тоже можно сделать стикером: меню сообщения → «Сделать стикером». Понравился чужой стикер — нажмите на него, откроется весь пак.": "You can also turn a picture from the chat into a sticker: message menu → “Make a sticker”. Like someone's sticker? Click it to open the whole pack.",
+  "Напишите сообщение и нажмите правой кнопкой на «Отправить» (на телефоне — подержите палец). Выберите время, и сервер отправит его сам, даже если вы не в сети.": "Write a message and right-click “Send” (on a phone, press and hold). Pick a time and the server will send it for you, even if you're offline.",
+  "Отправить позже и напомнить": "Send later and reminders",
+  "Свой пак: «Паки» → «Новый пак», выберите сразу несколько картинок. Большие Rumpus уменьшит сам. Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.": "Your own pack: “Packs” → “New pack”, then select several images at once. Rumpus shrinks large ones for you. A ready-made pack is added with “From file”: it's an .rpack file a friend can send you.",
+  "Смайлик у поля сообщения → «Стикеры». Паки общие: добавил один, пользуются все на сервере.": "Smiley next to the message field → “Stickers”. Packs are shared: one person adds them, everyone on the server uses them.",
+  "Стикеры и паки": "Stickers and packs",
+  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "To come back to someone's message, open its menu → “Remind me…”. Everything scheduled is shown in the bar above the input field and in the “+” menu."
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -2489,6 +2504,21 @@
   "В «{0}» нет картинок": "In „{0}“ sind keine Bilder",
   "Новый пак": "Neues Paket",
   "Пак «{0}» добавлен": "Paket „{0}“ hinzugefügt",
-  "Стикер теперь в паке «{0}»": "Der Sticker ist jetzt im Paket „{0}“"
+  "Стикер теперь в паке «{0}»": "Der Sticker ist jetzt im Paket „{0}“",
+  ": говорить, показывать экран и писать.": ": sprechen, Bildschirm zeigen und schreiben.",
+  ": темы, как на форуме, у каждой своя переписка.": ": Themen wie in einem Forum, jedes mit eigenem Verlauf.",
+  ": только переписка, например для мемов или объявлений.": ": nur Chat, zum Beispiel für Memes oder Ankündigungen.",
+  "В обсуждениях звук приходит только из тем, где вы пишете, и когда вас упомянули. Поменять это можно в меню комнаты → «Уведомления».": "In Diskussionen hörst du nur Töne aus Themen, in denen du schreibst, und wenn dich jemand erwähnt. Ändern kannst du das im Raummenü → „Benachrichtigungen“.",
+  "Вид выбирают при создании.": "Die Art wählst du beim Erstellen.",
+  "Голосовую можно сделать текстовой и обратно: меню комнаты «⋯». Сообщения при этом остаются.": "Einen Sprachraum kannst du im Raummenü „⋯“ in einen Textraum umwandeln und zurück. Die Nachrichten bleiben erhalten.",
+  "Добавлено паков: {0}": "Pakete hinzugefügt: {0}",
+  "Какие бывают комнаты": "Welche Räume es gibt",
+  "Картинку из чата тоже можно сделать стикером: меню сообщения → «Сделать стикером». Понравился чужой стикер — нажмите на него, откроется весь пак.": "Auch ein Bild aus dem Chat kann zum Sticker werden: Nachrichtenmenü → „Als Sticker speichern“. Dir gefällt ein fremder Sticker? Klicke darauf, dann öffnet sich das ganze Paket.",
+  "Напишите сообщение и нажмите правой кнопкой на «Отправить» (на телефоне — подержите палец). Выберите время, и сервер отправит его сам, даже если вы не в сети.": "Schreib eine Nachricht und klicke mit der rechten Maustaste auf „Senden“ (am Handy gedrückt halten). Wähle eine Zeit, und der Server sendet sie, auch wenn du offline bist.",
+  "Отправить позже и напомнить": "Später senden und erinnern",
+  "Свой пак: «Паки» → «Новый пак», выберите сразу несколько картинок. Большие Rumpus уменьшит сам. Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.": "Eigenes Paket: „Pakete“ → „Neues Paket“, dann mehrere Bilder auf einmal auswählen. Große verkleinert Rumpus selbst. Ein fertiges Paket fügst du mit „Aus Datei“ hinzu: Das ist eine .rpack-Datei, die dir ein Freund schicken kann.",
+  "Смайлик у поля сообщения → «Стикеры». Паки общие: добавил один, пользуются все на сервере.": "Smiley neben dem Nachrichtenfeld → „Sticker“. Pakete sind gemeinsam: Einer fügt sie hinzu, alle auf dem Server nutzen sie.",
+  "Стикеры и паки": "Sticker und Pakete",
+  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "Um auf eine fremde Nachricht zurückzukommen, öffne ihr Menü → „Erinnern…“. Alles Geplante siehst du in der Leiste über dem Eingabefeld und im Menü „+“."
  }
 }

@@ -74,12 +74,12 @@ export function createStick(A) {
 
   // ---------- паки сервера ----------
   function manage() {
-    A.openModal(`<div class="dlg wide-list pks"><h2>${icon('sticker', 18)}Паки стикеров</h2><div class="pk-l" id="pk-l"></div><input type="file" id="pk-i" accept="image/png,image/webp,image/gif,image/jpeg" multiple hidden><input type="file" id="pk-f" accept=".rpack,application/json" multiple hidden><div class="hint" id="pk-s"></div>
+    A.openModal(`<div class="dlg wide-list pks"><h2>${icon('sticker', 18)}Паки стикеров</h2><div class="pk-l" id="pk-l"></div><input type="file" id="pk-i" accept="image/png,image/webp,image/gif,image/jpeg" multiple hidden><input type="file" id="pk-f"${window.zv?.mobile ? '' : ' accept=".rpack,application/json"'} multiple hidden><div class="hint" id="pk-s"></div>
       <div class="dlg-btns">${canAdd() ? `<button type="button" class="btn" id="pk-in">${icon('download', 16)}Из файла</button><button type="button" class="btn primary" id="pk-n">${icon('plus', 16)}Новый пак</button><span class="sp_"></span>` : ''}<button type="button" class="btn" data-close>Закрыть</button></div></div>`);
     list(); let to = null; const st = (t) => { const e = $('#pk-s'); if (e) e.textContent = t || ''; }, busy = (on) => { for (const b of document.querySelectorAll('.pks .btn, .pks .icon-btn')) if (!b.hasAttribute('data-close')) b.disabled = on; };
     if (canAdd()) {
       $('#pk-n').onclick = () => { to = null; $('#pk-i').click(); }; $('#pk-in').onclick = () => $('#pk-f').click();
-      $('#pk-f').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; busy(true); try { for (const f of fs) await load(f, st); } finally { st(''); busy(false); } };
+      $('#pk-f').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; busy(true); const got = []; try { for (const f of fs) { const n = await load(f, st); if (n) got.push(n); } } finally { st(''); busy(false); } if (got.length) toast(got.length > 1 ? `Добавлено паков: ${got.length}` : `Пак «${got[0]}» добавлен`, 'ok'); };
     }
     $('#pk-i').onchange = async (e) => {
       const fs = [...e.target.files].slice(0, PER); e.target.value = ''; if (!fs.length) return; if (!to) return naming(fs);
@@ -123,7 +123,7 @@ export function createStick(A) {
     if (j?.rumpus !== 'pack' || !Array.isArray(j.list)) return toast(`«${file.name}» не похож на пак стикеров`, 'warn');
     const blobs = []; for (const d of j.list.slice(0, PER)) { const m = /^data:(image\/(?:webp|png|gif));base64,([A-Za-z0-9+/=]+)$/.exec(d); if (!m) continue; const s = atob(m[2]), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); blobs.push(new Blob([u], { type: m[1] })); }
     if (!blobs.length) return toast(`В «${file.name}» нет картинок`, 'warn');
-    const name = String(j.name || file.name.replace(/\.[^.]+$/, '')).slice(0, 40), ids = await put(blobs, (i, n) => st(`${name}: ${i} из ${n}…`)); if (ids.length && await made(name, ids)) toast(`Пак «${name}» добавлен`, 'ok');
+    const name = String(j.name || file.name.replace(/\.[^.]+$/, '')).slice(0, 40), ids = await put(blobs, (i, n) => st(`${name}: ${i} из ${n}…`)); return ids.length && await made(name, ids) ? name : '';
   }
   /** Из фотографии в чате. */
   async function fromPhoto(anchor, f) {
