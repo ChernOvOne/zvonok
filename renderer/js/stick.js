@@ -112,7 +112,7 @@ export function createStick(A) {
         if (!b) return; const v = l[+b.dataset.e]; hold = true; const f = await editSticker(A, v.f, { title: 'Изменить стикер' }); if (f) { URL.revokeObjectURL(v.url); v.f = f; v.url = URL.createObjectURL(f); } show();
       };
       $('#pkn').onsubmit = async (e) => {
-        e.preventDefault(); const t = name.trim(), b = $('#pkn-ok'); if (!t) { $('#pkn-e').textContent = 'Введите название'; return; } b.disabled = true;
+        e.preventDefault(); const t = n.value.trim(), b = $('#pkn-ok'); if (!t) { $('#pkn-e').textContent = 'Введите название'; return; } b.disabled = true;
         const ids = await put(l.map((v) => v.f), (i, k) => { b.textContent = `${i} из ${k}…`; }); if (!ids.length) { b.disabled = false; b.textContent = 'Создать'; return; }
         const id = await made(t, ids); if (id) { toast(`Пак «${t}» готов, он есть у всех на сервере`, 'ok'); A.closeModal(); open($('#emo'), id); } else manage();
       };
