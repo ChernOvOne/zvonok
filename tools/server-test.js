@@ -685,7 +685,52 @@ function client(id, name, p = pass, extra = {}) {
       check(await jc.wait((m) => m.t === 'link', 2500).then(() => false, () => true), 'во внутреннюю сеть сервер по ссылкам не ходит');
       site.close();
     }
-    jc.ws.close(); jb.ws.close();
+    // ---------- 0.16: виды комнат, темы, паки, отложенное ----------
+    {
+      const ownId = own.id || (await (own.send({ t: 'msg', room: 'general', text: 'кто я' }), jc.wait((m) => m.t === 'msg' && m.m.text === 'кто я'))).m.author.id;
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      const up = async (buf, mime, name) => (await (await fetch(`${base}/api/upload?name=${name}&w=8&h=8`, { method: 'POST', headers: { 'x-zv-key': wj.filesKey, 'content-type': mime }, body: buf })).json()).id;
+      own.send({ t: 'room_create', name: 'Флуд', kind: 'text', nonce: 'k1' }); const tx = (await own.wait((m) => m.t === 'room_created' && m.nonce === 'k1')).id;
+      check((await jc.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === tx))).rooms.find((r) => r.id === tx).kind === 'text', 'текстовая комната создана');
+      jc.send({ t: 'join_voice', room: tx }); check(/текстовая/.test((await jc.wait((m) => m.t === 'notice')).text), 'в текстовой комнате говорить нельзя');
+      own.send({ t: 'room_update', id: tx, kind: '' }); check(!(await jc.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === tx && !r.kind))).rooms.find((r) => r.id === tx).kind, 'текстовую сделали голосовой');
+      jc.send({ t: 'join_voice', room: tx }); await own.wait((m) => m.t === 'presence' && m.users.some((u) => u.voice === tx));
+      own.send({ t: 'room_update', id: tx, kind: 'text' }); check(!!(await own.wait((m) => m.t === 'notice' && /идёт разговор/.test(m.text))), 'пока говорят, вид не меняется');
+      jc.send({ t: 'leave_voice' });
+
+      own.send({ t: 'room_create', name: 'Обсуждения', kind: 'forum', pass: 'тайна1', nonce: 'k2' }); const fo = (await own.wait((m) => m.t === 'room_created' && m.nonce === 'k2')).id;
+      own.send({ t: 'topic_new', room: fo, title: 'Какой ПК собрать', text: 'Бюджет 100 тысяч', nonce: 'n1' });
+      let tp = (await own.wait((m) => m.t === 'topic' && m.nonce === 'n1')).topic;
+      const m1 = await own.wait((m) => m.t === 'msg' && m.m.room === tp.id); check(m1.up === fo && m1.m.text === 'Бюджет 100 тысяч', 'тема создана вместе с первым сообщением');
+      jc.send({ t: 'msg', room: tp.id, text: 'без пароля' }); jc.send({ t: 'history', room: tp.id });
+      check((await jc.wait((m) => m.t === 'history' && m.room === tp.id)).denied === true, 'темы закрыты паролем комнаты');
+      jc.send({ t: 'unlock', room: fo, pass: 'тайна1' }); const rl = (await jc.wait((m) => m.t === 'rooms' && m.rooms.some((r) => r.id === fo && r.access))).rooms.find((r) => r.id === fo);
+      check(rl.topics.length === 1 && rl.topics[0].txt === 'Бюджет 100 тысяч' && rl.topics[0].n === 0, 'после пароля темы видны вместе с началом');
+      jc.send({ t: 'msg', room: fo, text: 'прямо в комнату' }); check(/темах/.test((await jc.wait((m) => m.t === 'notice')).text), 'мимо темы написать нельзя');
+      jc.send({ t: 'msg', room: tp.id, text: 'Бери видеокарту получше' }); await own.wait((m) => m.t === 'msg' && m.m.room === tp.id && /видеокарту/.test(m.m.text));
+      own.send({ t: 'topics', room: fo }); tp = (await own.wait((m) => m.t === 'topics')).topics[0]; check(tp.n === 1 && /видеокарту/.test(tp.last.t), 'в списке тем число ответов и последний ответ');
+      own.send({ t: 'search', q: 'видеокарту' }); const sr = await own.wait((m) => m.t === 'search'); check(sr.results.some((x) => x.room === tp.id) && sr.topics?.[0].up === fo, 'поиск находит сообщения в темах');
+      jc.send({ t: 'topic_set', id: tp.id, closed: true }); own.send({ t: 'topic_set', id: tp.id, closed: true, pin: true }); check((await jc.wait((m) => m.t === 'topic' && m.topic.closed)).topic.pin > 0, 'закрыть и закрепить тему может её автор и модератор');
+      jc.send({ t: 'msg', room: tp.id, text: 'ещё' }); check(/закрыта/.test((await jc.wait((m) => m.t === 'notice')).text), 'в закрытую тему не написать');
+      jc.send({ t: 'topic_del', id: tp.id }); own.send({ t: 'topic_del', id: tp.id }); check((await jc.wait((m) => m.t === 'topic_del')).id === tp.id, 'удалить чужую тему нельзя, свою можно');
+
+      const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(300, 5)]), a1 = await up(png, 'image/png', 'a.png'), a2 = await up(png, 'image/webp', 'b.webp'), bad_ = await up(png, 'text/plain', 'c.txt');
+      own.send({ t: 'pack_new', name: 'Мемы', files: [a1, a2, bad_] }); let pk = (await jc.wait((m) => m.t === 'packs')).packs[0]; check(pk.list.length === 2 && pk.name === 'Мемы', 'пак стикеров создан, лишние файлы не взяты');
+      jc.send({ t: 'msg', room: 'general', st: a1, text: 'не нужно' }); const sm = await own.wait((m) => m.t === 'msg' && m.m.st); check(sm.m.st.f === a1 && sm.m.st.p === pk.id && !sm.m.text, 'стикер отправлен');
+      own.send({ t: 'pack_drop', id: pk.id, f: a2 }); pk = (await jc.wait((m) => m.t === 'packs')).packs[0]; check(pk.list.length === 1, 'стикер убран из пака');
+      own.send({ t: 'pack_del', id: pk.id }); check(!(await jc.wait((m) => m.t === 'packs')).packs.length, 'пак удалён');
+
+      own.send({ t: 'later_add', room: 'general', text: 'позже', ts: Date.now() + 300 }); check(!!(await own.wait((m) => m.t === 'notice' && /время в будущем/.test(m.text))), 'в прошлое отложить нельзя');
+      jc.send({ t: 'later_add', room: 'general', text: 'пришло само', ts: Date.now() + 5600 }); check((await jc.wait((m) => m.t === 'later')).later.length === 1, 'сообщение отложено');
+      jc.send({ t: 'remind_add', room: 'general', id: sm.m.id, ts: Date.now() + 5600 }); check((await jc.wait((m) => m.t === 'later' && m.reminds.length)).reminds[0].m.k === 'sticker', 'напоминание поставлено');
+      own.send({ t: 'later_add', room: 'general', text: 'сейчас', ts: Date.now() + 9e6 }); const lt_ = (await own.wait((m) => m.t === 'later')).later[0]; own.send({ t: 'later_now', id: lt_.id });
+      check((await jc.wait((m) => m.t === 'msg' && m.m.text === 'сейчас')).m.author.id === ownId, 'отложенное можно отправить сразу');
+      jc.ws.close(); await pause(300);
+      const lm = await own.wait((m) => m.t === 'msg' && m.m.text === 'пришло само', 11000); check(!!lm.m.author.name && lm.m.author.name !== '?', 'отложенное ушло, хотя автора нет в сети');
+      await pause(700); const jd = await client('newsAAAAAA', 'Кот', iu.k, { secret: 'secret-news-1111111111' }); const wd = await jd.wait((m) => m.t === 'welcome');
+      check((await jd.wait((m) => m.t === 'remind')).mid === sm.m.id && !wd.later.later.length, 'пропущенное напоминание приходит, когда человек вернулся'); jd.ws.close();
+    }
+    jb.ws.close();
   }
   // участники не в сети видны, им можно написать
   guest.ws.close();

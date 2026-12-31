@@ -17,7 +17,7 @@ const zlib = require('zlib');
 
 const spareLib = require('./spare');
 
-const VERSION = '0.15.0';
+const VERSION = '0.16.0';
 const CFG = {
   port: +(process.env.ZV_PORT || 443),
   host: process.env.ZV_HOST || '0.0.0.0',
@@ -31,7 +31,7 @@ const CFG = {
   fileDays: +(process.env.ZV_FILE_DAYS || 30),
   maxStorage: +(process.env.ZV_MAX_STORAGE_GB || 60) * 1024 ** 3,
   historyKeep: 3000,
-  maxRooms: 30,
+  maxRooms: 60,
 };
 // копия чужого сервера, поднятая запасным: слушает только себя, адрес человека ей передаёт запасной
 const REPLICA = !!process.env.ZV_REPLICA;
@@ -63,6 +63,7 @@ SET.color = SET.color || '#c98d58';
 for (const k of ['roles', 'secrets', 'bans', 'names', 'invites', 'access', 'status', 'emoji', 'sounds']) SET[k] = SET[k] && typeof SET[k] === 'object' ? SET[k] : {};
 if (SET.membersRooms === undefined) SET.membersRooms = true;
 if (!Array.isArray(SET.events)) SET.events = [];
+for (const k of ['packs', 'later', 'reminds']) if (!Array.isArray(SET[k])) SET[k] = []; // паки стикеров, отложенные сообщения, «напомнить»
 if (!Array.isArray(SET.gathers)) SET.gathers = []; // «Собрать в игру»: кто зовёт, сколько нужно, кто что ответил
 if (SET.links === undefined) SET.links = true; // карточки ссылок: заголовок и картинка страницы
 if (SET.autoUpdate === undefined) SET.autoUpdate = true; // ночное автообновление до опубликованного выпуска
@@ -137,7 +138,7 @@ const AV_FILE = /^image\/(png|jpeg|webp)$/, HEX = /^#[0-9a-fA-F]{6}$/;
 const picOk = (id, max) => { const f = files.get(id); return !!f && AV_FILE.test(f.mime) && f.size <= max && !f.backup; };
 const cleanAv = (s) => (typeof s !== 'string' ? '' : s === 'c' || /^h:[a-z0-9-]{1,24}$/.test(s) ? s : /^f:[A-Za-z0-9_-]{12}$/.test(s) && picOk(s.slice(2), 1048576) ? s : '');
 // картинка нужна аватарке, комнате или эмодзи — не удалять её вместе со старыми файлами
-const picUsed = (id) => Object.values(SET.names).some((n) => n.av === 'f:' + id || n.hi === 'f:' + id) || rooms.some((r) => r.bg?.f === id) || Object.values(dms).some((d) => d.bg?.f === id) || ['emoji', 'sounds'].some((k) => Object.values(SET[k] || {}).some((a) => a.file === id));
+const picUsed = (id) => Object.values(SET.names).some((n) => n.av === 'f:' + id || n.hi === 'f:' + id) || rooms.some((r) => r.bg?.f === id) || Object.values(dms).some((d) => d.bg?.f === id) || ['emoji', 'sounds'].some((k) => Object.values(SET[k] || {}).some((a) => a.file === id)) || SET.packs.some((p) => p.list.some((s) => s.f === id));
 function picKeep(id, on) {
   const f = id && files.get(id); if (!f || (!on && picUsed(id)) || !!f.keep === on) return;
   f.keep = on; if (!on) f.ts = Date.now();
@@ -223,7 +224,15 @@ const GROUP_MAX = 12;
 const knownName = (id) => { const u = users.get(id); return u ? { name: u.name, color: u.color } : SET.names[id] ? { name: SET.names[id].name, color: SET.names[id].color || '#888888' } : null; };
 const cleanGroupName = (s) => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
 const inCallOf = (id) => [...users.values()].filter((u) => u.voice === id);
-const roomById = (id) => rooms.find((r) => r.id === id) || (typeof id === 'string' && id.startsWith('dm_') ? dmRoom(id) : null);
+// Виды комнат: голосовая (без поля kind), 'text' — только чат, 'forum' — обсуждения.
+// Тема обсуждения — это чат внутри комнаты: своя история, а пароль и запреты берутся у комнаты.
+const KINDS = new Set(['text', 'forum']), TOPICS_MAX = 500, TOPICS_SEND = 60;
+const topicMap = new Map(); // id темы -> { r: комната, t: тема }
+for (const r of rooms) if (r.kind === 'forum') { if (!Array.isArray(r.topics)) r.topics = []; for (const t of r.topics) topicMap.set(t.id, { r, t }); }
+const topicRoom = (id) => { const x = topicMap.get(id); return x ? { id, name: x.t.title, up: x.r, tp: x.t } : null; };
+// все чаты сервера: комнаты, темы, личные
+const allChats = () => [...rooms.filter((r) => r.kind !== 'forum'), ...[...topicMap.keys()].map(topicRoom), ...Object.keys(dms).map(dmRoom)];
+const roomById = (id) => rooms.find((r) => r.id === id) || topicRoom(id) || (typeof id === 'string' && id.startsWith('dm_') ? dmRoom(id) : null);
 // когда человек был в сети последний раз
 const SEEN_FILE = path.join(CFG.data, 'seen.json');
 let seen = {};
@@ -323,7 +332,7 @@ async function removeFile(id) {
 }
 function markExpired(ids) {
   const set = new Set(ids);
-  for (const r of [...rooms, ...Object.keys(dms).map((id) => ({ id }))]) {
+  for (const r of allChats()) {
     let changed = false;
     for (const m of hist(r.id)) for (const f of m.files || []) if (set.has(f.id) && !f.expired) { f.expired = true; changed = true; }
     if (changed) markDirty(r.id);
@@ -528,7 +537,7 @@ const wtNow = (w) => w && { ...w, t: w.playing ? w.t + (Date.now() - w.at) / 100
 // ---------- упоминания: @ник и @все ----------
 const AT_ALL = ['все', 'всем', 'всех', 'all', 'everyone', 'alle'];
 const WORD = /[\p{L}\p{N}_]/u;
-const canAccessId = (id, r) => (r.dm ? r.dm.includes(id) : !(SET.roomBans[r.id] || []).includes(id) && (!r.hash || !!users.get(id)?.unlocked.has(r.id) || (SET.access[id] || []).includes(r.id)));
+const canAccessId = (id, r) => (r.up ? canAccessId(id, r.up) : r.dm ? r.dm.includes(id) : !(SET.roomBans[r.id] || []).includes(id) && (!r.hash || !!users.get(id)?.unlocked.has(r.id) || (SET.access[id] || []).includes(r.id)));
 function mentions(text, r) {
   if (!text.includes('@')) return undefined;
   const low = text.toLowerCase(), names = (r.dm || Object.keys(SET.names).filter((id) => !SET.bans[id])).filter((id) => canAccessId(id, r)).map((id) => [id, (knownName(id)?.name || '').toLowerCase()]).filter((x) => x[1]);
@@ -673,20 +682,24 @@ setInterval(() => {
 
 // ---------- временные комнаты: исчезают, когда все вышли ----------
 const TMP_WAIT = +(process.env.ZV_TMP_WAIT || 60e3), TMP_NEW = 10 * 60e3; // минута — чтобы пережить обрыв связи; в новую есть 10 минут зайти
-function newRoom(user, name, { pass = '', cat = '', tmp = false } = {}) {
-  const room = { id: newId(), name, by: user.id, ...(tmp ? { tmp: 1, at: Date.now() } : {}) };
+function newRoom(user, name, { pass = '', cat = '', tmp = false, kind = '' } = {}) {
+  const room = { id: newId(), name, by: user.id, ...(kind ? { kind, ...(kind === 'forum' ? { topics: [] } : {}) } : {}), ...(tmp && !kind ? { tmp: 1, at: Date.now() } : {}) };
   if (cat) room.cat = cat;
   setRoomPass(room, pass);
   rooms.push(room); saveRooms();
   user.unlocked.add(room.id);
   return room;
 }
+function dropChat(id) {
+  for (const msg of hist(id)) { for (const f of msg.files || []) removeFile(f.id); if (msg.link?.img) releaseFile(msg.link.img); }
+  history.delete(id); dirty.delete(id);
+  fs.rm(path.join(DIR_HIST, id + '.json'), { force: true }, () => {});
+}
 function dropRoom(r) {
   rooms = rooms.filter((x) => x !== r); saveRooms();
   if (r.bg?.f) picKeep(r.bg.f, false);
-  for (const msg of hist(r.id)) { for (const f of msg.files || []) removeFile(f.id); if (msg.link?.img) releaseFile(msg.link.img); }
-  history.delete(r.id); dirty.delete(r.id);
-  fs.rm(path.join(DIR_HIST, r.id + '.json'), { force: true }, () => {});
+  for (const t of r.topics || []) { dropChat(t.id); topicMap.delete(t.id); }
+  dropChat(r.id);
   if (SET.gathers.some((g) => g.room === r.id)) { SET.gathers = SET.gathers.filter((g) => g.room !== r.id); pushGathers(); }
 }
 setInterval(() => {
@@ -734,8 +747,24 @@ setInterval(() => {
 }, 20e3).unref();
 const PROBLEMS = new Set(['nomic', 'silent', 'net']);
 const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '🎉', '🤔', '👀']);
-const canAccess = (u, r) => !!r && (r.dm ? r.dm.includes(u.id) : !(SET.roomBans[r.id] || []).includes(u.id) && (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
+const canAccess = (u, r) => !!r && (r.up ? canAccess(u, r.up) : r.dm ? r.dm.includes(u.id) : !(SET.roomBans[r.id] || []).includes(u.id) && (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
 const presence = () => [...users.values()].map(pub);
+const packsOut = () => SET.packs.map((p) => ({ id: p.id, name: p.name, by: p.by, byId: p.byId, list: p.list.map((s) => s.f) }));
+const laterOut = (id) => ({ t: 'later', later: SET.later.filter((x) => x.by === id).sort((a, b) => a.ts - b.ts), reminds: SET.reminds.filter((x) => x.by === id && !x.due).sort((a, b) => a.ts - b.ts) });
+/** Отправить отложенное от имени автора, даже если он сейчас не в сети. */
+function sendLater(x, u = users.get(x.by)) {
+  const n = SET.names[x.by]; if (!n || SET.bans[x.by]) return;
+  u = u || { id: x.by, name: n.name, color: n.color || '#888888', unlocked: new Set(), conns: new Set(), voice: null, ws: { readyState: 3, send() {} } };
+  handle(u, { t: 'msg', room: x.room, text: x.text, files: x.files, reply: x.reply }, { ws: u.ws });
+}
+function remindGo(x) { const u = users.get(x.by); if (!u) { x.due = 1; return false; } send(u.ws, { t: 'remind', id: x.id, room: x.room, mid: x.mid, m: x.m, ts: x.ts }); return true; }
+setInterval(() => {
+  const now = Date.now(), go = SET.later.filter((x) => x.ts <= now), rm = SET.reminds.filter((x) => x.ts <= now && !x.due); if (!go.length && !rm.length) return;
+  const who = new Set([...go, ...rm].map((x) => x.by));
+  SET.later = SET.later.filter((x) => !go.includes(x)); const done = new Set(rm.filter(remindGo)); SET.reminds = SET.reminds.filter((x) => !done.has(x)); saveSet();
+  for (const x of go) try { sendLater(x); } catch (e) { log('later', e.message); }
+  for (const id of who) { const u = users.get(id); if (u) send(u.ws, laterOut(id)); }
+}, +(process.env.ZV_LATER_TICK || 3000)).unref();
 // сколько идёт разговор в каждой комнате, в секундах: часы у людей бывают неверные, поэтому время не присылаем
 const talkAt = new Map();
 function talks() {
@@ -756,18 +785,36 @@ function members() {
 }
 const broadcastMembers = () => broadcast({ t: 'members', members: members() });
 // последние сообщения коротко: карточки и списки показывают их, не загружая всю историю
-const brief = (m) => { const f = m.files?.[0]; return { id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.text || m.poll?.q || (f && !m.voice ? f.name : '') || '').slice(0, 140), k: m.text ? '' : m.poll ? 'poll' : m.voice ? 'voice' : f ? (/^image\//.test(f.mime || '') ? 'photo' : /^video\//.test(f.mime || '') ? 'video' : 'file') : '' }; };
+const brief = (m) => { const f = m.files?.[0]; if (m.st) return { id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: '', k: 'sticker' }; return { id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.text || m.poll?.q || (f && !m.voice ? f.name : '') || '').slice(0, 140), k: m.text ? '' : m.poll ? 'poll' : m.voice ? 'voice' : f ? (/^image\//.test(f.mime || '') ? 'photo' : /^video\//.test(f.mime || '') ? 'video' : 'file') : '' }; };
 // последние фото комнаты: из них складывается карточка «Пока вас не было»
 function picsOf(h) {
   const o = [];
   for (let i = h.length - 1; i >= 0 && i > h.length - 300 && o.length < 3; i--) for (const f of h[i].files || []) if (o.length < 3 && AV_FILE.test(f.mime || '') && files.has(f.id)) o.push({ f: f.id, m: h[i].id, ts: h[i].ts });
   return o.length ? o : undefined;
 }
+// ---------- темы обсуждений ----------
+const atOf = (t, id) => Math.max(t.ats?.[id] || 0, t.ats?.['*']?.[1] !== id ? t.ats?.['*']?.[0] || 0 : 0);
+const topicOut = (u, t) => ({ id: t.id, title: t.title, by: t.by, ts: t.ts, pin: t.pin, closed: t.closed, n: t.n || 0, txt: t.txt || '', pic: t.pic, last: t.last, lastTs: t.lastTs || t.ts, at: atOf(t, u.id) || undefined });
+const topicSort = (a, b) => (b.pin || 0) - (a.pin || 0) || (b.lastTs || b.ts) - (a.lastTs || a.ts);
+/** Карточка темы хранит всё, что видно в списке: чтобы показать список, истории тем открывать не нужно. */
+function topicSync(r, msg) {
+  const t = r.tp, h = hist(r.id), last = h[h.length - 1], f = h.find((x) => x.id === t.first);
+  t.n = h.length - (f ? 1 : 0); t.last = last ? brief(last) : undefined; t.lastTs = last ? last.ts : t.ts;
+  t.txt = f ? (f.text || f.poll?.q || '').slice(0, 240) : ''; t.pic = f?.files?.find((x) => AV_FILE.test(x.mime || '') && !x.expired)?.id;
+  for (const a of msg?.at || []) (t.ats ||= {})[a.id] = a.id === '*' ? [msg.ts, msg.author.id] : msg.ts;
+  saveRooms();
+}
+function sendTopic(r, extra = {}) { for (const u of users.values()) if (canAccess(u, r.up)) send(u.ws, { t: 'topic', room: r.up.id, topic: topicOut(u, r.tp), tn: r.up.topics.length, ...extra }); }
 const roomsPayload = (u) => rooms.map((r) => {
   const access = canAccess(u, r);
+  if (r.kind === 'forum') {
+    const l = access ? [...r.topics].sort(topicSort) : [], bans = SET.roomBans[r.id] || [], last = l.reduce((a, t) => (t.last && (!a || t.last.ts > a.ts) ? t.last : a), null);
+    return { id: r.id, name: r.name, kind: r.kind, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: 0, last: last ? [last] : undefined,
+      topics: l.slice(0, TOPICS_SEND).map((t) => topicOut(u, t)), tn: l.length, banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
+  }
   const h = access ? hist(r.id) : []; const last = h[h.length - 1];
   const bans = SET.roomBans[r.id] || [];
-  return { id: r.id, name: r.name, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, at: lastAt(h, u.id) || undefined, tmp: r.tmp || undefined, last: h.length ? h.slice(-4).map(brief) : undefined, pics: picsOf(h),
+  return { id: r.id, name: r.name, kind: r.kind, topic: r.topic || '', cat: r.cat || '', icon: r.icon || undefined, bg: r.bg || undefined, by: r.by || null, locked: !!r.hash, access, lastTs: last ? last.ts : 0, at: lastAt(h, u.id) || undefined, tmp: r.tmp || undefined, last: h.length ? h.slice(-4).map(brief) : undefined, pics: picsOf(h),
     banned: bans.includes(u.id), bans: can(u, 'room_ban') ? bans.map((id) => ({ id, name: knownName(id)?.name || '?' })) : undefined };
 });
 function broadcastRooms() { for (const u of users.values()) send(u.ws, { t: 'rooms', rooms: roomsPayload(u) }); }
@@ -814,7 +861,7 @@ function handle(user, m, conn) {
     }
     case 'unlock': {
       const r = roomById(m.room);
-      if (!r) return;
+      if (!r || r.up) return;
       if ((user.unlockFails || 0) >= 10) return send(user.ws, { t: 'unlock', room: r.id, ok: false, reason: 'limit' });
       if (!checkRoomPass(r, m.pass)) { user.unlockFails = (user.unlockFails || 0) + 1; return send(user.ws, { t: 'unlock', room: r.id, ok: false }); }
       user.unlocked.add(r.id);
@@ -826,6 +873,7 @@ function handle(user, m, conn) {
       const r = roomById(m.room);
       if (!r) return;
       if (!canAccess(user, r)) return send(user.ws, { t: 'notice', text: r.dm ? 'Это не ваш чат' : (SET.roomBans[r.id] || []).includes(user.id) ? 'Вам закрыт доступ в эту комнату' : 'Нужен пароль комнаты' });
+      if (r.kind || r.up) return send(user.ws, { t: 'notice', text: 'Это текстовая комната, говорить в ней нельзя' });
       let callee = null, ringList = [];
       if (r.group) {
         // групповой звонок: звоним всем, кто в сети и ещё не в разговоре; если разговор уже идёт — просто присоединяемся
@@ -894,6 +942,8 @@ function handle(user, m, conn) {
     case 'msg': {
       const room = roomById(m.room);
       if (!canAccess(user, room)) return;
+      if (room.kind === 'forum') return send(user.ws, { t: 'notice', text: 'Здесь пишут в темах. Если тем не видно, обновите Rumpus' });
+      if (room.tp?.closed && !can(user, 'msg_del') && hasOwner()) return send(user.ws, { t: 'notice', text: 'Тема закрыта, писать в неё нельзя' });
       let text = cleanText(m.text, 4000).replace(/^\s+|\s+$/g, '');
       let fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10)
         .map((id) => files.get(id)).filter(Boolean)
@@ -917,17 +967,22 @@ function handle(user, m, conn) {
         poll = { q, multi: !!m.poll.multi, opts: opts.map((t) => ({ t, v: [] })) };
       }
       if (fwd && src.poll) poll = { ...src.poll, opts: src.poll.opts.map((o) => ({ t: o.t, v: [] })) };
-      if (!text && !fl.length && !poll) return;
+      // стикер из пака: отдельное сообщение без текста
+      let st = null;
+      if (typeof m.st === 'string' && !fwd) { const p = SET.packs.find((x) => x.list.some((s) => s.f === m.st)); if (p) { st = { f: m.st, p: p.id }; text = ''; fl = []; poll = null; } }
+      if (fwd && src.st) st = { ...src.st };
+      if (!text && !fl.length && !poll && !st) return;
       const msg = { id: newId(), room: room.id, ts: Date.now(), author: { id: user.id, name: user.name, color: user.color }, text, files: fl };
       if (fwd) { msg.fwd = { name: cleanName(fwd.name), color: cleanColor(fwd.color) }; if (src.voice) msg.voice = src.voice; }
       if (poll) msg.poll = poll;
+      if (st) msg.st = st;
       const at = mentions(text, room); if (at) msg.at = at;
       // ответ: снимок исходного сообщения из этой же переписки
       if (typeof m.reply === 'string') {
         const o = hist(room.id).find((x) => x.id === m.reply);
         if (o) {
           const f0 = (o.files || [])[0];
-          const kind = o.voice ? 'voice' : f0 ? (/^image\//.test(f0.mime || '') ? 'photo' : /^video\//.test(f0.mime || '') ? 'video' : 'file') : '';
+          const kind = o.st ? 'sticker' : o.voice ? 'voice' : f0 ? (/^image\//.test(f0.mime || '') ? 'photo' : /^video\//.test(f0.mime || '') ? 'video' : 'file') : '';
           msg.reply = { id: o.id, author: { id: o.author.id, name: o.author.name, color: o.author.color }, text: (o.text || '').slice(0, 200), kind, fname: f0 ? f0.name : '' };
         }
       }
@@ -940,6 +995,7 @@ function handle(user, m, conn) {
         if (m.voice.mom && user.voice === room.id) msg.voice.mom = inCallOf(room.id).map((u) => u.name).slice(0, 12);
       }
       hist(room.id).push(msg); markDirty(room.id);
+      if (room.tp) { if (m.first && !room.tp.first) room.tp.first = msg.id; topicSync(room, msg); }
       if (room.dm) {
         // собеседник мог ещё не знать про этот чат — обновим список у обоих
         const d = dms[room.id];
@@ -949,7 +1005,7 @@ function handle(user, m, conn) {
         dmTouch(room.id, user);
         for (const id of room.dm) { const u = users.get(id); if (u) send(u.ws, { t: 'dms', dms: dmsPayload(u) }); }
       }
-      broadcastRoom(room.id, { t: 'msg', m: msg, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
+      broadcastRoom(room.id, { t: 'msg', m: msg, up: room.up?.id, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
       return text.includes('://') ? linkLater(user, room, msg) : undefined;
     }
     case 'history': {
@@ -963,13 +1019,14 @@ function handle(user, m, conn) {
     case 'edit': {
       const h = canAccess(user, roomById(m.room)) && hist(m.room);
       const msg = h && h.find((x) => x.id === m.id);
-      if (!msg || msg.author.id !== user.id) return;
+      if (!msg || msg.author.id !== user.id || msg.st) return;
       const text = cleanText(m.text, 4000).trim();
       if (!text && !(msg.files || []).length) return;
       msg.text = text; msg.edited = Date.now(); markDirty(m.room);
       const at = mentions(text, roomById(m.room)); if (at) msg.at = at; else delete msg.at;
       if (msg.link && !text.includes(msg.link.url)) { if (msg.link.img) releaseFile(msg.link.img); delete msg.link; }
       broadcastRoom(m.room, { t: 'edit', room: m.room, id: msg.id, text, edited: msg.edited, at: msg.at, link: msg.link || null });
+      const er = roomById(m.room); if (er.tp) { topicSync(er); sendTopic(er); }
       return text.includes('://') && !msg.link ? linkLater(user, roomById(m.room), msg) : undefined;
     }
     case 'del': {
@@ -980,7 +1037,9 @@ function handle(user, m, conn) {
       const [msg] = h.splice(i, 1); markDirty(m.room);
       for (const f of msg.files || []) releaseFile(f.id);
       if (msg.link?.img) releaseFile(msg.link.img);
-      return broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
+      broadcastRoom(m.room, { t: 'del', room: m.room, id: m.id });
+      const dr = roomById(m.room); if (dr.tp) { topicSync(dr); sendTopic(dr); }
+      return;
     }
     case 'typing': {
       if (!canAccess(user, roomById(m.room))) return;
@@ -1027,14 +1086,15 @@ function handle(user, m, conn) {
     case 'search': {
       const q = cleanText(m.q, 100).trim().toLowerCase();
       if (q.length < 2) return send(conn.ws, { t: 'search', q, results: [] });
-      const list = m.room ? [roomById(m.room)] : [...rooms, ...Object.keys(dms).map(roomById)];
+      const one = m.room && roomById(m.room), list = !m.room ? allChats() : one?.kind === 'forum' ? one.topics.map((t) => topicRoom(t.id)) : [one];
       const out = [];
       for (const r of list) {
         if (!r || !canAccess(user, r)) continue;
         for (const x of hist(r.id)) if ((x.text || '').toLowerCase().includes(q) || (x.poll?.q || '').toLowerCase().includes(q) || (x.files || []).some((f) => f.name.toLowerCase().includes(q))) out.push(x);
       }
       out.sort((a, b) => b.ts - a.ts);
-      return send(conn.ws, { t: 'search', q, room: m.room || null, results: out.slice(0, 60) });
+      const res = out.slice(0, 60), tps = [...new Set(res.map((x) => x.room))].map((id) => topicMap.get(id)).filter(Boolean).map((x) => ({ ...topicOut(user, x.t), up: x.r.id }));
+      return send(conn.ws, { t: 'search', q, room: m.room || null, results: res, topics: tps.length ? tps : undefined });
     }
     case 'status': {
       if (m.mode !== undefined) user.mode = MODES.has(m.mode) ? m.mode : null;
@@ -1073,7 +1133,7 @@ function handle(user, m, conn) {
     case 'gather_new': {
       const game = cleanText(m.game, 60).replace(/\s+/g, ' ').trim(), need = Math.max(2, Math.min(20, Math.round(+m.need) || 0));
       if (!game) return send(user.ws, { t: 'notice', text: 'Напишите, во что играем' });
-      let r = m.room === 'tmp' ? null : rooms.find((x) => x.id === m.room && canAccess(user, x));
+      let r = m.room === 'tmp' ? null : rooms.find((x) => x.id === m.room && !x.kind && canAccess(user, x));
       if (!r) {
         if (m.room !== 'tmp' || (!SET.membersRooms && hasOwner() && !can(user, 'rooms')) || rooms.length >= CFG.maxRooms) return send(user.ws, { t: 'notice', text: 'Выберите комнату, где собираетесь' });
         r = newRoom(user, game.slice(0, 40), { tmp: true }); broadcastRooms();
@@ -1225,14 +1285,19 @@ function handle(user, m, conn) {
       if (!name) return;
       const pass = cleanPass(m.pass);
       if (pass && pass.length < 4) return send(user.ws, { t: 'notice', text: 'Пароль комнаты — минимум 4 символа' });
-      const room = newRoom(user, name, { pass, cat: cleanText(m.cat, 40).trim(), tmp: !!m.tmp });
+      const room = newRoom(user, name, { pass, cat: cleanText(m.cat, 40).trim(), tmp: !!m.tmp, kind: KINDS.has(m.kind) ? m.kind : '' });
       broadcastRooms();
       return send(user.ws, { t: 'room_created', id: room.id, nonce: m.nonce, tmp: room.tmp });
     }
     case 'room_update': {
       const r = roomById(m.id);
-      if (!canAccess(user, r) || r.dm) return;
+      if (!canAccess(user, r) || r.dm || r.up) return;
       if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Менять комнату могут её создатель и модераторы' });
+      // голосовая ↔ текстовая: переписка остаётся; у обсуждений вид не меняется
+      if ('kind' in m && r.kind !== 'forum' && (m.kind === 'text' || !m.kind)) {
+        if (m.kind && inCallOf(r.id).length) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор. Поменяйте вид, когда все выйдут' });
+        if (m.kind) { r.kind = 'text'; delete r.tmp; } else delete r.kind;
+      }
       const name = cleanText(m.name ?? r.name, 40).trim();
       if (name) r.name = name;
       if (r.tmp && m.tmp === false) { delete r.tmp; delete r.free; delete r.used; delete r.at; } // временная стала обычной
@@ -1262,11 +1327,92 @@ function handle(user, m, conn) {
     }
     case 'room_delete': {
       const r = roomById(m.id);
-      if (!canAccess(user, r) || r.dm || rooms.length <= 1) return;
+      if (!canAccess(user, r) || r.dm || r.up || rooms.length <= 1) return;
+      if (!r.kind && !rooms.some((x) => x !== r && !x.kind)) return send(user.ws, { t: 'notice', text: 'Это последняя голосовая комната, удалить её нельзя' });
       if (!canManageRoom(user, r)) return send(user.ws, { t: 'notice', text: 'Удалить комнату могут её создатель и модераторы' });
       if ([...users.values()].some((u) => u.voice === r.id)) return send(user.ws, { t: 'notice', text: 'В комнате идёт разговор, удалить нельзя' });
       dropRoom(r);
       return broadcastRooms();
+    }
+    // ---------- темы обсуждений ----------
+    case 'topic_new': {
+      const r = rooms.find((x) => x.id === m.room), title = cleanText(m.title, 120).replace(/\s+/g, ' ').trim();
+      if (!canAccess(user, r) || r.kind !== 'forum') return;
+      if (!title) return send(user.ws, { t: 'notice', text: 'Введите название темы' });
+      if (r.topics.length >= TOPICS_MAX) return send(user.ws, { t: 'notice', text: 'Слишком много тем. Удалите старые' });
+      const t = { id: newId(), title, by: { id: user.id, name: user.name, color: user.color }, ts: Date.now(), n: 0 };
+      r.topics.push(t); topicMap.set(t.id, { r, t }); saveRooms();
+      sendTopic(topicRoom(t.id), { by: user.id, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
+      if (cleanText(m.text, 4000).trim() || (Array.isArray(m.files) && m.files.length)) { handle(user, { t: 'msg', room: t.id, text: m.text, files: m.files, first: true }, conn); sendTopic(topicRoom(t.id)); }
+      return;
+    }
+    case 'topic_set': {
+      const r = roomById(m.id), t = r?.tp; if (!t || !canAccess(user, r)) return;
+      const boss = canManageRoom(user, r.up) || can(user, 'msg_del'), title = cleanText(m.title, 120).replace(/\s+/g, ' ').trim();
+      if (!boss && t.by.id !== user.id) return;
+      if (title) t.title = title;
+      if ('closed' in m) { if (m.closed) t.closed = 1; else delete t.closed; }
+      if ('pin' in m && boss) { if (m.pin) t.pin = Date.now(); else delete t.pin; }
+      saveRooms(); return sendTopic(r);
+    }
+    case 'topic_del': {
+      const r = roomById(m.id), t = r?.tp; if (!t || !canAccess(user, r)) return;
+      if (t.by.id !== user.id && !canManageRoom(user, r.up) && !can(user, 'msg_del')) return;
+      r.up.topics = r.up.topics.filter((x) => x !== t); topicMap.delete(t.id); dropChat(t.id); saveRooms();
+      for (const u of users.values()) if (canAccess(u, r.up)) send(u.ws, { t: 'topic_del', room: r.up.id, id: t.id, tn: r.up.topics.length });
+      return;
+    }
+    case 'topics': {
+      const r = rooms.find((x) => x.id === m.room); if (!canAccess(user, r) || r.kind !== 'forum') return;
+      return send(conn.ws, { t: 'topics', room: r.id, topics: [...r.topics].sort(topicSort).map((t) => topicOut(user, t)) });
+    }
+    // ---------- паки стикеров ----------
+    case 'pack_new': case 'pack_add': case 'pack_name': case 'pack_del': case 'pack_drop': {
+      if (hasOwner() && !SET.membersRooms && !can(user, 'assets')) return send(user.ws, { t: 'notice', text: 'Добавлять могут только модераторы' });
+      let p = SET.packs.find((x) => x.id === m.id); const name = cleanText(m.name, 40).replace(/\s+/g, ' ').trim();
+      if (m.t !== 'pack_new' && (!p || (p.byId !== user.id && !can(user, 'assets') && hasOwner()))) return;
+      const good = (Array.isArray(m.files) ? m.files : []).map((x) => files.get(x)).filter((f) => f && /^image\/(png|webp|gif)$/.test(f.mime) && f.size <= 524288 && !f.backup);
+      if (m.t === 'pack_new') {
+        if (!name || !good.length) return send(user.ws, { t: 'notice', text: 'Нужны название и картинки до 512 КБ' });
+        if (SET.packs.length >= 40) return send(user.ws, { t: 'notice', text: 'Достигнут предел — 40 паков' });
+        p = { id: newId(), name, by: user.name, byId: user.id, list: [] }; SET.packs.push(p);
+      }
+      if (m.t === 'pack_name' && name) p.name = name;
+      if (m.t === 'pack_new' || m.t === 'pack_add') for (const f of good) if (p.list.length < 120 && !p.list.some((s) => s.f === f.id)) { p.list.push({ f: f.id }); picKeep(f.id, true); }
+      const off = m.t === 'pack_del' ? p.list : m.t === 'pack_drop' ? p.list.filter((s) => s.f === m.f) : [];
+      if (off.length) p.list = p.list.filter((s) => !off.includes(s));
+      if (m.t === 'pack_del' || !p.list.length) SET.packs = SET.packs.filter((x) => x !== p);
+      for (const s of off) picKeep(s.f, false);
+      saveSet(); return broadcast({ t: 'packs', packs: packsOut(), by: user.id, made: m.t === 'pack_new' ? p.id : undefined, nonce: typeof m.nonce === 'string' ? m.nonce.slice(0, 40) : undefined });
+    }
+    // ---------- отложенные сообщения и «напомнить» ----------
+    case 'later_add': {
+      const r = roomById(m.room), ts = Math.round(Number(m.ts) || 0), text = cleanText(m.text, 4000).trim(), fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10).filter((id) => files.has(id));
+      if (!canAccess(user, r) || r.kind === 'forum' || (!text && !fl.length)) return;
+      const far = fl.length ? Math.max(1, CFG.fileDays - 1) : 366; // файлы на сервере живут не вечно
+      if (ts < Date.now() + 5e3 || ts > Date.now() + far * 864e5) return send(conn.ws, { t: 'notice', text: fl.length && ts > Date.now() ? `С файлами можно отложить не больше чем на ${far} дн.` : 'Укажите время в будущем' });
+      if (SET.later.filter((x) => x.by === user.id).length >= 50) return send(conn.ws, { t: 'notice', text: 'Отложенных сообщений уже 50, больше нельзя' });
+      SET.later.push({ id: newId(), by: user.id, room: r.id, text, files: fl, ts, ...(typeof m.reply === 'string' ? { reply: m.reply.slice(0, 40) } : {}) }); saveSet();
+      return send(user.ws, { ...laterOut(user.id), added: true });
+    }
+    case 'later_del': case 'later_now': {
+      const x = SET.later.find((y) => y.id === m.id && y.by === user.id); if (!x) return;
+      SET.later = SET.later.filter((y) => y !== x); saveSet();
+      if (m.t === 'later_now') sendLater(x, user);
+      else for (const f of x.files) releaseFile(f);
+      return send(user.ws, laterOut(user.id));
+    }
+    case 'remind_add': {
+      const r = roomById(m.room), x = canAccess(user, r) && r.kind !== 'forum' && hist(r.id).find((y) => y.id === m.id), ts = Math.round(Number(m.ts) || 0);
+      if (!x || ts < Date.now() + 5e3 || ts > Date.now() + 366 * 864e5) return send(conn.ws, { t: 'notice', text: 'Укажите время в будущем' });
+      if (SET.reminds.filter((y) => y.by === user.id).length >= 100) return send(conn.ws, { t: 'notice', text: 'Напоминаний уже 100, больше нельзя' });
+      SET.reminds = SET.reminds.filter((y) => !(y.by === user.id && y.mid === x.id));
+      SET.reminds.push({ id: newId(), by: user.id, room: r.id, mid: x.id, ts, m: brief(x) }); saveSet();
+      return send(user.ws, { ...laterOut(user.id), added: true });
+    }
+    case 'remind_del': {
+      SET.reminds = SET.reminds.filter((y) => !(y.id === m.id && y.by === user.id)); saveSet();
+      return send(user.ws, laterOut(user.id));
     }
     case 'dm_bg': {
       // фон личного чата или группы: меняет любой участник, видят все участники
@@ -1422,7 +1568,7 @@ function handle(user, m, conn) {
     case 'invite_create': {
       if (!canInvite(user)) return send(conn.ws, { t: 'notice', text: 'На этом сервере приглашать могут только ' + (SET.invitePerm === 'admin' ? 'админы' : 'модераторы') });
       const room = m.room ? roomById(m.room) : null;
-      if (m.room && (!room || room.dm || !canAccess(user, room))) return;
+      if (m.room && (!room || room.dm || room.up || !canAccess(user, room))) return;
       cleanInvites();
       const code = 'i' + crypto.randomBytes(12).toString('base64url');
       const days = [1, 7, 30].includes(+m.days) ? +m.days : 0;
@@ -1636,10 +1782,11 @@ setInterval(() => {
 }, 1500).unref();
 async function filesTop() {
   const byRoom = new Map();
-  for (const r of [...rooms, ...Object.keys(dms).map((id) => ({ id, dm: true }))]) {
+  for (const r of allChats()) {
     let size = 0, n = 0;
     for (const m of hist(r.id)) for (const f of m.files || []) { const meta = !f.expired && files.get(f.id); if (meta) { size += meta.size; n++; } }
-    if (n) byRoom.set(r.id, { name: r.dm ? 'Личные сообщения' : r.name, size, n });
+    const k = r.up?.id || r.id, was = byRoom.get(k); // темы считаем вместе с их комнатой
+    if (n) byRoom.set(k, { name: r.dm ? 'Личные сообщения' : (r.up || r).name, size: size + (was?.size || 0), n: n + (was?.n || 0) });
   }
   const dmsAll = [...byRoom.entries()].filter(([id]) => dms[id]).reduce((a, [, v]) => ({ name: v.name, size: a.size + v.size, n: a.n + v.n }), { name: 'Личные сообщения', size: 0, n: 0 });
   const list = [...byRoom.entries()].filter(([id]) => !dms[id]).map(([, v]) => v);
@@ -1766,11 +1913,12 @@ wss.on('connection', (ws, req) => {
       for (const [id, d] of Object.entries(dms)) if (d.who.includes(user.id)) dms[id].names[user.id] = { name: user.name, color: user.color };
       send(ws, {
         t: 'welcome', you: user.id, version: VERSION, rooms: roomsPayload(user), dms: dmsPayload(user), users: presence(), talk: talks(),
-        members: members(), events: eventsPayload(), gathers: gathersFor(user), emoji: assets('emoji'), sounds: assets('sounds'), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
+        members: members(), events: eventsPayload(), gathers: gathersFor(user), emoji: assets('emoji'), sounds: assets('sounds'), packs: packsOut(), later: laterOut(user.id), ice: iceFor(user.id), filesKey: FILES_KEY, maxFile: CFG.maxFile,
         server: serverInfo(), via: via || undefined, role: SET.roles[user.id] || null, canInvite: canInvite(user), av: { v: SET.names[user.id].av || '', ts: SET.names[user.id].avTs || 0 }, hi: { v: SET.names[user.id].hi || '', ts: SET.names[user.id].hiTs || 0 },
         openRoom: viaInvite && viaInvite.room ? viaInvite.room : null, devices: user.conns.size,
       });
       if (REPLICA && process.send) process.send({ used: true });
+      const due = SET.reminds.filter((x) => x.by === user.id && x.due); if (due.length) { SET.reminds = SET.reminds.filter((x) => !due.includes(x)); saveSet(); setTimeout(() => due.forEach(remindGo), 1500).unref(); }
       broadcastPresence();
       log('вошёл', user.name, ip, fresh ? '' : `(устройств: ${user.conns.size})`); ev('join', user.name, ip);
       // всё, что пришло в личку, пока человека не было, теперь доставлено
