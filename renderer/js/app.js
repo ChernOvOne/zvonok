@@ -188,19 +188,21 @@ function toast(text, kind = 'info', action = null, ms = 4500) {
 let modalClose = null;
 // кнопки «Отмена» / «Закрыть» в окнах
 document.addEventListener('click', (e) => { if (e.target.closest?.('#modal [data-close]')) closeModal(); });
-function openModal(html, { onClose, wide } = {}) {
+let modalGuard = null; // окно с работой внутри само решает, закрываться ли по Esc и «Назад»
+const askClose = () => (modalGuard ? modalGuard() : closeModal());
+function openModal(html, { onClose, wide, guard } = {}) {
   closeModal(); closeMenu();
   const m = $('#modal');
   m.innerHTML = html;
   m.hidden = false;
   const close = () => {
     if (modalClose !== close) return;
-    modalClose = null;
+    modalClose = modalGuard = null;
     m.hidden = true; m.innerHTML = '';
     onClose?.();
   };
-  modalClose = close;
-  m.onmousedown = (e) => { if (e.target === m) close(); };
+  modalClose = close; modalGuard = guard || null;
+  m.onmousedown = (e) => { if (e.target === m && !guard) close(); };
   setTimeout(() => m.querySelector('[autofocus]')?.focus(), 30);
   return close;
 }
@@ -3595,7 +3597,7 @@ function wireStatic() {
     if (S.rec) return stopRec(false);
     if (!$('#lightbox').hidden) return closeLightbox();
     if (!$('#menu').hidden) return closeMenu();
-    if (modalClose) return closeModal();
+    if (modalClose) return askClose();
     view.esc();
   });
   window.addEventListener('focus', () => { S.focused = true; if (S.sel && chat(S.sel).loaded && view.chatOn()) markRead(S.sel); });
@@ -4560,8 +4562,11 @@ const FAQ = [
     <p>Голосовую можно сделать текстовой и обратно: меню комнаты «⋯». Сообщения при этом остаются.</p>
     <p>В обсуждениях звук приходит только из тем, где вы пишете, и когда вас упомянули. Поменять это можно в меню комнаты → «Уведомления».</p>`],
   ['Стикеры и паки', `<p>Смайлик у поля сообщения → «Стикеры». Паки общие: добавил один, пользуются все на сервере.</p>
-    <p>Свой пак: «Паки» → «Новый пак», выберите сразу несколько картинок. Большие Rumpus уменьшит сам. Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.</p>
-    <p>Картинку из чата тоже можно сделать стикером: меню сообщения → «Сделать стикером». Понравился чужой стикер — нажмите на него, откроется весь пак.</p>`],
+    <p>Свой стикер: «Создать» и любая картинка. В редакторе выберите кадр, уберите фон одной кнопкой и добавьте подпись. Фон убирается прямо на вашем устройстве. Несколько картинок сразу: «Паки» → «Новый пак».</p>
+    <p>Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.</p>
+    <p>Не видно, что написано на стикере? Наведите на него мышь, и он вырастет. На телефоне подержите палец на стикере в панели.</p>
+    <p>Картинку из чата тоже можно сделать стикером: меню сообщения → «Сделать стикером». Понравился чужой стикер — нажмите на него, откроется весь пак.</p>
+    <p><button type="button" class="btn small" data-help>Показать по шагам</button></p>`],
   ['Отправить позже и напомнить', `<p>Напишите сообщение и нажмите правой кнопкой на «Отправить» (на телефоне — подержите палец). Выберите время, и сервер отправит его сам, даже если вы не в сети.</p>
     <p>Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».</p>`],
   ['Итоги вечера', `<p>Когда все разошлись, в чат комнаты приходит карточка: сколько вы просидели, кто когда был, во что играли, что смотрели и какие моменты сохранили. Она приходит тихо, без звука.</p>
@@ -4873,7 +4878,7 @@ async function boot() {
   zv.onInvite(acceptInvite);
   zv.onBack?.(() => {
     if (!$('#menu').hidden) { closeMenu(); return true; }
-    if (!$('#modal').hidden) { closeModal(); return true; }
+    if (!$('#modal').hidden) { askClose(); return true; }
     if ($('#camfull')) { camFullClose(); return true; }
     if (S.rc?.role === 'ctl' && document.body.classList.contains('rc-full')) {
       const sc = $('#screen');

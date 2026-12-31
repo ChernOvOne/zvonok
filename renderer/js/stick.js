@@ -1,6 +1,7 @@
 // Rumpus — стикеры: выбор рядом с полем ввода, паки сервера, свои паки из картинок и обмен паками одним файлом.
 import { icon } from './icons.js';
 import * as U from './util.js';
+import { editSticker } from './stedit.js';
 
 const esc = U.esc;
 const $ = (s, r = document) => r.querySelector(s);
@@ -15,12 +16,12 @@ export function createStick(A) {
   let tab = 'emo', cur = '', wait = null;
   const img = (f, c = '') => `<img src="${esc(A.fileUrl(f))}" alt="" loading="lazy" draggable="false"${c ? ` class="${c}"` : ''}>`;
   const recent = () => { const all = new Set(S.packs.flatMap((p) => p.list)); return (S.cfg.stRecent || []).filter((f) => all.has(f)).slice(0, 16); };
-  const html = (m) => `<button type="button" class="stk1" data-pack="${esc(m.st.p || '')}" title="${esc(S.packs.find((p) => p.id === m.st.p)?.name || 'Стикер')}">${img(m.st.f)}</button>`;
+  const html = (m) => `<button type="button" class="stk1" data-pack="${esc(m.st.p || '')}" aria-label="${esc(S.packs.find((p) => p.id === m.st.p)?.name || 'Стикер')}">${img(m.st.f)}</button>`;
 
   // ---------- выбор ----------
   const cells = () => {
     const l = cur === 'last' ? recent() : S.packs.find((x) => x.id === cur)?.list || [];
-    return l.length ? l.map((f) => `<button type="button" data-st="${esc(f)}">${img(f)}</button>`).join('') : `<div class="empty"><span class="big-ico">${icon('sticker', 26)}</span><b>${S.packs.length ? 'Здесь появятся ваши последние стикеры' : 'Паков пока нет'}</b>${S.packs.length || !canAdd() ? '' : '<span>Соберите пак из своих картинок или добавьте готовый файл</span>'}</div>`;
+    return l.length ? l.map((f) => `<button type="button" data-st="${esc(f)}">${img(f)}</button>`).join('') : `<div class="empty"><span class="big-ico">${icon('sticker', 26)}</span><b>${S.packs.length ? 'Здесь появятся ваши последние стикеры' : 'Паков пока нет'}</b>${S.packs.length || !canAdd() ? '' : '<span>Сделайте стикер из любой картинки или добавьте готовый пак</span>'}${S.packs.length ? '' : `<button type="button" class="btn small" data-help>${icon('help', 14)}Как это сделать</button>`}</div>`;
   };
   function grid() {
     const p = S.packs.find((x) => x.id === cur), e = $('#st-g'); if (!e) return; e.scrollTop = 0; e.innerHTML = cells();
@@ -31,7 +32,7 @@ export function createStick(A) {
     if (tab === 'emo') return A.emojiHtml();
     if (!S.packs.some((p) => p.id === cur) && cur !== 'last') cur = '';
     cur ||= recent().length ? 'last' : S.packs[0]?.id || 'last';
-    return `<div class="st-h"><b id="st-n"></b><button type="button" class="btn small" id="st-m">${icon('gear', 14)}Паки</button></div><div class="st-g" id="st-g">${cells()}</div>
+    return `<div class="st-h"><b id="st-n"></b><button type="button" class="icon-btn" data-help title="Как сделать свои стикеры" aria-label="Как сделать свои стикеры">${icon('help', 17)}</button>${canAdd() ? `<button type="button" class="btn small" id="st-new">${icon('plus', 14)}Создать</button>` : ''}<button type="button" class="btn small" id="st-m">${icon('gear', 14)}Паки</button></div><div class="st-g" id="st-g">${cells()}</div>
       ${S.packs.length ? `<div class="st-p" id="st-p"><button type="button" data-p="last" title="Недавние" aria-label="Недавние">${icon('clock', 20)}</button>${S.packs.map((p) => `<button type="button" data-p="${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}">${img(p.list[0])}</button>`).join('')}</div>` : ''}`;
   }
   function open(anchor, to) {
@@ -42,7 +43,7 @@ export function createStick(A) {
     $('#menu').onclick = (e) => {
       const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; return open(anchor); }
       const p = e.target.closest('[data-p]'); if (p) { cur = p.dataset.p; return grid(); }
-      if (e.target.closest('#st-m')) { A.closeMenu(); return manage(); }
+      if (e.target.closest('#st-m')) { A.closeMenu(); return manage(); } if (e.target.closest('#st-new')) { A.closeMenu(); return create(); }
       const s = e.target.closest('[data-st]'); if (s) { if (send(s.dataset.st) && !e.shiftKey) A.closeMenu(); return; }
       A.emojiClick(e);
     };
@@ -55,6 +56,7 @@ export function createStick(A) {
   // ---------- картинка → стикер ----------
   async function moving(b) { if (b.type === 'image/gif') return true; const u = new Uint8Array(await b.slice(0, 64).arrayBuffer()), s = String.fromCharCode(...u); return (s.startsWith('RIFF') && s.includes('ANIM')) || (s.includes('PNG') && s.includes('acTL')); }
   async function make(b) {
+    if (b.ready && b.size <= MAX) return { blob: b, mime: b.type, ...b.ready }; // из редактора: второй раз не пережимаем
     if (await moving(b)) { if (b.size > MAX) throw new Error('движущаяся картинка больше 512 КБ'); return { blob: b, mime: b.type || 'image/webp' }; }
     const im = await createImageBitmap(b, { imageOrientation: 'from-image' }), k = Math.min(1, SIDE / Math.max(im.width, im.height)), c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k)); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height); im.close?.();
@@ -75,7 +77,7 @@ export function createStick(A) {
   // ---------- паки сервера ----------
   function manage() {
     A.openModal(`<div class="dlg wide-list pks"><h2>${icon('sticker', 18)}Паки стикеров</h2><div class="pk-l" id="pk-l"></div><input type="file" id="pk-i" accept="image/png,image/webp,image/gif,image/jpeg" multiple hidden><input type="file" id="pk-f"${window.zv?.mobile ? '' : ' accept=".rpack,application/json"'} multiple hidden><div class="hint" id="pk-s"></div>
-      <div class="dlg-btns">${canAdd() ? `<button type="button" class="btn" id="pk-in">${icon('download', 16)}Из файла</button><button type="button" class="btn primary" id="pk-n">${icon('plus', 16)}Новый пак</button><span class="sp_"></span>` : ''}<button type="button" class="btn" data-close>Закрыть</button></div></div>`);
+      <div class="dlg-btns"><button type="button" class="icon-btn" data-help title="Как сделать свои стикеры" aria-label="Как сделать свои стикеры">${icon('help', 18)}</button>${canAdd() ? `<button type="button" class="btn" id="pk-in">${icon('download', 16)}Из файла</button><button type="button" class="btn primary" id="pk-n">${icon('plus', 16)}Новый пак</button><span class="sp_"></span>` : ''}<button type="button" class="btn" data-close>Закрыть</button></div></div>`);
     list(); let to = null; const st = (t) => { const e = $('#pk-s'); if (e) e.textContent = t || ''; }, busy = (on) => { for (const b of document.querySelectorAll('.pks .btn, .pks .icon-btn')) if (!b.hasAttribute('data-close')) b.disabled = on; };
     if (canAdd()) {
       $('#pk-n').onclick = () => { to = null; $('#pk-i').click(); }; $('#pk-in').onclick = () => $('#pk-f').click();
@@ -94,14 +96,40 @@ export function createStick(A) {
   const n_ = (n) => `${n} ${U.plural(n, 'стикер', 'стикера', 'стикеров')}`;
   function list() { const e = $('#pk-l'); if (e) e.innerHTML = S.packs.length ? S.packs.map((p) => `<div class="pk1" data-id="${p.id}"><button type="button" class="pk0" data-k="open"><span class="pkt"><b data-nt>${esc(p.name)}</b><small>${n_(p.list.length)} · <span data-nt>${esc(p.by)}</span></small></span><span class="pkv">${p.list.slice(0, 6).map((f) => img(f)).join('')}</span></button><button type="button" class="icon-btn" data-k="more" title="Ещё" aria-label="Ещё">${icon('dots', 18)}</button></div>`).join('') : `<p class="hint">${canAdd() ? 'Паков пока нет. Выберите сразу несколько картинок, и из них получится пак для всех на сервере. Готовый пак добавляется файлом .rpack.' : 'Паков пока нет. Добавить их может модератор.'}</p>`; }
   const rename = (p) => A.dialog({ title: 'Название пака', field: { label: 'Название', value: p.name, max: 40 }, ok: 'Сохранить', onOk: (v, err) => { if (!v.f1.trim()) { err('Введите название'); return false; } net.send({ t: 'pack_name', id: p.id, name: v.f1.trim() }); }, onClose: () => setTimeout(manage, 0) });
-  function naming(files) {
-    const urls = files.slice(0, 12).map((f) => URL.createObjectURL(f));
-    A.openModal(`<form class="dlg" id="pkn" autocomplete="off"><h2>${icon('sticker', 18)}Новый пак</h2><div class="pkv big">${urls.map((u) => `<img src="${u}" alt="">`).join('')}</div><label class="field"><span class="lbl">Название</span><input class="txt" id="pkn-n" maxlength="40" placeholder="Например, Наши" autofocus></label><div class="dlg-err" id="pkn-e"></div><div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="submit" class="btn primary" id="pkn-ok">Создать</button></div></form>`, { onClose: () => urls.forEach((u) => URL.revokeObjectURL(u)) });
-    $('#pkn').onsubmit = async (e) => {
-      e.preventDefault(); const name = $('#pkn-n').value.trim(), b = $('#pkn-ok'); if (!name) { $('#pkn-e').textContent = 'Введите название'; return; } b.disabled = true;
-      const ids = await put(files, (i, n) => { b.textContent = `${i} из ${n}…`; }); if (!ids.length) { b.disabled = false; b.textContent = 'Создать'; return; }
-      const id = await made(name, ids); if (id) toast(`Пак «${name}» готов, он есть у всех на сервере`, 'ok'); manage();
-    };
+  // ---------- новый пак: картинки можно поправить до того, как пак увидят все ----------
+  async function naming(files, was = '') {
+    const l = files.map((f) => ({ f, url: URL.createObjectURL(f) })); let name = was;
+    for (const v of l) v.mv = await moving(v.f).catch(() => false);
+    const cell = (v, i) => `<div class="pkc"><button type="button" data-e="${i}"${v.mv ? ' disabled' : ''} aria-label="Изменить картинку"><img src="${v.url}" alt="">${v.mv ? '' : `<i>${icon('edit', 13)}</i>`}</button><button type="button" class="pkx" data-x="${i}" title="Убрать" aria-label="Убрать">${icon('x', 12)}</button></div>`;
+    const free = () => l.forEach((v) => URL.revokeObjectURL(v.url));
+    (function show() {
+      let hold = false;
+      A.openModal(`<form class="dlg pkn" id="pkn" autocomplete="off"><h2>${icon('sticker', 18)}Новый пак</h2><span class="hint">Нажмите на картинку, чтобы обрезать её, убрать фон или добавить подпись</span><div class="pkg" id="pk-g">${l.map(cell).join('')}</div><label class="field"><span class="lbl">Название</span><input class="txt" id="pkn-n" maxlength="40" placeholder="Например, Наши"${A.MOBILE ? '' : ' autofocus'}></label><div class="dlg-err" id="pkn-e"></div><div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="submit" class="btn primary" id="pkn-ok">Создать</button></div></form>`, { onClose: () => { if (!hold) free(); } });
+      const n = $('#pkn-n'); n.value = name; n.oninput = () => { name = n.value; };
+      $('#pk-g').onclick = async (e) => {
+        const x = e.target.closest('[data-x]'), b = e.target.closest('[data-e]');
+        if (x) { const [v] = l.splice(+x.dataset.x, 1); URL.revokeObjectURL(v.url); if (!l.length) return A.closeModal(); $('#pk-g').innerHTML = l.map(cell).join(''); return; }
+        if (!b) return; const v = l[+b.dataset.e]; hold = true; const f = await editSticker(A, v.f, { title: 'Изменить стикер' }); if (f) { URL.revokeObjectURL(v.url); v.f = f; v.url = URL.createObjectURL(f); } show();
+      };
+      $('#pkn').onsubmit = async (e) => {
+        e.preventDefault(); const t = name.trim(), b = $('#pkn-ok'); if (!t) { $('#pkn-e').textContent = 'Введите название'; return; } b.disabled = true;
+        const ids = await put(l.map((v) => v.f), (i, k) => { b.textContent = `${i} из ${k}…`; }); if (!ids.length) { b.disabled = false; b.textContent = 'Создать'; return; }
+        const id = await made(t, ids); if (id) { toast(`Пак «${t}» готов, он есть у всех на сервере`, 'ok'); A.closeModal(); open($('#emo'), id); } else manage();
+      };
+    })();
+  }
+
+  // ---------- один стикер: картинка → редактор → пак ----------
+  let inp = null; const pick = (many) => new Promise((ok) => { inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/webp,image/gif,image/jpeg'; inp.multiple = many; inp.onchange = () => ok([...inp.files].slice(0, PER)); inp.oncancel = () => ok([]); inp.click(); });
+  async function create() { const fs = await pick(true); if (fs.length > 1) naming(fs); else if (fs[0]) one(fs[0]); }
+  async function one(f) { const m = await moving(f).catch(() => false), r = m ? f : await editSticker(A, f, { ok: 'Дальше' }); if (r) where(r); }
+  /** В какой пак положить: свой, чужой по праву модератора или новый. */
+  function where(f) {
+    const l = S.packs.filter(own), url = URL.createObjectURL(f);
+    A.openModal(`<form class="dlg stw" id="stw" autocomplete="off"><h2>${icon('sticker', 18)}В какой пак положить</h2><div class="stw-p"><img src="${url}" alt=""></div>${l.length ? `<div class="stw-l">${l.map((p) => `<button type="button" class="pk0" data-w="${p.id}"><img src="${esc(A.fileUrl(p.list[0]))}" alt=""><span class="pkt"><b data-nt>${esc(p.name)}</b><small>${n_(p.list.length)}</small></span></button>`).join('')}</div>` : ''}<label class="field"><span class="lbl">${l.length ? 'Или новый пак' : 'Название нового пака'}</span><input class="txt" id="stw-n" maxlength="40" placeholder="Например, Наши"${l.length || A.MOBILE ? '' : ' autofocus'}></label><div class="dlg-err" id="stw-e"></div><div class="dlg-btns"><button type="button" class="btn" data-close>Отмена</button><button type="submit" class="btn primary">Создать пак</button></div></form>`, { onClose: () => URL.revokeObjectURL(url) });
+    let busy = false; const go = async (fn) => { if (busy) return; busy = true; const ids = await put([f]), id = ids.length && await fn(ids); busy = false; if (id) { A.closeModal(); open($('#emo'), id); } };
+    $('#stw').onclick = (e) => { const b = e.target.closest('[data-w]'), p = b && S.packs.find((v) => v.id === b.dataset.w); if (!p) return; if (p.list.length >= PER) { $('#stw-e').textContent = 'В этом паке уже 120 стикеров'; return; } go((ids) => net.send({ t: 'pack_add', id: p.id, files: ids }) && (toast(`Стикер теперь в паке «${p.name}»`, 'ok'), p.id)); };
+    $('#stw').onsubmit = (e) => { e.preventDefault(); const t = $('#stw-n').value.trim(); if (!t) { $('#stw-e').textContent = 'Введите название'; return; } go(async (ids) => { const id = await made(t, ids); if (id) toast(`Пак «${t}» готов, он есть у всех на сервере`, 'ok'); return id; }); };
   }
   function prune(id) {
     const p = S.packs.find((x) => x.id === id); if (!p) return manage();
@@ -127,15 +155,60 @@ export function createStick(A) {
   }
   /** Из фотографии в чате. */
   async function fromPhoto(anchor, f) {
-    const go = async (p) => {
-      let b; try { const r = await fetch(A.fileUrl(f.id)); if (!r.ok) throw 0; b = await r.blob(); } catch { return toast('Файл не открылся', 'warn'); }
-      if (!p) return naming([new File([b], f.name, { type: b.type || f.mime })]); const ids = await put([b]); if (ids.length && net.send({ t: 'pack_add', id: p.id, files: ids })) toast(`Стикер теперь в паке «${p.name}»`, 'ok');
-    };
-    const l = S.packs.filter(own); if (!l.length) return go(null);
-    A.openMenu(anchor, [...l.map((p) => ({ label: p.name, icon: 'sticker', fn: () => go(p) })), '-', { label: 'Новый пак', icon: 'plus', fn: () => go(null) }], { head: '<div class="menu-head">В какой пак положить</div>' });
+    let b; try { const r = await fetch(A.fileUrl(f.id)); if (!r.ok) throw 0; b = await r.blob(); } catch { return toast('Файл не открылся', 'warn'); }
+    one(new File([b], f.name, { type: b.type || f.mime }));
   }
+
+  // ---------- инструкция ----------
+  const HOW = {
+    one: ['Один стикер', [
+      [`<span class="hw-in">Сообщение…<i>${icon('smile', 17)}</i></span>`, 'Откройте стикеры', 'Нажмите смайлик у поля сообщения и выберите вкладку «Стикеры».'],
+      [`<span class="hw-b">${icon('plus', 14)}Создать</span>`, 'Выберите картинку', 'Нажмите «Создать» и укажите любое фото или рисунок.'],
+      ['<img src="hero/n-fox-m.webp" alt=""><i class="hw-r"></i><img src="img/st-b.webp" alt="">', 'Сделайте из неё стикер', 'Выберите кадр, уберите фон одной кнопкой, добавьте подпись. Если осталось лишнее, сотрите кистью.'],
+      [`<span class="hw-k"><img src="hero/n-wolf-m.webp" alt=""><b>Наши</b></span>`, 'Положите в пак', 'Выберите свой пак или назовите новый. Стикер сразу появится у всех на сервере, нажмите на него, чтобы отправить.'],
+    ], 'Создать стикер', 'plus', () => create()],
+    pack: ['Сразу пак', [
+      [`<span class="hw-b">${icon('gear', 14)}Паки</span><span class="hw-b on">${icon('plus', 14)}Новый пак</span>`, 'Начните пак', 'Смайлик → «Стикеры» → «Паки» → «Новый пак».'],
+      ['<span class="hw-g"><img src="hero/n-wolf-m.webp" alt=""><img src="hero/n-panda-m.webp" alt=""><img src="hero/n-robot-m.webp" alt=""><img src="hero/n-dragon-m.webp" alt=""></span>', 'Отметьте картинки', 'Выделите сразу несколько, до 120 штук. Подходят PNG, JPG, WebP и GIF. Движущаяся картинка — до 512 КБ.'],
+      [`<span class="hw-g"><img src="img/st-b.webp" alt=""><u>${icon('edit', 15)}</u></span>`, 'Поправьте, если нужно', 'Нажмите на картинку, чтобы обрезать её, убрать фон или подписать. Лишнюю уберите крестиком.'],
+      ['<span class="hw-in">Наши</span><span class="hw-b on">Создать</span>', 'Назовите и создайте', 'Пак сразу появится у всех на сервере. Менять его можете вы и модераторы.'],
+    ], 'Собрать пак', 'plus', async () => { const fs = await pick(true); if (fs.length) naming(fs); }],
+    file: ['Готовый пак', [
+      [`<span class="hw-f">${icon('file', 20)}<b>.rpack</b></span>`, 'Возьмите файл пака', 'Это один файл с названием и всеми картинками. Его может прислать друг с другого сервера.'],
+      [`<span class="hw-b">${icon('gear', 14)}Паки</span><span class="hw-b on">${icon('download', 14)}Из файла</span>`, 'Добавьте на сервер', 'Смайлик → «Стикеры» → «Паки» → «Из файла». Можно выбрать сразу несколько файлов.'],
+      [`<span class="hw-m">${icon('dots', 18)}</span><span class="hw-b">${icon('download', 14)}Сохранить файлом</span>`, 'Поделитесь своим', 'На компьютере: «Паки», затем «⋯» рядом с паком → «Сохранить файлом, чтобы поделиться».'],
+      [`<span class="hw-k"><img src="img/st-b.webp" alt=""><b>${icon('sticker', 14)}Сделать стикером</b></span>`, 'Берите картинки из чата', 'Откройте меню сообщения с картинкой и нажмите «Сделать стикером».'],
+    ], 'Открыть паки', 'gear', () => manage()],
+  };
+  function how(k = 'one') {
+    const h = HOW[k]; A.closeMenu();
+    A.openModal(`<div class="dlg stq"><h2>${icon('sticker', 18)}Как сделать свои стикеры</h2><div class="sg">${Object.entries(HOW).map(([v, [n]]) => `<button type="button" data-h="${v}" aria-pressed="${v === k}">${n}</button>`).join('')}</div><ol>${h[1].map(([p, t, d]) => `<li><div class="hw-p" aria-hidden="true">${p}</div><div><b>${t}</b><span>${d}</span></div></li>`).join('')}</ol>${canAdd() ? '' : '<p class="hint">На этом сервере стикеры добавляют модераторы.</p>'}<div class="dlg-btns"><button type="button" class="btn" data-close>Закрыть</button>${canAdd() ? `<button type="button" class="btn primary" id="hw-go">${icon(h[3], 16)}${h[2]}</button>` : ''}</div></div>`);
+    $('.stq').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) return how(b.dataset.h); if (e.target.closest('#hw-go')) { if (!srv()) return toast('Сначала подключитесь к серверу', 'warn'); A.closeModal(); h[4](); } };
+  }
+  document.addEventListener('click', (e) => { if (e.target.closest?.('[data-help]')) { e.preventDefault(); how(); } });
+
+  // ---------- крупный показ: навели мышь или подержали палец ----------
+  const Z = document.createElement('div'); Z.id = 'stz'; Z.setAttribute('aria-hidden', 'true'); Z.innerHTML = '<img alt="">'; document.body.append(Z); let zt = 0, zc = null;
+  const big = (cell) => {
+    const im = cell.querySelector('img'); if (!im?.naturalWidth || !cell.isConnected) return; const r = im.getBoundingClientRect(), chat = cell.classList.contains('stk1'), m = chat ? null : $('#menu').getBoundingClientRect(), on = Z.classList.contains('on') && !chat;
+    let s = Math.min(chat ? 26 * 16 : 20 * 16, innerHeight - 24, innerWidth - 24), x = r.left + r.width / 2 - s / 2, y = r.top + r.height / 2 - s / 2;
+    if (m) { if (m.left - 20 >= s) x = m.left - s - 10; else if (innerWidth - m.right - 20 >= s) x = m.right + 10; else { const up = r.top - 16, dn = innerHeight - r.bottom - 16; s = Math.min(s, Math.max(up, dn, 160)); x = r.left + r.width / 2 - s / 2; y = up >= dn ? r.top - s - 8 : r.bottom + 8; } }
+    x = Math.max(12, Math.min(x, innerWidth - s - 12)); y = Math.max(12, Math.min(y, innerHeight - s - 12));
+    Z.className = chat ? 'chat' : ''; Z.firstChild.src = im.src; Z.style.cssText = `left:${x}px;top:${y}px;width:${s}px;height:${s}px;` + (on ? 'opacity:1' : `transform:translate(${r.left + r.width / 2 - x - s / 2}px,${r.top + r.height / 2 - y - s / 2}px) scale(${r.width / s})`); void Z.offsetWidth; Z.className += ' on'; Z.style.transform = ''; Z.style.opacity = ''; zc?.classList.remove('zon'); zc = cell; cell.classList.add('zon');
+  };
+  const small = () => { clearTimeout(zt); zt = 0; if (zc) { zc.classList.remove('zon'); zc = null; Z.classList.remove('on'); } };
+  const cellOf = (t) => t?.closest?.('.st-g [data-st], .stk1:not(.gone)');
+  document.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse' || e.buttons) return; const b = cellOf(e.target); if (b === zc && b) return; if (!b) return small(); clearTimeout(zt); zt = setTimeout(big, zc && !b.classList.contains('stk1') ? 40 : b.classList.contains('stk1') ? 350 : 160, b); });
+  for (const [t, o] of [['scroll', true], ['wheel', { capture: true, passive: true }], ['keydown', true]]) document.addEventListener(t, small, o); addEventListener('blur', small); document.addEventListener('pointerleave', small);
+  let hp = null, hold = false; // палец: подержать — показать, вести по стикерам — листать, отпустить — убрать
+  document.addEventListener('pointerdown', (e) => { small(); hold = false; if (e.pointerType === 'mouse') return; const b = e.target.closest?.('.st-g [data-st]'); if (!b) return; hp = [e.clientX, e.clientY]; zt = setTimeout(() => { hold = true; navigator.vibrate?.(12); big(b); }, 320); }, true);
+  document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || !hp) return; if (!hold) { if (Math.hypot(e.clientX - hp[0], e.clientY - hp[1]) > 10) { small(); hp = null; } return; } const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('.st-g [data-st]'); if (b && b !== zc) big(b); });
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, (e) => { if (e.pointerType === 'mouse') return; hp = null; if (t === 'pointerup' || !hold) small(); });
+  document.addEventListener('touchmove', (e) => { if (hold) e.preventDefault(); }, { passive: false }); document.addEventListener('touchend', () => { if (zc) small(); });
+  document.addEventListener('click', (e) => { if (hold) { hold = false; if (e.target.closest?.('.st-g')) { e.preventDefault(); e.stopImmediatePropagation(); } } }, true);
+  document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.st-g [data-st]')) e.preventDefault(); }, true);
   net.on('packs', (m) => { S.packs = m.packs || []; if (wait && m.nonce === wait.nonce) { wait.ok(m.made || ''); wait = null; } list(); if ($('#st-g') && $('#menu .emo-pick') && tab === 'st') { $('#pk-b').innerHTML = body(); grid(); } A.renderFeed('keep'); });
   document.addEventListener('click', (e) => { const b = e.target.closest?.('.stk1'); if (b && S.packs.some((p) => p.id === b.dataset.pack)) open($('#emo'), b.dataset.pack); });
   document.addEventListener('error', (e) => { const i = e.target; if (i.tagName === 'IMG' && i.closest?.('.stk1')) i.closest('.stk1').classList.add('gone'); }, true);
-  return { open, manage, html, load, fromPhoto, canAdd };
+  return { open, manage, html, load, fromPhoto, canAdd, how };
 }
