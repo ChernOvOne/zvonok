@@ -828,6 +828,10 @@
   "ZV_GROUP_PASS не задан или короче 8 символов": "ZV_GROUP_PASS nicht gesetzt oder kürzer als 8 Zeichen"
  },
  "plurals": {
+  "стикер|стикера|стикеров": ["Sticker", "Sticker"],
+  "тема|темы|тем": ["Thema", "Themen"],
+  "файл|файла|файлов": ["Datei", "Dateien"],
+  "ядро|ядра|ядер": ["Kern", "Kerne"],
   "участник|участника|участников": [
    "Teilnehmer",
    "Teilnehmer"

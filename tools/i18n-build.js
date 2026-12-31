@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const dir = path.join(__dirname, '..', 'renderer', 'i18n');
-const { keys } = JSON.parse(fs.readFileSync(path.join(dir, 'keys.json'), 'utf8'));
+const { keys, plurals = [] } = JSON.parse(fs.readFileSync(path.join(dir, 'keys.json'), 'utf8'));
 let bad = 0;
 for (const lang of ['en', 'de']) {
   const f = path.join(dir, `${lang}.json`);
@@ -13,6 +13,7 @@ for (const lang of ['en', 'de']) {
   const extra = JSON.parse(fs.readFileSync(path.join(dir, 'extra.json'), 'utf8'))[lang] || {};
   Object.assign(d.t, extra);
   const miss = keys.filter((k) => !d.t[k]);
+  const pl = plurals.filter((k) => !(d.plurals || {})[k]); if (pl.length) { bad++; console.log(lang, 'нет форм числа:', pl); }
   const ph = (s) => (s.match(/\{\d+\}/g) || []).sort().join();
   const wrong = Object.entries(d.t).filter(([k, v]) => ph(k) !== ph(v));
   if (miss.length || wrong.length) { bad++; console.log(lang, 'без перевода:', miss.length, miss.slice(0, process.env.ALL ? 999 : 5), 'вставки не совпадают:', wrong.slice(0, 5)); }

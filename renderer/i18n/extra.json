@@ -1258,7 +1258,8 @@
   "Свой пак: «Паки» → «Новый пак», выберите сразу несколько картинок. Большие Rumpus уменьшит сам. Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.": "Your own pack: “Packs” → “New pack”, then select several images at once. Rumpus shrinks large ones for you. A ready-made pack is added with “From file”: it's an .rpack file a friend can send you.",
   "Смайлик у поля сообщения → «Стикеры». Паки общие: добавил один, пользуются все на сервере.": "Smiley next to the message field → “Stickers”. Packs are shared: one person adds them, everyone on the server uses them.",
   "Стикеры и паки": "Stickers and packs",
-  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "To come back to someone's message, open its menu → “Remind me…”. Everything scheduled is shown in the bar above the input field and in the “+” menu."
+  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "To come back to someone's message, open its menu → “Remind me…”. Everything scheduled is shown in the bar above the input field and in the “+” menu.",
+  ", начал(а)": ", started by"
  },
  "de": {
   "{0} показывает экран — смотреть": "{0} teilt den Bildschirm — ansehen",
@@ -2519,6 +2520,7 @@
   "Свой пак: «Паки» → «Новый пак», выберите сразу несколько картинок. Большие Rumpus уменьшит сам. Готовый пак добавляется кнопкой «Из файла» — это файл .rpack, его может прислать друг.": "Eigenes Paket: „Pakete“ → „Neues Paket“, dann mehrere Bilder auf einmal auswählen. Große verkleinert Rumpus selbst. Ein fertiges Paket fügst du mit „Aus Datei“ hinzu: Das ist eine .rpack-Datei, die dir ein Freund schicken kann.",
   "Смайлик у поля сообщения → «Стикеры». Паки общие: добавил один, пользуются все на сервере.": "Smiley neben dem Nachrichtenfeld → „Sticker“. Pakete sind gemeinsam: Einer fügt sie hinzu, alle auf dem Server nutzen sie.",
   "Стикеры и паки": "Sticker und Pakete",
-  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "Um auf eine fremde Nachricht zurückzukommen, öffne ihr Menü → „Erinnern…“. Alles Geplante siehst du in der Leiste über dem Eingabefeld und im Menü „+“."
+  "Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».": "Um auf eine fremde Nachricht zurückzukommen, öffne ihr Menü → „Erinnern…“. Alles Geplante siehst du in der Leiste über dem Eingabefeld und im Menü „+“.",
+  ", начал(а)": ", begonnen von"
  }
 }
