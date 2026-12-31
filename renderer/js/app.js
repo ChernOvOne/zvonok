@@ -10,6 +10,7 @@ import { createView } from './view.js';
 import { createPlus } from './plus.js';
 import { createTalk } from './talk.js';
 import { createStick } from './stick.js';
+import { createEve } from './eve.js';
 
 const zv = window.zv;
 const $ = (s, r = document) => r.querySelector(s);
@@ -38,6 +39,7 @@ let sfx = null; // настройка звуков и мелодий (js/sfx.js)
 let plus = null; // упоминания, сборы в игру, «Момент», рисование (js/plus.js)
 let talk = null; // виды комнат, темы, отложенные сообщения (js/talk.js)
 let stick = null; // стикеры и паки (js/stick.js)
+let eve = null; // итоги вечера (js/eve.js)
 let view = null; // всё видимое: расположение, темы, карточки, нижняя полоса (js/view.js)
 
 const user = (id) => S.users.find((u) => u.id === id);
@@ -868,19 +870,19 @@ function msgHtml(m, prev) {
     const st = m.ts <= (d.otherRead || 0) ? 'read' : m.ts <= (d.otherDelivered || 0) ? 'got' : 'sent';
     tick = `<span class="tick ${st}" title="${{ read: 'Прочитано', got: 'Доставлено', sent: 'Отправлено' }[st]}">${st === 'sent' ? '✓' : '✓✓'}</span>`;
   }
-  const rp = m.reply ? `<button type="button" class="reply-q" data-jump="${m.reply.id}" style="--c:${esc(m.reply.author.color)}"><b>${esc(m.reply.author.name)}</b><span>${esc(U.plain(m.reply.text) || { voice: 'Голосовое сообщение', photo: 'Фото', video: 'Видео', file: m.reply.fname || 'Файл', sticker: 'Стикер' }[m.reply.kind] || 'Сообщение')}</span></button>` : '';
+  const rp = m.reply ? `<button type="button" class="reply-q" data-jump="${m.reply.id}" style="--c:${esc(m.reply.author.color)}"><b>${esc(m.reply.author.name)}</b><span>${esc(U.plain(m.reply.text) || { voice: 'Голосовое сообщение', photo: 'Фото', video: 'Видео', file: m.reply.fname || 'Файл', sticker: 'Стикер', eve: 'Итоги вечера' }[m.reply.kind] || 'Сообщение')}</span></button>` : '';
   const fw = m.fwd ? `<div class="fwd">${icon('send', 12, 2.4)}Переслано от <b style="color:${esc(m.fwd.color)}">${esc(m.fwd.name)}</b></div>` : '';
   const rs = Object.entries(m.reactions || {}).filter(([, l]) => l.length);
   const reacts = rs.length ? `<div class="reacts">${rs.map(([e, l]) => `<button type="button" class="react${l.includes(S.me.id) ? ' mine' : ''}" data-react="${e}" title="${esc(l.map((id) => user(id)?.name || (id === m.author.id ? m.author.name : '…')).join(', '))}">${e}<b>${l.length}</b></button>`).join('')}</div>` : '';
-  const cont2 = cont && !m.reply && !m.fwd;
+  const cont2 = cont && !m.reply && !m.fwd && !m.eve;
   // в личке имя и так в шапке, у своих сообщений — тем более
-  const head = !cont2 && !mine && !(r?.dm && !r.group);
-  return `<div class="msg${cont2 ? ' cont' : ''}${mine ? ' me' : ''}${m.pin ? ' pinned' : ''}${plus.atMe(m) ? ' hit' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}${m.st ? ' stm' : ''}" data-id="${m.id}">
-    ${cont2 || mine ? '' : `<span class="msg-av" data-who="${m.author.id}">${avatar(m.author, 34)}</span>`}
+  const head = !cont2 && !mine && !(r?.dm && !r.group) && !(m.eve && !m.fwd);
+  return `<div class="msg${cont2 ? ' cont' : ''}${mine ? ' me' : ''}${m.pin ? ' pinned' : ''}${plus.atMe(m) ? ' hit' : ''}${S.editing === m.id ? ' editing' : ''}${S.replyTo?.id === m.id ? ' replying' : ''}${m.st ? ' stm' : ''}${m.eve ? ' ekw' : ''}" data-id="${m.id}">
+    ${cont2 || mine || m.eve ? '' : `<span class="msg-av" data-who="${m.author.id}">${avatar(m.author, 34)}</span>`}
     <div class="msg-body" style="--c:${esc(m.author.color || '#888')}">
       ${head ? `<div class="mh"><b>${esc(m.author.name)}</b>${r && !r.dm ? roleTag(roleOf(m.author.id)) : ''}</div>` : ''}
       ${fw}${rp}
-      ${m.text ? `<div class="mt">${emojify(U.fmt(m.text, m.at, S.me.id), m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
+      ${m.eve ? eve.html(m) : ''}${m.text && !m.eve ? `<div class="mt">${emojify(U.fmt(m.text, m.at, S.me.id), m.text)}${m.edited ? ' <span class="edited">(изменено)</span>' : ''}</div>` : ''}
       ${m.st ? stick.html(m) : ''}
       ${m.poll ? pollHtml(m) : ''}
       ${plus.linkHtml(m)}
@@ -1122,7 +1124,7 @@ function msgMenu(anchor, id) {
     { label: 'Переслать', icon: 'send', fn: () => forwardDialog(m) },
   ];
   if (m.text) items.push({ label: 'Копировать текст', icon: 'copy', fn: () => { zv.copy(m.text); toast('Текст скопирован', 'ok'); } });
-  if (mine && m.text) items.push({ label: 'Изменить', icon: 'edit', fn: () => startEdit(id) });
+  if (mine && m.text && !m.eve) items.push({ label: 'Изменить', icon: 'edit', fn: () => startEdit(id) });
   if (talk.srv()) {
     items.push({ label: 'Напомнить…', icon: 'clock', fn: () => talk.remindMenu(anchor, m) });
     const ph = (m.files || []).find((f) => !f.expired && /^image\/(png|webp|gif|jpeg)$/.test(f.mime)); if (ph && stick.canAdd()) items.push({ label: 'Сделать стикером', icon: 'sticker', fn: () => stick.fromPhoto(anchor, ph) });
@@ -1979,7 +1981,7 @@ net.on('welcome', (m) => {
 net.on('home', (m) => { if (S.info) S.info.home = m.home; view.soon(); });
 // последние слова комнаты — для карточек и списка; сервер присылает их при входе, дальше ведём сами
 const kindOf = (m) => (m.st ? 'sticker' : m.poll ? 'poll' : m.voice ? 'voice' : m.text ? '' : m.files?.length ? { image: 'photo', video: 'video' }[U.fileKind(m.files[0].mime, m.files[0].name)] || 'file' : '');
-const brief = (m) => ({ id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.poll ? m.poll.q : m.text || m.files?.[0]?.name || '').slice(0, 140), k: kindOf(m) });
+const brief = (m) => ({ id: m.id, a: m.author.id, n: m.author.name, c: m.author.color, ts: m.ts, t: (m.poll ? m.poll.q : m.text || m.files?.[0]?.name || '').slice(0, 140), k: kindOf(m), ...(m.eve ? { eve: [m.eve.a, m.eve.b, m.eve.s, m.eve.wn] } : {}) });
 function noteMsg(m) {
   if (talk.noteMsg(m)) return;
   const r = S.rooms.find((x) => x.id === m.room) || dmById(m.room); if (!r) return;
@@ -2120,7 +2122,7 @@ net.on('msg', (m) => {
   const seen = vis && S.focused && !document.hidden;
   if (seen || mine) { if (vis) markRead(msg.room); else renderRooms(); }
   else {
-    const hit = plus.atMe(msg), loud = plus.loud(msg.room, hit); // hit — упомянули меня
+    const hit = plus.atMe(msg), loud = !msg.eve && plus.loud(msg.room, hit); // hit — упомянули меня; итоги вечера приходят тихо
     if (hit) S.at.add(msg.room);
     S.unread.set(msg.room, Math.max(0, S.unread.get(msg.room) || 0) + 1);
     updateUnread(); renderRooms();
@@ -3547,6 +3549,7 @@ function wireStatic() {
     const dl = e.target.closest('[data-dl]'); if (dl) { zv.download(fileUrl(dl.dataset.dl, true), dl.dataset.name); toast(`Скачиваю «${dl.dataset.name}»…`); return; }
     if (e.target.closest('#more')) { const c = chat(S.sel); loadHistory(S.sel, c.list[0]?.id); return; }
     const sp = e.target.closest('.spoiler'); if (sp) { sp.classList.add('open'); return; }
+    if (eve.click(e)) return;
     const jm = e.target.closest('[data-jump]'); if (jm) { jumpTo(jm.dataset.jump); return; }
     const rc = e.target.closest('[data-react]'); if (rc) { net.send({ t: 'react', room: S.sel, id: rc.closest('.msg').dataset.id, emoji: rc.dataset.react }); return; }
     const act = e.target.closest('[data-act]');
@@ -4275,7 +4278,7 @@ function startBg(e) {
     if (msg.author.id === S.me.id) return;
     b.unread.set(msg.room, (b.unread.get(msg.room) || 0) + 1);
     updateUnread();
-    const hit = plus.atMe(msg); if (!plus.loud(msg.room, hit, e.st)) return;
+    const hit = plus.atMe(msg); if (msg.eve || !plus.loud(msg.room, hit, e.st)) return;
     if (!dnd()) { if (hit) sounds.mention(); else sounds.message(); zv.attention(); }
     const r = b.rooms.find((x) => x.id === (up || msg.room));
     const d = b.dms.find((x) => x.id === msg.room);
@@ -4561,6 +4564,9 @@ const FAQ = [
     <p>Картинку из чата тоже можно сделать стикером: меню сообщения → «Сделать стикером». Понравился чужой стикер — нажмите на него, откроется весь пак.</p>`],
   ['Отправить позже и напомнить', `<p>Напишите сообщение и нажмите правой кнопкой на «Отправить» (на телефоне — подержите палец). Выберите время, и сервер отправит его сам, даже если вы не в сети.</p>
     <p>Чтобы вернуться к чужому сообщению, откройте его меню → «Напомнить…». Всё отложенное видно в полоске над полем ввода и в меню «+».</p>`],
+  ['Итоги вечера', `<p>Когда все разошлись, в чат комнаты приходит карточка: сколько вы просидели, кто когда был, во что играли, что смотрели и какие моменты сохранили. Она приходит тихо, без звука.</p>
+    <p>Карточка появляется, если хотя бы двое пробыли вместе от 10 минут. Игры попадают в неё от тех, у кого включено «Показывать, во что я играю». Разговоры сервер не слышит и не записывает, он считает только время.</p>
+    <p>Владелец может собрать все итоги в одной комнате или выключить их: «Управление сервером → Итоги вечера».</p>`],
   ['Временные комнаты и повторяющиеся события', `<p>При создании комнаты отметьте «Временная»: она исчезнет вместе с чатом через минуту после того, как все выйдут. Передумали — «Оставить комнату насовсем» в её меню.</p>
     <p>Событие может повторяться каждый день, каждую неделю, раз в две недели или раз в месяц. Напоминания приходят каждый раз. Один раз можно пропустить: «⋯» у события → «Пропустить этот раз».</p>`],
   ['Карточки ссылок', `<p>Под ссылкой в чате появляется картинка и заголовок страницы. Страницу открывает ваш сервер, поэтому сайт не видит адреса участников. Видео с YouTube из карточки можно сразу включить всем: «Смотреть вместе». Владелец может выключить карточки в «Управлении сервером».</p>`],
@@ -4732,6 +4738,7 @@ function renderAdmin() {
         <label class="field"><span class="lbl">Хранить файлы, дней</span><input class="txt" id="ad-days" type="number" min="1" max="3650" value="${st.fileDays}"></label></div>
       <div class="switches"><div class="sw"><div>Участники могут создавать комнаты<small>Если выключить — только модераторы и выше</small></div>${tg('ad-rooms', st.membersRooms)}</div>
         ${st.links === undefined ? '' : `<div class="sw"><div>Карточки ссылок в чате<small>Сервер сам открывает ссылку и показывает заголовок и картинку. Адреса участников сайту не видны</small></div>${tg('ad-links', st.links)}</div>`}</div>
+      ${st.eve === undefined ? '' : `<label class="field"><span class="lbl">Итоги вечера</span><select class="select" id="ad-eve"><option value="">В чат той же комнаты</option>${S.rooms.filter((r) => r.kind !== 'forum').map((r) => `<option value="${r.id}" data-nt${st.eve === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}<option value="off"${st.eve === 'off' ? ' selected' : ''}>Не присылать</option></select><span class="hint">Когда все разошлись, в чат приходит карточка: кто сколько был, во что играли, что смотрели. Если выбрать одну комнату, карточки соберутся в ней, кроме комнат с паролем и групп</span></label>`}
       <div class="field"><span class="lbl">Кто может приглашать</span><div class="seg2" id="ad-invp">${[['all', 'Все'], ['mod', 'Модераторы и выше'], ['admin', 'Только админы']].map(([v, t]) => `<button type="button" data-v="${v}" class="${st.invitePerm === v ? 'sel' : ''}">${t}</button>`).join('')}</div></div>
       ${st.route ? `<div class="field"><span class="lbl">Как идёт связь у всех по умолчанию</span>
         ${st.turn ? `<div class="seg two" id="ad-route">
@@ -4782,7 +4789,7 @@ function renderAdmin() {
   if (tgl) tgl.onclick = () => tgl.setAttribute('aria-checked', String(tgl.getAttribute('aria-checked') !== 'true'));
   const sv = $('#ad-save', body);
   if (sv) sv.onclick = () => {
-    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', ...(tgl ? { links: tgl.getAttribute('aria-checked') === 'true' } : {}), invitePerm: $('#ad-invp .sel')?.dataset.v, route: $('#ad-route .sel')?.dataset.v });
+    net.send({ t: 'admin_set', name: $('#ad-name').value.trim(), color: col, maxFileMB: +$('#ad-mb').value, fileDays: +$('#ad-days').value, membersRooms: tgr.getAttribute('aria-checked') === 'true', ...(tgl ? { links: tgl.getAttribute('aria-checked') === 'true' } : {}), ...($('#ad-eve') ? { eve: $('#ad-eve').value } : {}), invitePerm: $('#ad-invp .sel')?.dataset.v, route: $('#ad-route .sel')?.dataset.v });
     toast('Настройки сервера сохранены', 'ok');
   };
   const inv = $('#ad-inv', body);
@@ -4934,6 +4941,7 @@ sfx = createSfx({
 talk = createTalk({
   S, zv, MOBILE, net, sounds, toast, room, canUse, chat, brief, saveCfg, saveReadSoon, updateUnread, fileUrl, upload, openModal, closeModal, openMenu, dialog, canManage, myCan, selectRoom, goMsg, fmtWhen, send, clearInput, renderFeed, renderComposer, dnd, plus: () => plus, view: () => view,
 });
+eve = createEve({ avatar, room, goMsg });
 stick = createStick({
   S, net, toast, fileUrl, upload, openModal, closeModal, openMenu, closeMenu, dialog, myCan, saveCfg, cancelReply, renderFeed, emojiHtml, emojiClick, MOBILE, talk: () => talk,
   saveBlob: (b, name) => zv.download(URL.createObjectURL(b), name),
@@ -4945,7 +4953,7 @@ plus = createPlus({
   canRooms: () => !S.info?.managed || S.info?.membersRooms !== false || myCan('rooms'),
 });
 view = createView({
-  plus, talk, REP, S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
+  plus, talk, eve, REP, S, zv, MOBILE, net, mic, voice, room, canUse, chat, fileUrl, saveCfg, toast, PROBLEM_TEXT, NS_OPTS,
   openModal, closeModal, openMenu, openSettings, openLightbox, listDevices,
   selectRoom, openWatch, joinVoice, leaveVoice, setMuted, setDeaf, startCam, stopCam, openSharePicker, stopShare, peerLine, renderCall, placeCams,
   newRoomDialog, roomMenu, groupDialog, groupMenu, groupSub, inviteDialog, searchDialog, pinsDialog, jumpTo, goMsg, eventDialog, eventMenu, fmtWhen, boardMenu,

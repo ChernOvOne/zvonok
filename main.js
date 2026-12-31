@@ -17,7 +17,7 @@ if (TEST && TEST.fakeMedia !== false) {
   if (TEST.micFile) app.commandLine.appendSwitch('use-file-for-fake-audio-capture', TEST.micFile); // свой звук вместо писка: замер громкости
 }
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,CalculateNativeWinOcclusion');
-app.setAppUserModelId('ru.zvonok.app');
+app.setAppUserModelId(app.isPackaged ? 'ru.zvonok.app' : 'ru.zvonok.app.dev'); // запуск из исходников — отдельная программа: иначе Windows отдаёт её значок и имя «Electron» установленному Rumpus
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'app',

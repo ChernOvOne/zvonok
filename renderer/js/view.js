@@ -106,8 +106,8 @@ export function createView(A) {
   // последнее сообщение одной строкой
   const KT = { voice: 'Голосовое', photo: 'Фото', video: 'Видео', file: 'Файл', sticker: 'Стикер' };
   const lastOf = (id) => raw(id)?.last || [];
-  const bt = (m) => (m.k === 'poll' ? `📊 ${nt(m.t)}` : m.k && m.k !== 'file' ? KT[m.k] || 'Файл' : m.t ? nt(U.plain(m.t)) : 'Сообщение');
-  const lastLine = (id) => { const m = lastOf(id).at(-1); return !m ? '' : (m.a === S.me.id ? 'Вы: ' : raw(id)?.group ? `${nt(m.n)}: ` : '') + bt(m); };
+  const bt = (m) => (m.eve ? A.eve.line(m.eve) : m.k === 'poll' ? `📊 ${nt(m.t)}` : m.k && m.k !== 'file' ? KT[m.k] || 'Файл' : m.t ? nt(U.plain(m.t)) : 'Сообщение');
+  const lastLine = (id) => { const m = lastOf(id).at(-1); return !m ? '' : (m.eve ? '' : m.a === S.me.id ? 'Вы: ' : raw(id)?.group ? `${nt(m.n)}: ` : '') + bt(m); };
   // вторая строка текстовой комнаты и обсуждений
   const talkLine = (r) => { if (!fo(r)) return lastLine(r.id) || (r.topic ? nt(r.topic) : r.locked && !r.access ? 'По паролю' : 'Пока пусто'); const t = T().newest(r.id); return t ? nt(t.title) : r.locked && !r.access ? 'По паролю' : r.topic ? nt(r.topic) : 'Тем пока нет'; };
   const nTop = (n) => `${n} ${U.plural(n, 'тема', 'темы', 'тем')}`;
@@ -171,7 +171,17 @@ export function createView(A) {
   // Какой сервер открыт: одна кнопка с названием, остальные серверы — в раскрывающемся списке. Число — непрочитанное на остальных
   function srvBtn() {
     const l = A.srvAll(), x = l.find((y) => y.cur); if (!x) return '<span></span>';
-    return `<div class="srvs"><button type="button" class="srvb" id="srv-pick" data-a="srv" aria-haspopup="menu" title="Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один" aria-label="Сервер «${esc(x.name)}». Открыть список серверов">${x.ic}<span class="tx"><small class="el">${x.rep ? '<span class="dot warn"></span>Запасной сервер' : x.cls === 'ok' ? 'Сервер' : `<span class="dot ${x.cls}"></span>${esc(x.txt)}`}</small><b class="el" data-nt>${esc(x.name)}</b></span>${nbn(l.reduce((a, y) => a + (y.cur ? 0 : y.n), 0))}${ico('down', 16)}</button></div>`;
+    // логотип слева от сервера: целиком, где есть место, в узком окне один знак; на телефоне его нет
+    const lg = G.nar ? '' : `<span class="lg_${G.w < 1100 ? ' m' : ''}" role="img" aria-label="Rumpus"></span>`;
+    return `<div class="srvs">${lg}<button type="button" class="srvb" id="srv-pick" data-a="srv" aria-haspopup="menu" title="Вы на этом сервере. Нажмите: сменить сервер, пригласить людей, добавить ещё один" aria-label="Сервер «${esc(x.name)}». Открыть список серверов">${x.ic}<span class="tx"><small class="el">${x.rep ? '<span class="dot warn"></span>Запасной сервер' : x.cls === 'ok' ? 'Сервер' : `<span class="dot ${x.cls}"></span>${esc(x.txt)}`}</small><b class="el" data-nt>${esc(x.name)}</b></span>${nbn(l.reduce((a, y) => a + (y.cur ? 0 : y.n), 0))}${ico('down', 16)}</button></div>`;
+  }
+  // в «Обычном» и «Лобби» место слева ограничено: если название сервера не помещается, от логотипа остаётся знак
+  let lgK = '';
+  function lgFit() {
+    const l = $('#tp .lg_'), b = $('#tp .srvb b'); if (!l || !b || G.w < 1100) { lgK = ''; return; }
+    const k = [G.w, G.V, b.textContent, document.body.dataset.look, G.ts].join('|'); if (k === lgK) return; lgK = k;
+    l.classList.remove('m'); const w = b.clientWidth; if (b.scrollWidth <= w) return;
+    l.classList.add('m'); if (b.clientWidth === w) l.classList.remove('m'); // название и так упёрлось в свой предел
   }
   const srvPre = () => { const l = G.nar ? A.srvAll() : []; return l.length > 1 ? `${nt(l.find((x) => x.cur)?.name || '')} · ` : ''; };
   const find = (c = '') => `<button type="button" class="find ${c}" data-a="find" aria-label="Найти" title="Найти или перейти, Ctrl K">${ico('search', 17)}<span>Найти или перейти</span><kbd data-nt>Ctrl K</kbd></button>`;
@@ -181,7 +191,7 @@ export function createView(A) {
     if (G.isle) return put(e, G.nar ? `${isle()}${V.page ? '' : hdBtns(1)}` : `${srvBtn()}<span class="ism">${G.w < 1180 ? '' : ib('step:-1', 'back', 'Предыдущая комната', 'sm')}${isle()}${G.w < 1180 ? '' : ib('step:1', 'next', 'Следующая комната', 'sm')}</span><span class="rt">${V.page ? '' : hdBtns(G.w < 1180)}</span>`);
     if (G.nar || G.V === 'list' || G.V === 'lobby') return put(e, srvBtn() + find());
     if (G.V === 'tabs') return put(e, `${srvBtn()}<nav class="tbs">${[vR(), tR()].filter((l) => l.length).map((l) => l.map((r) => { const n = ins(r.id); return tb('open:' + r.id, !V.page && (S.sel === r.id || G.tp?.up.id === r.id), `${ico(icoOf(r), 17)}<b data-nt>${esc(r.name)}</b>`, n.length ? `<span class="ct" title="${esc(names(n))}">${n.length}</span>` : nb(r.id)); }).join('')).join('<i class="tsp"></i>')}${ib('newroom', 'plus', 'Новая комната', 'sm')}</nav><nav class="tbs r">${dm()}${ev()}${find('sq')}</nav>`);
-    put(e, `${srvBtn()}<nav class="pills">${tb('home', G.home || (!V.page && !dmOn), `${ico('home', 17)}<b>Комнаты</b>`)}${dm()}${ev()}</nav><span class="rt">${find('sq')}</span>`);
+    return put(e, `${srvBtn()}<nav class="pills">${tb('home', G.home || (!V.page && !dmOn), `${ico('home', 17)}<b>Комнаты</b>`)}${dm()}${ev()}</nav><span class="rt">${find('sq')}</span>`);
   }
 
   // ---------- слева: комнаты, события, личные ----------
@@ -454,7 +464,7 @@ export function createView(A) {
     if (two) return [cl, 'open:' + k, `${bg}<header>${hd}${un}</header><footer>${sub}${w > 236 ? add : ''}</footer>${eo}`];
     const free = h - 34 - 30 - 40 - 26, big = h > 330 && w > 330;
     const tc = w > 900 ? 3 : w > 560 ? 2 : 1, mr = 52 * z, tall = free > mr; // высокая карточка: слова целиком и с именем, низкая: одной строкой
-    const mid = F ? `<div class="tl_" style="--c:${tc}">${l.slice(0, tc * Math.max(1, Math.floor((free + 26) / (big ? 50 * z : 42 * z)))).map((t) => { const x = S.unread.has(t.id); return `<button type="button" class="tl1${x ? ' un' : ''}" data-a="open:${t.id}" data-topic="${t.id}">${t.pin ? ico('pin', 14) : x ? '<i class="fr"></i>' : ''}<span class="tx"><b class="el" data-nt>${esc(t.title)}</b><small class="el">${t.last && t.n ? `${nt(t.last.n)}: ${bt(t.last)}` : `${nt(t.by.name)}`}</small></span><span class="rn">${t.n ? `${ico('chat', 13)}${t.n}` : ''}</span></button>`; }).join('')}</div>`
+    const mid = F ? `<div class="tl_" style="--c:${tc}">${l.slice(0, tc * Math.max(1, Math.floor((free + 11) / ((big ? 49 : 40) * z)))).map((t) => { const x = S.unread.has(t.id); return `<button type="button" class="tl1${x ? ' un' : ''}" data-a="open:${t.id}" data-topic="${t.id}">${t.pin ? ico('pin', 14) : x ? '<i class="fr"></i>' : ''}<span class="tx"><b class="el" data-nt>${esc(t.title)}</b><small class="el">${t.last && t.n ? `${nt(t.last.n)}: ${bt(t.last)}` : `${nt(t.by.name)}`}</small></span><span class="rn">${t.n ? `${ico('chat', 13)}${t.n}` : ''}</span></button>`; }).join('')}</div>`
       : `<div class="hm_">${ms.slice(-Math.max(1, Math.min(4, Math.floor(free / (tall ? mr : 30 * z))))).map((m) => (tall ? `<span class="tkm">${face({ id: m.a, name: m.n, color: m.c }, 28)}<span class="tx"><b class="el" data-nt>${esc(m.n)}</b><span>${bt(m)}</span></span></span>` : msgLine(m))).join('')}</div>`;
     const ft = F ? `<span class="lm el">${tot ? nTop(tot) : idle}</span>${add}` : `<span class="lm el">${ms.length ? ago(lt) : idle}</span>`;
     return [cl + (big ? ' big' : ''), 'open:' + k, `${bg}<header>${hd}${un}</header>${(F ? l.length : ms.length) ? mid : '<div class="hm_"></div>'}<footer>${ft}</footer>${eo}`];
@@ -585,7 +595,7 @@ export function createView(A) {
       st.setProperty('--nw', G.nav / 16 + 'rem'); st.setProperty('--mw', (G.nav || (G.rail ? 60 : 236)) / 16 + 'rem'); const cw = V.cw || ui('cw'), sh = V.sh || ui('sh'); st.setProperty('--cw', (cw ? clamp(320, cw, G.cw - 340) : G.mode ? clamp(330, G.cw * .27, 480) : clamp(420, G.cw * .42, 760)) / 16 + 'rem'); if (sh) st.setProperty('--sh', sh + '%'); else st.removeProperty('--sh');
       if (G.mini) return mini();
       set('view', G.V); set('home', G.home); set('edit', V.edit); set('solo', G.solo); set('col', G.col); set('dm', !V.page && G.p?.dm); set('p', V.page || (G.fo ? 'forum' : '')); $('.nav').hidden = !G.col; const sh_ = $('.sheet'); if (!V.page && G.V === 'cards' && G.p && !G.p.dm) sh_.dataset.f = 'c:' + (G.tp?.up.id || S.sel); else delete sh_.dataset.f;
-      top_(); nav(); dock(); head(); $('#body').hidden = !!V.page || G.fo; $('#page').hidden = !V.page && !G.fo;
+      if (top_()) lgK = ''; lgFit(); nav(); dock(); head(); $('#body').hidden = !!V.page || G.fo; $('#page').hidden = !V.page && !G.fo;
       panel(); if (G.home) home(); else if (V.page === 'events') events(); else if (G.fo) T().page(HP(), G.p); // список людей раньше: от него зависит ширина карточек
       stage(); if (!V.page) wall(); $('#cgrip').hidden = !G.side || G.solo;
       put($('#tabs'), !G.nar ? '' : [['rooms', 'home', 'Комнаты', nbn(sum(S.rooms))], ['dms', 'chat', 'Личные', nbn(sum(S.dms))], ['events', 'cal', 'События', ''], ['set', 'gear', 'Настройки', '']].map(([k, i, t, n]) => `<button type="button" data-a="tab:${k}" aria-current="${(V.page === 'events' ? 'events' : V.dms ? 'dms' : 'rooms') === k}">${ico(i, 22)}<span>${t}</span>${n}</button>`).join(''));

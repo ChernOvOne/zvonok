@@ -730,6 +730,33 @@ function client(id, name, p = pass, extra = {}) {
       await pause(700); const jd = await client('newsAAAAAA', 'Кот', iu.k, { secret: 'secret-news-1111111111' }); const wd = await jd.wait((m) => m.t === 'welcome');
       check((await jd.wait((m) => m.t === 'remind')).mid === sm.m.id && !wd.later.later.length, 'пропущенное напоминание приходит, когда человек вернулся'); jd.ws.close();
     }
+    // ---------- итоги вечера ----------
+    if (process.env.ZV_EVE_TICK) {
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      const mk = async (o) => { own.send({ t: 'room_create', nonce: o.name, ...o }); return (await own.wait((m) => m.t === 'room_created' && m.nonce === o.name)).id; };
+      const ev1 = await mk({ name: 'Вечерняя' }), ev2 = await mk({ name: 'Итоги', kind: 'text' }), ev3 = await mk({ name: 'Тайный вечер', pass: 'тайна2' });
+      const e1 = await client('eveAAAAAAA', 'Ира', iu.k, { secret: 'secret-eve-11111111111' }), e2 = await client('eveBBBBBBB', 'Лев', iu.k, { secret: 'secret-eve-22222222222' }); await e2.wait((m) => m.t === 'welcome');
+      const card = (room, ms = 4000) => own.wait((m) => m.t === 'msg' && m.m.eve && m.m.room === room, ms).then((m) => m.m, () => null), join = (c, room) => c.send({ t: 'join_voice', room }), out = (c) => c.send({ t: 'leave_voice' });
+      e1.send({ t: 'status', text: 'Играет в Dota 2' }); e2.send({ t: 'status', text: 'просто сижу' });
+      join(e1, ev1); await pause(700); join(e2, ev1); await pause(300);
+      e1.send({ t: 'speaking', on: true }); await pause(400); e1.send({ t: 'speaking', on: false }); e1.send({ t: 'msg', room: ev1, text: 'как дела' }); e2.send({ t: 'wt', act: 'set', kind: 'yt', vid: 'aqz-KE-bpKQ', name: 'YouTube' });
+      join(own, ev1); await pause(300); out(own); await pause(400); out(e2); await pause(2000);
+      const c1 = await card(ev1, 1500), v = c1?.eve || {}; out(e1);
+      check(!!c1 && c1.author.id === 'srv' && /^Итоги: .*Ира/.test(c1.text), 'один остался ждать — вечер всё равно закончился, карточка в чате комнаты');
+      check(v.wn === 3 && v.max === 3 && v.who?.[2]?.n === 'Хозяин' && v.s <= 2 && v.b - v.a < 1900 && v.who[2].p.length === 1 && v.who[0].p[0][1] >= v.who[2].p[0][1], 'время считается, пока в комнате хотя бы двое, у каждого своё', v);
+      check(v.g?.[0]?.n === 'Dota 2' && v.g[0].w.join() === 'eveAAAAAAA' && v.w?.[0] === 'YouTube' && v.v?.[0] === 'eveAAAAAAA' && v.m === 1 && !v.rn, 'в итогах игра, просмотр, кто больше говорил и сообщения', v);
+      own.send({ t: 'edit', room: ev1, id: c1.id, text: 'подделка' }); e1.send({ t: 'del', room: ev1, id: c1.id }); own.send({ t: 'msg', room: 'general', reply: c1.id, text: 'x', fwd: { room: ev1, id: c1.id } });
+      check((await own.wait((m) => m.t === 'msg' && m.m.fwd && m.m.room === 'general')).m.eve?.s === v.s && !own.inbox.some((m) => (m.t === 'del' || m.t === 'edit') && m.id === c1.id), 'итоги можно переслать, но не переписать; удаляет их только модератор');
+      own.send({ t: 'admin_set', eve: ev2 }); own.send({ t: 'admin_get' }); check((await own.wait((m) => m.t === 'admin' && m.settings.eve === ev2)).settings.eve === ev2, 'для итогов можно выбрать одну комнату');
+      for (const c of [e1, e2]) { c.send({ t: 'unlock', room: ev3, pass: 'тайна2' }); } own.send({ t: 'room_create', name: 'Разовая', tmp: true, nonce: 'rz' }); const ev4 = (await own.wait((m) => m.t === 'room_created' && m.nonce === 'rz')).id;
+      join(e1, ev4); join(e2, ev4); await pause(1400); out(e1); out(e2); const c2 = await card(ev2); check(c2?.eve.rn === 'Разовая' && c2.eve.r === ev4 && /комнаты «Разовая»/.test(c2.text), 'итоги временной комнаты приходят в выбранную');
+      join(e1, ev3); join(e2, ev3); await pause(1400); out(e1); out(e2); const c3 = await card(ev3); check(!!c3 && !c3.eve.rn, 'из комнаты под паролем итоги не выходят');
+      own.send({ t: 'admin_set', eve: 'нет такой' }); own.send({ t: 'admin_set', eve: 'off' }); join(e1, ev1); join(e2, ev1); await pause(1400); out(e1); out(e2); check(!(await card(ev1, 1300)), 'выключили — итогов нет');
+      own.send({ t: 'admin_set', eve: '' }); join(e1, ev1); join(e2, ev1); await pause(500); out(e1); out(e2); check(!(await card(ev1, 1300)), 'заглянули на минуту — итогов нет');
+      own.send({ t: 'admin_set', eve: ev2 }); own.inbox.splice(0, own.inbox.length, ...own.inbox.filter((m) => m.t !== 'dms')); own.send({ t: 'group_create', name: 'Своя компания', with: ['eveAAAAAAA', 'eveBBBBBBB'] });
+      const gd = (await own.wait((m) => m.t === 'dms' && m.open)).open; join(e1, gd); await pause(100); join(e2, gd); await pause(1400); out(e1); out(e2); const c5 = await card(gd); check(!!c5 && !c5.eve.rn && c5.eve.wn === 2, 'итоги группового звонка остаются в группе');
+      own.send({ t: 'admin_set', eve: '' }); e1.ws.close(); e2.ws.close();
+    }
     jb.ws.close();
   }
   // участники не в сети видны, им можно написать
