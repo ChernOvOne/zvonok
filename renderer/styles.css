@@ -328,7 +328,6 @@ kbd.wait { background: var(--acc-soft); color: var(--acc-hi); animation: blink 1
 .cemoji { width: 1.375rem; height: 1.375rem; object-fit: contain; vertical-align: -5px; margin: 0 1px; }
 .sticker { width: 8rem; height: 8rem; object-fit: contain; display: block; margin: 2px 0; }
 .menu:has(> .emo-pick), .menu:has(> .board) { overflow: hidden; width: auto; max-width: calc(100vw - 1rem); }
-.emo-pick { width: 18.75rem; display: flex; flex-direction: column; gap: .5rem; padding: 4px; flex: 1 1 auto; min-height: 0; }
 .emo-scroll { flex: 1 1 auto; min-height: 3.75rem; max-height: 20.625rem; overflow-y: auto; display: flex; flex-direction: column; gap: .375rem; padding-right: 2px; }
 .emo-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .emo-grid button { height: 2.125rem; border-radius: calc(.5rem * var(--r)); font-size: calc(1.25rem * var(--ts)); display: grid; place-items: center; }

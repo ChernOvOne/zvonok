@@ -16,12 +16,17 @@ export function createPlus(A) {
 
   // ---------- уведомления по комнатам: все, только упоминания, тишина ----------
   const NTF = [['all', 'Все сообщения'], ['at', 'Только упоминания'], ['off', 'Ничего']];
-  const ntf = (id, st = S.cfg) => (st?.notif || {})[id] || 'all';
+  const NTF_F = [['my', 'Мои темы и упоминания'], ['all', 'Все темы'], ['at', 'Только упоминания'], ['off', 'Ничего']];
+  // у обсуждений без настройки шумят только темы, где вы пишете; у темы может быть и своя настройка
+  function ntf(id, st = S.cfg) {
+    const n = st?.notif || {}, up = A.upOf(id); if (!up) return n[id] || (A.isForum(id) ? 'my' : 'all');
+    const f = n[id] || n[up] || 'my'; return f === 'my' ? (A.mineTopic(id, st) ? 'all' : 'at') : f;
+  }
   function setNtf(id, v) {
-    const n = { ...(S.cfg.notif || {}) }; if (v === 'all') delete n[id]; else n[id] = v;
+    const n = { ...(S.cfg.notif || {}) }; if (v === (A.isForum(id) ? 'my' : A.upOf(id) ? '' : 'all')) delete n[id]; else n[id] = v;
     zv.cfgSet({ notif: null }); A.saveCfg({ notif: n }); A.updateUnread(); A.renderAll();
   }
-  const ntfItem = (anchor, r) => ({ label: `Уведомления: ${NTF.find(([k]) => k === ntf(r.id))[1].toLowerCase()}`, icon: ntf(r.id) === 'off' ? 'bellOff' : 'bell', fn: () => A.openMenu(anchor, NTF.map(([k, t]) => ({ label: t, icon: k === 'off' ? 'bellOff' : k === 'at' ? 'at' : 'bell', on: ntf(r.id) === k, fn: () => setNtf(r.id, k) })), { head: `<div class="menu-head">Уведомления — «<span data-nt>${esc(r.name)}</span>»</div>` }) });
+  const ntfItem = (anchor, r, L = r.kind === 'forum' ? NTF_F : NTF) => ({ label: `Уведомления: ${L.find(([k]) => k === ntf(r.id))[1].toLowerCase()}`, icon: ntf(r.id) === 'off' ? 'bellOff' : 'bell', fn: () => A.openMenu(anchor, L.map(([k, t]) => ({ label: t, icon: k === 'off' ? 'bellOff' : k === 'at' ? 'at' : 'bell', on: ntf(r.id) === k, fn: () => setNtf(r.id, k) })), { head: `<div class="menu-head">Уведомления — «<span data-nt>${esc(r.name)}</span>»</div>` }) });
   /** Нужно ли шуметь об этом сообщении. */
   const loud = (id, hit, st) => { const k = ntf(id, st); return k === 'all' || (k === 'at' && hit); };
 
@@ -66,7 +71,7 @@ export function createPlus(A) {
     const go = () => net.send({ t: 'wt', act: 'set', kind: 'yt', vid: b.dataset.lyt, name: 'YouTube' });
     if (S.wt) return toast('Уже смотрите — закончить можно кнопкой над видео');
     if (S.voiceRoom) return go();
-    const r = A.room(S.sel); if (!r || r.dm) return toast('Сначала зайдите в комнату', 'warn');
+    const r = A.room(S.sel); if (!r || r.dm || r.kind) return toast('Сначала зайдите в голосовую комнату', 'warn');
     A.joinVoice(r.id).then(() => { if (S.voiceRoom === r.id) setTimeout(go, 400); });
   });
 
@@ -77,7 +82,7 @@ export function createPlus(A) {
   const mine = (g) => g.ans[S.me?.id]?.s;
   const G_HID = new Set(); // спрятал плашку сам
   function gDialog(roomId) {
-    const cur = A.room(roomId || S.sel), last = S.cfg.gameLast || [], rooms = S.rooms.filter(A.canUse), was = cur && !cur.dm ? cur.id : 'tmp';
+    const cur = A.room(roomId || S.sel), last = S.cfg.gameLast || [], rooms = S.rooms.filter((r) => A.canUse(r) && !r.kind), was = cur && !cur.dm && !cur.kind ? cur.id : 'tmp';
     let need = S.cfg.gameNeed || 4;
     A.openModal(`<form class="dlg gth" autocomplete="off"><h2>${icon('gamepad', 18)}Собрать в игру</h2>
       <label class="field"><span class="lbl">Во что играем</span><input class="txt" id="g-game" maxlength="60" list="g-list" value="${esc(S.game || last[0] || '')}" placeholder="Начните писать название" autofocus></label><datalist id="g-list" data-nt></datalist>

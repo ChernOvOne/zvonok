@@ -750,7 +750,9 @@ const REACTIONS = new Set(['👍', '❤️', '😂', '😮', '😢', '🔥', '�
 const canAccess = (u, r) => !!r && (r.up ? canAccess(u, r.up) : r.dm ? r.dm.includes(u.id) : !(SET.roomBans[r.id] || []).includes(u.id) && (!r.hash || u.unlocked.has(r.id) || (SET.access[u.id] || []).includes(r.id)));
 const presence = () => [...users.values()].map(pub);
 const packsOut = () => SET.packs.map((p) => ({ id: p.id, name: p.name, by: p.by, byId: p.byId, list: p.list.map((s) => s.f) }));
-const laterOut = (id) => ({ t: 'later', later: SET.later.filter((x) => x.by === id).sort((a, b) => a.ts - b.ts), reminds: SET.reminds.filter((x) => x.by === id && !x.due).sort((a, b) => a.ts - b.ts) });
+// когда: «через столько-то» считаем по часам сервера, у людей они бывают неверные
+const whenTs = (m) => (Number(m.in) > 0 ? Date.now() + Math.round(Number(m.in)) : Math.round(Number(m.ts) || 0));
+const laterOut = (id) => ({ t: 'later', now: Date.now(), later: SET.later.filter((x) => x.by === id).sort((a, b) => a.ts - b.ts), reminds: SET.reminds.filter((x) => x.by === id && !x.due).sort((a, b) => a.ts - b.ts) });
 /** Отправить отложенное от имени автора, даже если он сейчас не в сети. */
 function sendLater(x, u = users.get(x.by)) {
   const n = SET.names[x.by]; if (!n || SET.bans[x.by]) return;
@@ -1387,7 +1389,7 @@ function handle(user, m, conn) {
     }
     // ---------- отложенные сообщения и «напомнить» ----------
     case 'later_add': {
-      const r = roomById(m.room), ts = Math.round(Number(m.ts) || 0), text = cleanText(m.text, 4000).trim(), fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10).filter((id) => files.has(id));
+      const r = roomById(m.room), ts = whenTs(m), text = cleanText(m.text, 4000).trim(), fl = (Array.isArray(m.files) ? m.files : []).slice(0, 10).filter((id) => files.has(id));
       if (!canAccess(user, r) || r.kind === 'forum' || (!text && !fl.length)) return;
       const far = fl.length ? Math.max(1, CFG.fileDays - 1) : 366; // файлы на сервере живут не вечно
       if (ts < Date.now() + 5e3 || ts > Date.now() + far * 864e5) return send(conn.ws, { t: 'notice', text: fl.length && ts > Date.now() ? `С файлами можно отложить не больше чем на ${far} дн.` : 'Укажите время в будущем' });
@@ -1403,7 +1405,7 @@ function handle(user, m, conn) {
       return send(user.ws, laterOut(user.id));
     }
     case 'remind_add': {
-      const r = roomById(m.room), x = canAccess(user, r) && r.kind !== 'forum' && hist(r.id).find((y) => y.id === m.id), ts = Math.round(Number(m.ts) || 0);
+      const r = roomById(m.room), x = canAccess(user, r) && r.kind !== 'forum' && hist(r.id).find((y) => y.id === m.id), ts = whenTs(m);
       if (!x || ts < Date.now() + 5e3 || ts > Date.now() + 366 * 864e5) return send(conn.ws, { t: 'notice', text: 'Укажите время в будущем' });
       if (SET.reminds.filter((y) => y.by === user.id).length >= 100) return send(conn.ws, { t: 'notice', text: 'Напоминаний уже 100, больше нельзя' });
       SET.reminds = SET.reminds.filter((y) => !(y.by === user.id && y.mid === x.id));

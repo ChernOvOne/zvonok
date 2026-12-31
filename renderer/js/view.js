@@ -78,13 +78,13 @@ export function createView(A) {
   // ---------- комнаты и личные ----------
   const KW = [[/игр|game|дот|dota|кс\b|cs|танк|рейд|raid|катк/i, 'game', 'g-arcade'], [/кино|фильм|сериал|movie|film|watch/i, 'tv', 'kino'], [/муз|music|радио/i, 'music', 'neon'], [/работ|work|учеб|учёб|дел[ао]|проект/i, 'book', 'rassvet'], [/стрим|stream/i, 'video', 'g-neon']];
   const kw = (r) => KW.find(([x]) => x.test(r.name));
-  const icoOf = (r) => (r.locked && !r.access ? 'lock' : r.icon || (r.tmp && 'clock') || kw(r)?.[1] || (r.locked ? 'lock' : S.rooms[0]?.id === r.id ? 'wave' : ['chat', 'wave', 'star', 'moon'][hash(r.id) % 4]));
+  const icoOf = (r) => (r.locked && !r.access ? 'lock' : r.icon || { text: 'lines', forum: 'topics', topic: 'topics' }[r.kind] || (r.tmp && 'clock') || kw(r)?.[1] || (r.locked ? 'lock' : S.rooms[0]?.id === r.id ? 'wave' : ['chat', 'wave', 'star', 'moon'][hash(r.id) % 4]));
   const DEF = ['zakat', 'les', 'kamin', 'sneg', 'zvezdy', 'rassvet', 'g-tavern'];
   // картинка комнаты: какую поставил админ; не ставил — подбираем сами, чтобы главный экран не был пустым
   function bgOf(r) {
     if (!r || !ui('art')) return null;
     if (r.bg) return r.bg.n ? null : r.bg;
-    if (r.dm) return null;
+    if (r.dm || r.kind) return null; // текстовые без картинки админа спокойные: там читают
     return { p: kw(r)?.[2] || (S.rooms[0]?.id === r.id ? 'gorod' : r.locked ? 'zvezdy' : DEF[S.rooms.indexOf(r) % DEF.length]), d: 30 };
   }
   const bgSrc = (b, z = '') => (b.u ? b.u : b.f ? A.fileUrl(b.f) : /^[a-z0-9-]+$/.test(b.p || '') ? `img/bg/${b.p}${z}.webp` : '');
@@ -92,19 +92,25 @@ export function createView(A) {
   const ins = (id) => S.users.filter((u) => u.voice === id).sort((a, b) => (isMe(a) - isMe(b)) || a.name.localeCompare(b.name, 'ru')).map((u) => u.id);
   const names = (a) => a.map((w) => uo(w).name).join(', ');
   const dms = () => [...S.dms].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0)).map((d) => A.room(d.id)).filter(Boolean);
+  // виды комнат: голосовая (без пометки), текстовая и обсуждения. Голос есть только в первой и в личных
+  const T = () => A.talk, vc = (r) => !!r && (r.dm || !r.kind), fo = (r) => r?.kind === 'forum';
+  const vR = () => S.rooms.filter(vc), tR = () => S.rooms.filter((r) => !vc(r)), vr0 = () => (S.rooms.find((r) => r.id === S.cfg.lastVoice && vc(r)) || S.rooms.find(vc))?.id;
   const raw = (id) => S.rooms.find((r) => r.id === id) || S.dms.find((d) => d.id === id);
-  const unr = (id) => S.unread.get(id) || 0;
+  const unr = (id) => (fo(raw(id)) ? T().unr(id) : S.unread.get(id) || 0), atOf = (id) => S.at.has(id) || (fo(raw(id)) && T().hasAt(id));
   const nbn = (n) => (n > 0 ? `<span class="nb">${n > 99 ? '99+' : n}</span>` : n ? '<span class="nb dot" title="Есть новые сообщения"></span>' : '');
-  const atb = '<span class="nb at_" title="Вас упомянули">@</span>', hush = (id) => !A.plus.loud(id, S.at.has(id));
-  const nb = (id) => (S.at.has(id) ? atb : hush(id) ? nbn(unr(id)).replace('class="nb', 'class="nb off') : nbn(unr(id)));
+  const atb = '<span class="nb at_" title="Вас упомянули">@</span>', hush = (id) => (fo(raw(id)) ? A.plus.ntf(id) === 'off' : !A.plus.loud(id, S.at.has(id)));
+  const nb = (id) => (atOf(id) ? atb : hush(id) ? nbn(unr(id)).replace('class="nb', 'class="nb off') : nbn(unr(id)));
   const sum = (l) => { let n = 0, d = 0; for (const x of l) { if (hush(x.id)) continue; const u = unr(x.id); if (u > 0) n += u; else if (u) d = -1; } return n || d; };
   const secs = (id) => { const t = S.talk?.[id]; if (t != null) return Math.max(0, t + Math.floor((Date.now() - (S.talkAt || 0)) / 1000)); return id === S.voiceRoom ? Math.max(0, Math.floor((Date.now() - (S.callSince || S.joinedAt || Date.now())) / 1000)) : 0; };
   const tm = (id, c = 'num') => `<span class="${c}" data-t="${id}">${fmt(secs(id))}</span>`;
   // последнее сообщение одной строкой
-  const KT = { voice: 'Голосовое', photo: 'Фото', video: 'Видео', file: 'Файл' };
+  const KT = { voice: 'Голосовое', photo: 'Фото', video: 'Видео', file: 'Файл', sticker: 'Стикер' };
   const lastOf = (id) => raw(id)?.last || [];
   const bt = (m) => (m.k === 'poll' ? `📊 ${nt(m.t)}` : m.k && m.k !== 'file' ? KT[m.k] || 'Файл' : m.t ? nt(U.plain(m.t)) : 'Сообщение');
   const lastLine = (id) => { const m = lastOf(id).at(-1); return !m ? '' : (m.a === S.me.id ? 'Вы: ' : raw(id)?.group ? `${nt(m.n)}: ` : '') + bt(m); };
+  // вторая строка текстовой комнаты и обсуждений
+  const talkLine = (r) => { if (!fo(r)) return lastLine(r.id) || (r.topic ? nt(r.topic) : r.locked && !r.access ? 'По паролю' : 'Пока пусто'); const t = T().newest(r.id); return t ? nt(t.title) : r.locked && !r.access ? 'По паролю' : r.topic ? nt(r.topic) : 'Тем пока нет'; };
+  const nTop = (n) => `${n} ${U.plural(n, 'тема', 'темы', 'тем')}`;
   const ago = (ts) => (!ts ? '' : U.dayKey(ts) === U.dayKey(Date.now()) ? U.fmtTime(ts) : U.dayKey(ts) === U.dayKey(Date.now() - 864e5) ? 'вчера' : new Date(ts).toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }));
   const msgLine = (m, f = 22) => `<span class="lm">${face({ id: m.a, name: m.n, color: m.c }, f)}<span class="el">${bt(m)}</span></span>`;
   // чем занят человек
@@ -127,20 +133,20 @@ export function createView(A) {
     if (view === 'cards' && nar && V.list && !V.dms && !V.page) V.page = 'home';
     if (view !== 'cards' && V.page === 'home') V.page = null;
     if (V.page !== 'home') V.edit = false;
-    const p = A.room(S.sel), id = S.sel, page = V.page, home = page === 'home', ok = !!p && A.canUse(p), one = !!p?.dm && !p.group;
+    const p = A.room(S.sel), id = S.sel, page = V.page, home = page === 'home', ok = !!p && A.canUse(p), foO = !page && ok && fo(p), one = !!p?.dm && !p.group;
     const n = !page && ok ? ins(id) : [], here = !page && !!p && S.voiceRoom === id, live = n.length > 0;
     const scr = here && (!!S.watch || !$('#wt').hidden), cams = here && (!!S.cam || S.users.some((u) => u.voice === id && u.cam)), mode = scr ? 'scr' : cams ? 'cams' : null;
     const dmo = !page && !!p?.dm && !isle_, col = nar || view === 'list' || view === 'lobby' || dmo;
-    const wide = w >= 1660 && view !== 'cards' && !isle_, panel = page !== 'events' && !(home && nar) && !V.edit && (V.panel ?? (!page && !nar && wide)), over = panel && w < 1240;
+    const wide = w >= 1660 && view !== 'cards' && !isle_, panel = page !== 'events' && !(home && nar) && !V.edit && (V.panel ?? (!page && !foO && !nar && wide)), over = panel && w < 1240;
     const nav = !col ? 0 : rail ? 76 : V.nw || ui('nw') || clamp(276, w * .19, 330), cw = w - nav - (panel && !over ? 288 : 0) - 16;
-    const people = !!p && !p.dm && !nar && (view === 'cards' || isle_ ? live : view === 'lobby' && !page) && cw >= 820 && h >= 520 && ui('split') !== 'top' && ok;
+    const people = vc(p) && !p.dm && !nar && (view === 'cards' || isle_ ? live : view === 'lobby' && !page) && cw >= 820 && h >= 520 && ui('split') !== 'top' && ok;
     const split = ui('split'), call = one && here && mode !== 'scr';
     const big = people || (here && !!(mode || one || S.stageBig || (nar ? V.grow ?? (view === 'lobby' || isle_) : isle_ || (split === 'side' ? cw >= 760 : cw >= 1180))));
     const side = big && !nar && (people || (split ? split === 'side' && cw >= 700 : cw >= (mode || isle_ ? 820 : 1180)));
     const rnd = view === 'cards' && people && !mode && h >= 660 && n.length <= 8, tall = view === 'lobby' && !nar && big && !mode && !one;
-    G = { w, h, nar, rail, mini, panel: !!panel, over, nav, cw, big, side, here, p, id, n, ok, one, home, col, rnd, tall, call, mode, isle: isle_, solo: here && big && (!!S.stageBig || (isle_ && side && V.nochat)), cap: view === 'cards' || isle_, people: view === 'cards' || view === 'lobby', V: view, ts: parseFloat(getComputedStyle(B).getPropertyValue('--ts')) || 1 };
+    G = { w, h, nar, rail, mini, fo: foO, vc: vc(p), tp: p?.kind === 'topic' ? p : null, panel: !!panel, over, nav, cw, big, side, here, p, id, n, ok, one, home, col, rnd, tall, call, mode, isle: isle_, solo: here && big && (!!S.stageBig || (isle_ && side && V.nochat)), cap: view === 'cards' || isle_, people: view === 'cards' || view === 'lobby', V: view, ts: parseFloat(getComputedStyle(B).getPropertyValue('--ts')) || 1 };
   }
-  const chatOn = () => !V.page && !(G.nar && V.list) && !G.mini && !G.solo;
+  const chatOn = () => !V.page && !G.fo && !(G.nar && V.list) && !G.mini && !G.solo;
 
   // ---------- переезд: запомнили, где стояло, перерисовали, доехало пружиной ----------
   function flip(go) {
@@ -174,7 +180,7 @@ export function createView(A) {
     const dmOn = !V.page && !!G.p?.dm, un = nbn(sum(S.dms)), ev = () => tb('events', V.page === 'events', `${ico('cal', 17)}<b>События</b>`), dm = () => tb('dms', dmOn, `${ico('chat', 17)}<b>Личные</b>`, un);
     if (G.isle) return put(e, G.nar ? `${isle()}${V.page ? '' : hdBtns(1)}` : `${srvBtn()}<span class="ism">${G.w < 1180 ? '' : ib('step:-1', 'back', 'Предыдущая комната', 'sm')}${isle()}${G.w < 1180 ? '' : ib('step:1', 'next', 'Следующая комната', 'sm')}</span><span class="rt">${V.page ? '' : hdBtns(G.w < 1180)}</span>`);
     if (G.nar || G.V === 'list' || G.V === 'lobby') return put(e, srvBtn() + find());
-    if (G.V === 'tabs') return put(e, `${srvBtn()}<nav class="tbs">${S.rooms.map((r) => { const n = ins(r.id); return tb('open:' + r.id, !V.page && S.sel === r.id, `${ico(icoOf(r), 17)}<b data-nt>${esc(r.name)}</b>`, n.length ? `<span class="ct" title="${esc(names(n))}">${n.length}</span>` : nb(r.id)); }).join('')}${ib('newroom', 'plus', 'Новая комната', 'sm')}</nav><nav class="tbs r">${dm()}${ev()}${find('sq')}</nav>`);
+    if (G.V === 'tabs') return put(e, `${srvBtn()}<nav class="tbs">${[vR(), tR()].filter((l) => l.length).map((l) => l.map((r) => { const n = ins(r.id); return tb('open:' + r.id, !V.page && (S.sel === r.id || G.tp?.up.id === r.id), `${ico(icoOf(r), 17)}<b data-nt>${esc(r.name)}</b>`, n.length ? `<span class="ct" title="${esc(names(n))}">${n.length}</span>` : nb(r.id)); }).join('')).join('<i class="tsp"></i>')}${ib('newroom', 'plus', 'Новая комната', 'sm')}</nav><nav class="tbs r">${dm()}${ev()}${find('sq')}</nav>`);
     put(e, `${srvBtn()}<nav class="pills">${tb('home', G.home || (!V.page && !dmOn), `${ico('home', 17)}<b>Комнаты</b>`)}${dm()}${ev()}</nav><span class="rt">${find('sq')}</span>`);
   }
 
@@ -184,14 +190,15 @@ export function createView(A) {
   const dt = (e) => { const d = new Date(e.ts); return `<span class="dt" data-nt>${d.getDate()}<small>${d.toLocaleDateString(LOC(), { month: 'short' }).replace('.', '').slice(0, 3)}</small></span>`; };
   const when = (e) => (e.ts <= Date.now() ? 'идёт сейчас' : A.fmtWhen(e.ts)), again = (e) => (e.rep ? `<span class="rep">${ico('repeat', 13)}${A.REP[e.rep]}</span>` : '');
   function roomRow(r) {
-    const n = ins(r.id), on = !V.page && S.sel === r.id, me = S.voiceRoom === r.id, last = lastLine(r.id);
-    return `<div class="rw${n.length ? ' live' : ''}" role="button" tabindex="0" data-a="open:${r.id}" data-room="${r.id}" aria-current="${on}" title="${G.rail ? esc(r.name) : ''}">${cur(on)}<span class="ic">${ico(icoOf(r))}</span>${G.rail && n.length ? `<span class="bdg"><span class="nb go">${n.length}</span></span>` : ''}<span class="tx"><span class="l1"><b data-nt>${esc(r.name)}</b>${n.length ? tm(r.id, 'tm') : ''}${n.length && !unr(r.id) ? '' : bdg(r.id)}</span><span class="l2"><span class="el">${n.length ? n.map((w) => `<span class="wh" data-w="${w}" data-nt>${esc(uo(w).name)}</span>`).join(', ') : last || (r.topic ? nt(r.topic) : r.locked && !r.access ? 'По паролю' : 'Никого нет')}</span></span></span>${me || (on && !G.nar) ? '' : `<button type="button" class="btn sm ${n.length ? 'go in' : 'hv'}" data-a="join:${r.id}">Зайти</button>`}</div>`;
+    const n = ins(r.id), on = !V.page && (S.sel === r.id || G.tp?.up.id === r.id), me = S.voiceRoom === r.id, last = lastLine(r.id), v = vc(r);
+    return `<div class="rw${n.length ? ' live' : ''}" role="button" tabindex="0" data-a="open:${r.id}" data-room="${r.id}" aria-current="${on}" title="${G.rail ? esc(r.name) : ''}">${cur(on)}<span class="ic">${ico(icoOf(r))}</span>${G.rail && n.length ? `<span class="bdg"><span class="nb go">${n.length}</span></span>` : ''}<span class="tx"><span class="l1"><b data-nt>${esc(r.name)}</b>${n.length ? tm(r.id, 'tm') : ''}${n.length && !unr(r.id) ? '' : bdg(r.id)}</span><span class="l2"><span class="el">${n.length ? n.map((w) => `<span class="wh" data-w="${w}" data-nt>${esc(uo(w).name)}</span>`).join(', ') : !v ? talkLine(r) : last || (r.topic ? nt(r.topic) : r.locked && !r.access ? 'По паролю' : 'Никого нет')}</span></span></span>${!v || me || (on && !G.nar) ? '' : `<button type="button" class="btn sm ${n.length ? 'go in' : 'hv'}" data-a="join:${r.id}">Зайти</button>`}</div>`;
   }
   const dmRow = (r, f = 36) => { const on = !V.page && S.sel === r.id; return `<button type="button" class="rw" data-a="open:${r.id}" data-dmr="${r.id}" aria-current="${on}" title="${G.rail ? esc(r.name) : ''}">${cur(on)}${face(r.group ? r.with : r.with.id, f, 1)}<span class="tx"><span class="l1"><b data-nt>${esc(r.name)}</b><time>${ago(r.lastTs)}</time></span><span class="l2"><span class="el">${lastLine(r.id) || esc(dmLine(r))}</span></span></span>${bdg(r.id)}</button>`; };
   function nav() {
     const only = G.nar ? V.dms : G.V === 'tabs' || G.V === 'cards', all = dms(), q = only && !G.rail && all.length > 7, f = q ? V.dq.toLowerCase() : '', l = all.filter((r) => !f || r.name.toLowerCase().includes(f)), e = evs()[0], on = V.page === 'events';
     const cats = ['']; for (const r of S.rooms) if (r.cat && !cats.includes(r.cat)) cats.push(r.cat);
-    const rl = cats.map((c) => { const x = S.rooms.filter((r) => (r.cat || '') === c); return x.length ? (c ? `<div class="cat" data-nt>${esc(c)}</div>` : '') + x.map(roomRow).join('') : ''; }).join('');
+    // без категории: сначала голосовые, под ними текстовые. В категориях порядок такой, какой сделал админ
+    const rl = cats.map((c) => { const x = S.rooms.filter((r) => (r.cat || '') === c); if (!x.length) return ''; if (c) return `<div class="cat" data-nt>${esc(c)}</div>` + x.map(roomRow).join(''); const a = x.filter(vc), b = x.filter((r) => !vc(r)); return a.map(roomRow).join('') + (b.length ? (a.length ? '<div class="cat">Переписка</div>' : '') + b.map(roomRow).join('') : ''); }).join('');
     const ev = `<h6><span>События</span>${ib('newev', 'plus', 'Новое событие', 'sm')}</h6>${e ? `<button type="button" class="rw" data-a="events" aria-current="${on}" title="События">${cur(on)}${dt(e)}<span class="tx"><span class="l1"><b class="el" data-nt>${esc(e.title)}</b></span><span class="l2"><span class="el">${when(e)}</span></span></span></button>` : ''}`;
     put($('#navq'), q ? `<label class="fld">${ico('search', 16)}<input id="dq" placeholder="Имя" autocomplete="off" aria-label="Найти человека"></label>` : ''); if (!q) V.dq = '';
     // на телефоне под чатами остальные люди сервера: кому ещё не писали
@@ -282,9 +289,9 @@ export function createView(A) {
 
   // ---------- шапка разговора ----------
   function hdBtns(few) {
-    const r = G.p; if (!r) return ''; const id = r.id, here = G.here, dm = r.dm, off = dm && !r.online && !G.n.length, j = S.joining;
+    const r = G.p; if (!r) return ''; if (G.tp || G.fo) return `${G.isle && G.tp ? (few ? ib('open:' + r.up.id, 'back', 'Все темы') : btn('open:' + r.up.id, 'Все темы', '', 'back')) : ''}${!G.fo ? '' : G.nar ? ib('newtopic:' + r.id, 'plus', 'Новая тема', 'gq') : btn('newtopic:' + r.id, 'Новая тема', 'pri', 'plus')}${!G.ok || few || G.nar ? '' : ib('search', 'search', 'Поиск по сообщениям')}${few && G.isle ? '' : ib('panel', 'users', 'Кто в сети', '', `aria-pressed="${G.panel}"`)}${ib('pop:room', 'more', 'Ещё', '', 'id="h-more"')}`; const id = r.id, here = G.here, dm = r.dm, off = dm && !r.online && !G.n.length, j = S.joining;
     // на телефоне нижней полосы вне разговора нет, поэтому войти в комнату можно прямо из шапки, даже если в ней пусто
-    const call = here || j ? '' : !dm ? (!G.nar || !G.ok ? '' : G.isle ? ib('join:' + id, 'phone', 'Зайти', 'gi', 'id="h-call"') : btn('join:' + id, 'Зайти', 'go cl', 'phone', 'id="h-call"')) : r.group ? btn('join:' + id, G.n.length ? 'Присоединиться' : 'Позвонить всем', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Никого нет в сети"' : ''}`) : btn('join:' + id, 'Позвонить', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Собеседник не в сети"' : ''}`);
+    const call = here || j || !G.vc ? '' : !dm ? (!G.nar || !G.ok ? '' : G.isle ? ib('join:' + id, 'phone', 'Зайти', 'gi', 'id="h-call"') : btn('join:' + id, 'Зайти', 'go cl', 'phone', 'id="h-call"')) : r.group ? btn('join:' + id, G.n.length ? 'Присоединиться' : 'Позвонить всем', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Никого нет в сети"' : ''}`) : btn('join:' + id, 'Позвонить', 'go cl', 'phone', `id="h-call"${off ? ' disabled title="Собеседник не в сети"' : ''}`);
     const vid = !call || !dm || (few && G.isle) ? '' : btn('joinv:' + id, 'Видео', 'cl', 'video', `id="h-vcall"${off ? ' disabled' : ''}`);
     const lk = !dm && !G.ok ? btn('open:' + id, G.nar ? 'Пароль' : 'Ввести пароль', 'pri', 'unlock', 'id="h-unlock"') : '';
     return `${call}${vid}${lk}${G.nar && here && !G.isle && !G.one && !G.mode ? ib('grow', 'grid', G.big ? 'Собеседники одной строкой' : 'Собеседники крупно', '', `aria-pressed="${G.big}"`) : ''}${G.isle && G.side && !S.stageBig ? ib('nochat', 'chat', G.solo ? 'Показать чат' : 'Убрать чат', '', `aria-pressed="${!G.solo}"`) : G.n.length && !G.nar && !G.isle && !S.stageBig && G.cw >= 820 && (here || G.people) ? ib('split', 'side', G.side ? 'Чат под разговором' : 'Чат сбоку от разговора', '', `aria-pressed="${G.side}"`) : ''}${here && G.big ? ib('big', S.stageBig ? 'mini' : 'max', S.stageBig ? 'Показать чат' : 'Развернуть на всё окно', '', `aria-pressed="${!!S.stageBig}"`) : ''}${!G.ok || few || G.nar ? '' : ib('search', 'search', 'Поиск по сообщениям')}${G.one && !G.nar && !few ? ib('fav', 'star', A.isFav(r.with.id) ? 'Убрать из избранного' : 'В избранное — будет сверху в списке людей', A.isFav(r.with.id) ? 'fav on' : 'fav') : ''}${few && G.isle ? '' : ib('panel', G.one && !G.nar ? 'pic' : 'users', G.one && !G.nar ? 'Сведения о человеке' : 'Кто в сети', '', `aria-pressed="${G.panel}"`)}${ib('pop:room', 'more', 'Ещё', '', 'id="h-more"')}`;
@@ -294,8 +301,8 @@ export function createView(A) {
     if (V.page === 'events') return put(h, `${ib('close', 'back', 'Назад', 'back')}<div class="t"><h2>События</h2><small>За 15 минут всем придёт напоминание</small></div>${!A.plus.srv() ? '' : G.nar ? ib('gather', 'gamepad', 'Собрать в игру') : btn('gather', 'Собрать в игру', '', 'gamepad')}${G.nar && A.plus.srv() ? ib('newev', 'plus', 'Новое событие') : btn('newev', 'Новое событие', 'pri', 'plus')}`);
     if (V.page || !r || G.isle) return put(h, '');
     const partner = G.one && G.n.some((w) => w === r.with.id);
-    const sub = G.one ? (G.here ? (partner ? `Разговор идёт ${tm(r.id)}` : 'Звоним…') : esc(dmLine(r))) : r.group ? esc(A.groupSub(r)) : !G.ok ? (r.banned ? 'Доступ закрыт' : 'Комната с паролем') : G.here ? '<span data-talk></span>' : G.n.length ? `${ppl(G.n.length)} в разговоре` : r.topic ? nt(r.topic) : r.tmp ? 'Временная: исчезнет, когда все выйдут' : 'Голос и чат';
-    put(h, `${ib('back', 'back', G.V === 'cards' ? 'Все комнаты' : 'Назад', 'back')}${r.dm ? (r.group ? face(r.with, 38) : `<span role="button" tabindex="0" aria-label="${esc(r.name)}" data-a="who:${r.with.id}">${face(r.with.id, 38, 1)}</span>`) : ''}<div class="t"${r.topic ? ` title="${esc(r.topic)}"` : ''}><h2 data-nt>${esc(r.name)}</h2><small>${r.dm ? '' : srvPre()}${sub}</small></div>${hdBtns()}`);
+    const sub = G.one ? (G.here ? (partner ? `Разговор идёт ${tm(r.id)}` : 'Звоним…') : esc(dmLine(r))) : r.group ? esc(A.groupSub(r)) : !G.ok ? (r.banned ? 'Доступ закрыт' : 'Комната с паролем') : G.here ? '<span data-talk></span>' : G.n.length ? `${ppl(G.n.length)} в разговоре` : G.tp ? `${nt(r.up.name)}, ${r.tp.closed ? 'тема закрыта' : `начал(а) ${nt(r.tp.by.name)}`}` : r.topic ? nt(r.topic) : r.tmp ? 'Временная: исчезнет, когда все выйдут' : G.fo ? (T().total(r) ? nTop(T().total(r)) : 'Обсуждения') : r.kind ? 'Текстовая комната' : 'Голос и чат';
+    put(h, `${G.tp ? ib('open:' + r.up.id, 'back', 'Все темы', 'back tpb') : ib('back', 'back', G.V === 'cards' ? 'Все комнаты' : 'Назад', 'back')}${r.dm ? (r.group ? face(r.with, 38) : `<span role="button" tabindex="0" aria-label="${esc(r.name)}" data-a="who:${r.with.id}">${face(r.with.id, 38, 1)}</span>`) : ''}<div class="t"${r.topic ? ` title="${esc(r.topic)}"` : ''}><h2 data-nt>${esc(r.name)}</h2><small>${r.dm ? '' : srvPre()}${sub}</small></div>${hdBtns()}`);
   }
   function wall() {
     const r = G.p, l = ui('look'), art = LOOKS.findIndex((x) => x[0] === l) >= CALM && ui('wall'); let b = bgOf(r), d = b?.d ?? 60;
@@ -335,7 +342,7 @@ export function createView(A) {
   }
   function dock() {
     if (!S.me) return;
-    const v = S.voiceRoom, b = $('#vpanel'), id = v || (!V.page && S.sel) || S.rooms[0]?.id, p = A.room(id), n = p ? ins(id) : [], room_ = G.w - (G.nar ? 0 : G.nav || (G.rail ? 60 : 236)) - (G.cap ? 40 : 16), off = S.muted || S.deaf, ptt = S.cfg.audio.mode === 'ptt' && S.pttHeld && !off;
+    const v = S.voiceRoom, b = $('#vpanel'), id = v || (!V.page && G.vc && S.sel) || vr0(), p = A.room(id), n = p ? ins(id) : [], room_ = G.w - (G.nar ? 0 : G.nav || (G.rail ? 60 : 236)) - (G.cap ? 40 : 16), off = S.muted || S.deaf, ptt = S.cfg.audio.mode === 'ptt' && S.pttHeld && !off;
     b.classList.toggle('cmpt', !G.nar && room_ < (v ? 1000 : G.cap ? 660 : 560)); b.classList.toggle('x', !G.nar && !!v && room_ < 700); b.hidden = G.nar && !v;
     const [ln, lc] = meLine(), err = v || S.joining ? link() : '', rtt = A.voice.avgRtt(), sp = S.route === 'speaker';
     const call = v ? `${cb('v-cam', 'cam', S.cam ? 'video' : 'videoOff', 'Камера', S.cam ? 'on' : '', '', S.cam ? 'Выключить камеру' : 'Включить камеру')}${MOBILE ? '' : cb('v-share', 'share', S.share ? 'screenOff' : 'screen', 'Экран', (S.share ? 'on' : '') + ' x3', '', S.share ? 'Остановить показ экрана' : 'Показать экран')}<i class="sp"></i>${cb('vt-wt', '', 'tv', 'Вместе', (S.wt ? 'on' : '') + ' x2', '', 'Смотреть вместе: YouTube или видео из чата')}${cb('vt-sb', '', 'music', 'Звуки', 'x2', '', 'Звуковая панель')}${MOBILE ? '' : cb('vt-rec', '', 'rec', S.rec2 ? 'Идёт запись' : 'Запись', (S.rec2 ? 'rec' : '') + ' x2', '', S.rec2 ? 'Остановить запись и сохранить' : 'Записать разговор в файл')}${cb('v-more', 'pop:more', 'more', 'Ещё', 'mr')}` : '';
@@ -363,7 +370,7 @@ export function createView(A) {
   // Админ задаёт порядок, ширину и высоту; под каждое окно раскладка пересчитывается сама, дыры закрывают соседи
   const pics = () => S.rooms.filter((r) => r.access !== false).flatMap((r) => (r.pics || []).map((p) => ({ ...p, r: r.id }))).sort((a, b) => b.ts - a.ts);
   function defLay() {
-    const r = S.rooms.map((x) => x.id), rest = r.slice(2), n = rest.length + 1 + (pics().length ? 1 : 0), w = n <= 4 ? Math.floor(CN / n) : 3;
+    const r = [...vR(), ...tR()].map((x) => x.id), rest = r.slice(2), n = rest.length + 1 + (pics().length ? 1 : 0), w = n <= 4 ? Math.floor(CN / n) : 3;
     return [r[0] && { k: r[0], w: 7, h: 4 }, r[1] && { k: r[1], w: 5, h: 2 }, { k: 'dm', w: 5, h: r[1] ? 2 : 4 }, { k: 'ev', w: n <= 4 ? CN - w * (n - 1) : 3, h: 2 }, ...rest.map((k) => ({ k, w, h: 2 })), { k: 'pics', w, h: 2 }].filter(Boolean);
   }
   const homeOf = () => (V.edit && V.draft) || (S.info?.home?.lay?.length ? S.info.home : null) || { lay: defLay(), hid: [] };
@@ -423,6 +430,7 @@ export function createView(A) {
       return ['', 'panel', `<header><span class="ic">${ico('users')}</span><h2>Свободны</h2><span class="ct" data-nt>${a.length}</span></header><div class="hl hz${nn ? ' nn' : ''}" style="--c:${c}">${a.slice(0, more ? ft - 1 : ft).map((x) => `<button type="button" class="mp" data-a="who:${x}">${face(x, 32, 1)}<b class="el" data-nt>${esc(uo(x).name)}</b></button>`).join('')}${more ? `<button type="button" class="mp" data-a="panel">${nn ? `<i class="pnn">+${a.length - ft + 1}</i>` : `<b>Ещё ${a.length - ft + 1}</b>`}</button>` : ''}</div>${eo}`];
     }
     const p = S.rooms.find((r) => r.id === k), a = ins(k), L = a.length, un = nb(k), me = S.voiceRoom === k, art = bgOf(p), bg = art ? `<span class="hb_" style="--d:${(art.d ?? 30) / 100}">${bgHtml(art, art.p && w * devicePixelRatio > 900 ? '' : '-s')}</span>` : '', ms = p.access === false ? [] : lastOf(k), lk = p.locked && !p.access;
+    if (!vc(p)) return talkCard(p, k, w, h, { one, two, bx, eo, art, bg, ms, lk, un });
     const jt = me ? 'Вы здесь' : lk ? 'По паролю' : 'Зайти', jn = (sm) => (sm && w < 236 ? `<button type="button" class="ib sm ${me ? '' : L ? 'gi' : 'gq'}" data-a="${me ? 'open' : 'join'}:${k}" title="${jt}" aria-label="${jt}">${ico(me ? 'check' : lk ? 'lock' : 'phone', 17)}</button>` : `<button type="button" class="btn ${sm ? 'sm' : ''} ${me || !L ? '' : 'go'}" data-a="${me ? 'open' : 'join'}:${k}">${jt}</button>`);
     const t = L ? tm(k, 'tm') : '', hd = `${art ? (p.locked ? `<span class="lk">${ico('lock', 15)}</span>` : '') : `<span class="ic">${ico(icoOf(p))}</span>`}<h2 data-nt>${esc(p.name)}</h2>`, cl = (L ? 'live' : '') + (art ? ' pcd' : ''), idle = p.topic ? nt(p.topic) : lk ? 'Вход по паролю' : p.tmp ? 'Временная комната' : 'Никого нет';
     if (one) { const f = Math.floor((w - (w < 236 ? 156 : 232)) / 17); return [cl + ' one', 'open:' + k, `${bg}<header>${hd}${L ? (f > 0 && w >= 236 ? stN(a, f + 1) : `<span class="ct" data-nt>${L}</span>`) : ''}${un}${w < 210 ? '' : jn(1)}</header>${eo}`]; }
@@ -436,6 +444,20 @@ export function createView(A) {
       mid = best[0] < 24 ? `<div class="hf">${stN(a, Math.floor(bx / 24))}</div>` : `<div class="hf${nm_ ? '' : ' nn'}" style="--c:${best[1]};--cw_:${(best[2] / 16).toFixed(3)}rem;--fs:${(best[0] / 16).toFixed(3)}rem">${a.map(big_).join('')}</div>`;
     } else { const n = Math.floor((h - 34 - 30 - 40 - 26) / (30 * T)); mid = `<div class="hm_">${n > 0 && ms.length ? ms.slice(-Math.min(n, 5)).map((m) => msgLine(m)).join('') : ''}</div>`; }
     return [cl + (h > 330 && w > 330 ? ' big' : ''), 'open:' + k, `${bg}<header>${hd}${w > 236 ? t : ''}${un}</header>${mid}<footer>${L && w <= 236 ? `<span class="lm">${t}</span>` : L && ms.length ? msgLine(ms.at(-1)) : `<span class="lm el">${L ? '' : idle}</span>`}${jn(w < 236)}</footer>${eo}`];
+  }
+  // карточка текстовой комнаты: последние слова; обсуждений: свежие темы, каждую можно открыть сразу
+  function talkCard(p, k, w, h, { one, two, bx, eo, art, bg, ms, lk, un }) {
+    const z = G.ts, F = fo(p), l = F && !lk ? T().list(k) : [], tot = F ? T().total(p) : 0, cl = 'tk' + (art ? ' pcd' : ''), hd = `${art ? (p.locked ? `<span class="lk">${ico('lock', 15)}</span>` : '') : w < 200 && p.name.length > 7 ? '' : `<span class="ic">${ico(icoOf(p))}</span>`}<h2 data-nt>${esc(p.name)}</h2>`;
+    const idle = lk ? 'Вход по паролю' : p.topic ? nt(p.topic) : F ? 'Тем пока нет' : 'Пока пусто', lt = F ? l[0] && Math.max(...l.map((t) => t.lastTs || t.ts)) : ms.at(-1)?.ts, sub = F ? (l.length ? `<span class="lm el">${nt((T().newest(k) || l[0]).title)}</span>` : `<span class="lm el">${idle}</span>`) : ms.length ? msgLine(ms.at(-1)) : `<span class="lm el">${idle}</span>`;
+    const add = F && !lk ? (w < 250 ? ib('newtopic:' + k, 'plus', 'Новая тема', 'sm') : btn('newtopic:' + k, 'Новая тема', 'sm', 'plus')) : '';
+    if (one) return [cl + ' one', 'open:' + k, `${bg}<header>${hd}${w > 420 && h > 40 ? `<span class="tx">${sub}</span>` : ''}${un}</header>${eo}`];
+    if (two) return [cl, 'open:' + k, `${bg}<header>${hd}${un}</header><footer>${sub}${w > 236 ? add : ''}</footer>${eo}`];
+    const free = h - 34 - 30 - 40 - 26, big = h > 330 && w > 330;
+    const tc = w > 900 ? 3 : w > 560 ? 2 : 1, mr = 52 * z, tall = free > mr; // высокая карточка: слова целиком и с именем, низкая: одной строкой
+    const mid = F ? `<div class="tl_" style="--c:${tc}">${l.slice(0, tc * Math.max(1, Math.floor((free + 26) / (big ? 50 * z : 42 * z)))).map((t) => { const x = S.unread.has(t.id); return `<button type="button" class="tl1${x ? ' un' : ''}" data-a="open:${t.id}" data-topic="${t.id}">${t.pin ? ico('pin', 14) : x ? '<i class="fr"></i>' : ''}<span class="tx"><b class="el" data-nt>${esc(t.title)}</b><small class="el">${t.last && t.n ? `${nt(t.last.n)}: ${bt(t.last)}` : `${nt(t.by.name)}`}</small></span><span class="rn">${t.n ? `${ico('chat', 13)}${t.n}` : ''}</span></button>`; }).join('')}</div>`
+      : `<div class="hm_">${ms.slice(-Math.max(1, Math.min(4, Math.floor(free / (tall ? mr : 30 * z))))).map((m) => (tall ? `<span class="tkm">${face({ id: m.a, name: m.n, color: m.c }, 28)}<span class="tx"><b class="el" data-nt>${esc(m.n)}</b><span>${bt(m)}</span></span></span>` : msgLine(m))).join('')}</div>`;
+    const ft = F ? `<span class="lm el">${tot ? nTop(tot) : idle}</span>${add}` : `<span class="lm el">${ms.length ? ago(lt) : idle}</span>`;
+    return [cl + (big ? ' big' : ''), 'open:' + k, `${bg}<header>${hd}${un}</header>${(F ? l.length : ms.length) ? mid : '<div class="hm_"></div>'}<footer>${ft}</footer>${eo}`];
   }
   function hello() {
     if (S.voiceRoom) { const r = A.room(S.voiceRoom), n = esc(r?.name || ''); return !r?.dm ? `Вы в комнате «${n}»` : r.group ? `Вы в группе «${n}»` : `На связи ${n}`; }
@@ -493,9 +515,9 @@ export function createView(A) {
 
   // ---------- вид «Остров»: все места живут в чёрном островке сверху ----------
   function isle() {
-    const r = G.p, v = S.voiceRoom, pg = V.page === 'events' ? 'События' : '', un = nbn(sum([...S.rooms, ...S.dms].filter((x) => x.id !== S.sel || V.page)));
+    const r = G.p, v = S.voiceRoom, pg = V.page === 'events' ? 'События' : '', un = nbn(sum([...S.rooms, ...S.dms].filter((x) => (x.id !== S.sel && x.id !== G.tp?.up.id) || V.page)));
     const l = pg ? `<span class="ic">${ico('cal', 17)}</span>` : r?.dm ? face(r.group ? r.with : r.with.id, 32, 1) : `<span class="ic">${ico(r ? icoOf(r) : 'wave', 17)}</span>`;
-    const sub = pg ? '<small class="el">Нажмите, чтобы вернуться к комнатам</small>' : v === r?.id && v ? `<small class="el">${srvPre()}<span data-talk></span></small>` : `<small class="el">${r?.dm ? '' : srvPre()}${!r ? '' : r.dm ? esc(dmLine(r)) : G.n.length ? `${ppl(G.n.length)} в разговоре` : 'Никого нет'}</small>`;
+    const sub = pg ? '<small class="el">Нажмите, чтобы вернуться к комнатам</small>' : v === r?.id && v ? `<small class="el">${srvPre()}<span data-talk></span></small>` : `<small class="el">${r?.dm ? '' : srvPre()}${!r ? '' : r.dm ? esc(dmLine(r)) : G.tp ? nt(r.up.name) : G.fo ? (T().total(r) ? nTop(T().total(r)) : 'Обсуждения') : r.kind ? 'Текстовая комната' : G.n.length ? `${ppl(G.n.length)} в разговоре` : 'Никого нет'}</small>`;
     return `<button type="button" class="isle" data-a="pop:isle" title="Все комнаты и люди" aria-label="Все комнаты и люди">${l}<span class="tx"><b class="el" ${pg ? '' : 'data-nt'}>${esc(pg || r?.name || '')}</b>${sub}</span>${v ? `<span class="ivt"><i></i>${tm(v)}</span>` : ''}${un}${ico('down', 16)}</button>`;
   }
   const clipFrom = (e, a) => { const r = e.getBoundingClientRect(); return `inset(${Math.max(0, a.top - r.top)}px ${Math.max(0, r.right - a.right)}px ${Math.max(0, r.bottom - a.bottom)}px ${Math.max(0, a.left - r.left)}px round 1.4rem)`; };
@@ -509,15 +531,15 @@ export function createView(A) {
   const devs = (kind) => { const l = V.devs?.[kind]; if (!l) return '<p class="sys">Загрузка…</p>'; const c = S.cfg.audio[kind === 'inputs' ? 'inputId' : 'outputId']; return l.map((d, i) => rad(`dev:${kind}:${i}`, d.id === c || (!l.some((x) => x.id === c) && !i), esc(d.label), ' ')).join('') || '<p class="sys">Нет устройств</p>'; };
   const POP = {
     isle: [54, () => {
-      const ir = (r) => { const a = ins(r.id), me = S.voiceRoom === r.id; return `<div class="ir${a.length ? ' live' : ''}" role="button" tabindex="0" data-a="open:${r.id}" data-room="${r.id}" aria-current="${!V.page && S.sel === r.id}"><span class="ic">${ico(icoOf(r), 18)}</span><span class="tx"><b class="el" data-nt>${esc(r.name)}</b><small class="el">${a.length ? nt(names(a)) : lastLine(r.id) || (r.topic ? nt(r.topic) : 'Никого нет')}</small></span>${nb(r.id)}${me ? '<span class="ct">Вы тут</span>' : `<button type="button" class="ib sm ${a.length ? 'gi' : 'gq'}" data-a="join:${r.id}" title="Зайти" aria-label="Зайти">${ico('phone', 17)}</button>`}</div>`; };
-      return `${G.nar ? srvBtn() : ''}<div class="isg"><section><h6>Комнаты${ib('newroom', 'plus', 'Новая комната', 'sm')}</h6><div class="irs">${S.rooms.map(ir).join('')}</div></section><section><h6>Личные${ib('newdm', 'plus', 'Написать человеку или создать группу', 'sm')}</h6><div class="ipl sc">${dms().map((r) => dmRow(r, 34).replace(' data-f="cur"', '')).join('') || '<p class="sys">Здесь будут личные чаты и группы</p>'}</div></section></div><footer>${[['find', 'search', 'Найти'], ['events', 'cal', 'События'], ['srv', 'home', 'Серверы'], ['settings', 'gear', 'Настройки']].map(([a, i, t]) => `<button type="button" data-a="${a}">${ico(i, 19)}<span>${t}</span></button>`).join('')}</footer>`;
+      const ir = (r) => { const a = ins(r.id), me = S.voiceRoom === r.id, v = vc(r); return `<div class="ir${a.length ? ' live' : ''}" role="button" tabindex="0" data-a="open:${r.id}" data-room="${r.id}" aria-current="${!V.page && (S.sel === r.id || G.tp?.up.id === r.id)}"><span class="ic">${ico(icoOf(r), 18)}</span><span class="tx"><b class="el" data-nt>${esc(r.name)}</b><small class="el">${a.length ? nt(names(a)) : !v ? talkLine(r) : lastLine(r.id) || (r.topic ? nt(r.topic) : 'Никого нет')}</small></span>${nb(r.id)}${!v ? '' : me ? '<span class="ct">Вы тут</span>' : `<button type="button" class="ib sm ${a.length ? 'gi' : 'gq'}" data-a="join:${r.id}" title="Зайти" aria-label="Зайти">${ico('phone', 17)}</button>`}</div>`; };
+      return `${G.nar ? srvBtn() : ''}<div class="isg"><section><h6>Комнаты${ib('newroom', 'plus', 'Новая комната', 'sm')}</h6><div class="irs">${vR().map(ir).join('')}</div>${tR().length ? `<h6>Переписка</h6><div class="irs">${tR().map(ir).join('')}</div>` : ''}</section><section><h6>Личные${ib('newdm', 'plus', 'Написать человеку или создать группу', 'sm')}</h6><div class="ipl sc">${dms().map((r) => dmRow(r, 34).replace(' data-f="cur"', '')).join('') || '<p class="sys">Здесь будут личные чаты и группы</p>'}</div></section></div><footer>${[['find', 'search', 'Найти'], ['events', 'cal', 'События'], ['srv', 'home', 'Серверы'], ['settings', 'gear', 'Настройки']].map(([a, i, t]) => `<button type="button" data-a="${a}">${ico(i, 19)}<span>${t}</span></button>`).join('')}</footer>`;
     }],
     mic: [19, () => `<h6>Микрофон</h6>${devs('inputs')}<div class="in2"><div class="lv"><i data-lv></i></div></div><h6>Шумоподавление</h6><div class="in2">${sg('ns', S.cfg.audio.ns, A.NS_OPTS.map(([v, t]) => [v, t]))}</div><hr>${mi('set:voice', 'tune', 'Все настройки звука')}`],
     ear: [19, () => { const v = Math.round((S.cfg.audio.master ?? 1) * 100); return `<h6>Где слушать</h6>${devs('outputs')}<h6>Общая громкость звука <span class="num" data-vv>${v}%</span></h6><div class="in2"><input type="range" min="0" max="100" step="5" value="${v}" data-r="master" style="--p:${v}%" aria-label="Общая громкость звука"></div>${S.voiceRoom ? `<h6>Тише всех <span class="num" data-vq>${A.quietPct()}%</span></h6><div class="in2"><input type="range" min="10" max="100" step="5" value="${A.quietPct()}" data-r="quiet" style="--p:${(A.quietPct() - 10) / .9}%" aria-label="Насколько тише"></div>${mi('quiet', 'quiet', S.quiet ? 'Вернуть громкость' : 'Приглушить всех')}` : ''}<hr>${mi('set:voice', 'tune', 'Все настройки звука')}`; }],
     more: [17, () => `${G.nar || $('#vpanel')?.classList.contains('x') ? mi('quiet', 'quiet', S.quiet ? 'Вернуть громкость' : `Приглушить всех на ${A.quietPct()}%`) : ''}${MOBILE && !zv.phoneShare ? '' : mi('share', 'screen', S.share ? 'Остановить показ экрана' : 'Показать экран')}${mi('film', 'tv', S.wt ? 'Уже смотрите вместе' : 'Смотреть вместе')}${mi('sounds', 'music', 'Звуковая панель')}${MOBILE ? '' : mi('rec', 'rec', S.rec2 ? 'Остановить запись и сохранить' : 'Записать разговор в файл')}${!A.plus.srv() ? '' : A.plus.momOn() ? mi('momsave', 'clock', 'Сохранить момент') + mi('mom', 'x', 'Выключить «Момент»') : mi('mom', 'clock', 'Включить «Момент»')}${MOBILE ? '' : mi('pop:mic', 'mic', 'Микрофон и шум') + mi('pop:ear', 'head', 'Где слушать')}${G.nar && G.here && !G.one && A.canInvite() ? mi('invite', 'userPlus', 'Пригласить в комнату') : ''}`],
     room: [21, () => {
-      const r = G.p; if (!r) return ''; const own = r.dm || A.canManage(r);
-      return `${own && G.ok ? `<h6>${r.dm ? 'Фон чата, его увидят все участники' : 'Вид комнаты, его увидят все'}</h6>${bgBox(r.id)}<hr>` : ''}${G.ok ? mi('search', 'search', 'Поиск по сообщениям') + mi('pins', 'pin', 'Закреплённые сообщения') : ''}${G.isle && !G.nar ? mi('panel', 'users', G.panel ? 'Скрыть людей' : 'Показать людей') : ''}${G.one ? mi('fav', 'star', A.isFav(r.with.id) ? 'Убрать из избранного' : 'В избранное') + mi('group:' + r.with.id, 'userPlus', 'Позвать ещё людей') : ''}${r.group ? mi('grpmenu', 'users', 'Участники и настройки группы') : ''}${!r.dm && A.plus.srv() && G.ok ? mi('gather:' + r.id, 'gamepad', 'Собрать в игру') : ''}${!r.dm && canEdit() ? mi('edit', 'brush', 'Оформить все комнаты') : ''}${r.dm ? '' : mi('roommenu:' + r.id, 'gear', 'Настройки комнаты')}${G.ok ? `<hr><h6>Уведомления</h6><div class="in2">${sg('ntf:' + r.id, A.plus.ntf(r.id), [['all', 'Все'], ['at', 'Упоминания'], ['off', 'Нет']])}</div>` : ''}`;
+      const r = G.p; if (!r) return ''; const own = r.dm || (!G.tp && A.canManage(r));
+      return `${own && G.ok ? `<h6>${r.dm ? 'Фон чата, его увидят все участники' : 'Вид комнаты, его увидят все'}</h6>${bgBox(r.id)}<hr>` : ''}${G.ok ? mi('search', 'search', 'Поиск по сообщениям') + (G.fo ? '' : mi('pins', 'pin', 'Закреплённые сообщения')) : ''}${G.isle && !G.nar ? mi('panel', 'users', G.panel ? 'Скрыть людей' : 'Показать людей') : ''}${G.one ? mi('fav', 'star', A.isFav(r.with.id) ? 'Убрать из избранного' : 'В избранное') + mi('group:' + r.with.id, 'userPlus', 'Позвать ещё людей') : ''}${r.group ? mi('grpmenu', 'users', 'Участники и настройки группы') : ''}${!r.dm && !G.fo && !G.tp && A.plus.srv() && G.ok ? mi('gather:' + r.id, 'gamepad', 'Собрать в игру') : ''}${!r.dm && !G.tp && canEdit() ? mi('edit', 'brush', 'Оформить все комнаты') : ''}${r.dm ? '' : mi('roommenu:' + r.id, 'gear', G.tp ? 'Действия с темой' : 'Настройки комнаты')}${G.ok ? `<hr><h6>Уведомления</h6><div class="in2">${sg('ntf:' + r.id, A.plus.ntf(r.id), G.fo ? [['my', 'Мои темы'], ['all', 'Все темы'], ['at', 'Упоминания'], ['off', 'Нет']] : [['all', 'Все'], ['at', 'Упоминания'], ['off', 'Нет']])}</div>` : ''}`;
     }],
     card: [21, (k) => { const it = lay(k), p = S.rooms.find((r) => r.id === k), can = p && A.canManage(p); return `<h6>${PERS[k] ? PERS[k][0] : 'Название'}</h6>${can ? `<div class="in2"><label class="fld"><input value="${esc(p.name)}" maxlength="40" data-ren="${k}" aria-label="Название комнаты"></label></div>` : ''}<h6>Размер</h6><div class="in2"><div class="szs">${SZ.map(([t, w, h]) => `<button type="button" data-a="sz:${k}:${w}x${h}" aria-pressed="${it.w === w && it.h === h}"><i><u style="width:${w / 12 * 100}%;height:${h * 25}%"></u></i>${t}</button>`).join('')}</div></div>${can && G.ed !== 0 ? `<h6>Цвет и картинка</h6>${bgBox(k)}<h6>Значок</h6><div class="in2"><div class="icn">${ICN.map((i) => `<button type="button" data-a="cic:${k}:${i}" aria-pressed="${icoOf(p) === i}" aria-label="Значок">${ico(i, 19)}</button>`).join('')}</div></div>` : ''}${p ? '' : `<hr>${mi('hide:' + k, 'x', 'Убрать с главного экрана')}`}`; }],
     tpl: [21, () => `<h6>Готовые расстановки</h6><div class="in2"><div class="szs">${Object.entries(TPL).map(([k, [t]]) => `<button type="button" data-a="tpl:${k}"><i class="tp-${k}">${'<u></u>'.repeat(4)}</i>${t}</button>`).join('')}</div></div><hr>${mi('deflay', 'reply', 'Как было с самого начала')}`],
@@ -540,7 +562,7 @@ export function createView(A) {
 
   // ---------- маленькое окошко: только люди и кнопки ----------
   function mini() {
-    const v = S.voiceRoom || S.rooms[0]?.id; if (!v) return put($('#mini'), ''); const n = ins(v), w = G.w - 24, h = G.h - 104, m = Math.max(1, Math.floor((w + 7) / 41) * Math.max(1, Math.floor((h + 7) / 41))), a = n.length > m ? n.slice(0, m - 1) : n, q = a.length + (n.length > m ? 1 : 0), off = S.muted || S.deaf; let f = 0;
+    const v = S.voiceRoom || vr0(); if (!v) return put($('#mini'), ''); const n = ins(v), w = G.w - 24, h = G.h - 104, m = Math.max(1, Math.floor((w + 7) / 41) * Math.max(1, Math.floor((h + 7) / 41))), a = n.length > m ? n.slice(0, m - 1) : n, q = a.length + (n.length > m ? 1 : 0), off = S.muted || S.deaf; let f = 0;
     for (let c = 1; c <= q; c++) { const r = Math.ceil(q / c); f = Math.max(f, Math.min((w - 9 * (c - 1)) / c, (h - 9 * (r - 1)) / r, 76)); }
     put($('#mini'), `<header><b class="el"><span data-nt>${esc(A.room(v)?.name || '')}</span> <small class="num" data-t="${v}">${fmt(secs(v))}</small></b><small class="el" data-talk></small></header><div class="pp" style="--f:${(Math.max(26, Math.floor(f) - 1) / 16).toFixed(3)}rem">${a.map((x) => `<button type="button" data-a="who:${x}" title="${esc(uo(x).name)}" aria-label="${esc(uo(x).name)}">${face(x, 0, 0, 1)}</button>`).join('')}${n.length > a.length ? `<span class="pnn">+${n.length - a.length}</span>` : ''}${n.length ? '' : '<small>Никого нет</small>'}</div><footer>${S.voiceRoom ? ib('mic', off ? 'micOff' : 'mic', off ? 'Включить микрофон' : 'Выключить микрофон', off ? 'off' : '') + ib('deaf', S.deaf ? 'headOff' : 'head', S.deaf ? 'Включить звук' : 'Выключить звук', S.deaf ? 'off' : '') + ib('leave', 'hang', 'Выйти', 'red') : btn('join:' + v, 'Зайти', 'go', 'phone')}</footer>`);
   }
@@ -553,6 +575,7 @@ export function createView(A) {
     const cs = getComputedStyle(B), t = { color: cs.getPropertyValue('--ink').trim(), symbol: look === 'day' ? '#4a5160' : '#b9bec9', height: Math.round(rem() * (ui('view') === 'isle' && !G.nar ? 3.9 : 3)), light: look === 'day' }, k = JSON.stringify(t);
     if (k !== theme) { theme = k; zv.theme?.(t); }
   }
+  const HP = () => ({ put, ico, face, ago, btn, sg, nt, bt, G });
   let was = false;
   function render() {
     if (!S.cfg.audio) return; clearTimeout(soonT); soonT = 0; geom(); const D = B.dataset, set = (k, v) => (v ? (D[k] = v === true ? '' : v) : delete D[k]);
@@ -561,9 +584,9 @@ export function createView(A) {
       set('mini', G.mini); set('rail', G.rail && G.col); set('nar', G.nar ? (G.home ? 'home' : V.page ? 'in' : V.list ? 'list' : 'in') : ''); const st = $('#app').style;
       st.setProperty('--nw', G.nav / 16 + 'rem'); st.setProperty('--mw', (G.nav || (G.rail ? 60 : 236)) / 16 + 'rem'); const cw = V.cw || ui('cw'), sh = V.sh || ui('sh'); st.setProperty('--cw', (cw ? clamp(320, cw, G.cw - 340) : G.mode ? clamp(330, G.cw * .27, 480) : clamp(420, G.cw * .42, 760)) / 16 + 'rem'); if (sh) st.setProperty('--sh', sh + '%'); else st.removeProperty('--sh');
       if (G.mini) return mini();
-      set('view', G.V); set('home', G.home); set('edit', V.edit); set('solo', G.solo); set('col', G.col); set('dm', !V.page && G.p?.dm); set('p', V.page); $('.nav').hidden = !G.col; const sh_ = $('.sheet'); if (!V.page && G.V === 'cards' && G.p && !G.p.dm) sh_.dataset.f = 'c:' + S.sel; else delete sh_.dataset.f;
-      top_(); nav(); dock(); head(); $('#body').hidden = !!V.page; $('#page').hidden = !V.page;
-      panel(); if (G.home) home(); else if (V.page === 'events') events(); // список людей раньше: от него зависит ширина карточек
+      set('view', G.V); set('home', G.home); set('edit', V.edit); set('solo', G.solo); set('col', G.col); set('dm', !V.page && G.p?.dm); set('p', V.page || (G.fo ? 'forum' : '')); $('.nav').hidden = !G.col; const sh_ = $('.sheet'); if (!V.page && G.V === 'cards' && G.p && !G.p.dm) sh_.dataset.f = 'c:' + (G.tp?.up.id || S.sel); else delete sh_.dataset.f;
+      top_(); nav(); dock(); head(); $('#body').hidden = !!V.page || G.fo; $('#page').hidden = !V.page && !G.fo;
+      panel(); if (G.home) home(); else if (V.page === 'events') events(); else if (G.fo) T().page(HP(), G.p); // список людей раньше: от него зависит ширина карточек
       stage(); if (!V.page) wall(); $('#cgrip').hidden = !G.side || G.solo;
       put($('#tabs'), !G.nar ? '' : [['rooms', 'home', 'Комнаты', nbn(sum(S.rooms))], ['dms', 'chat', 'Личные', nbn(sum(S.dms))], ['events', 'cal', 'События', ''], ['set', 'gear', 'Настройки', '']].map(([k, i, t, n]) => `<button type="button" data-a="tab:${k}" aria-current="${(V.page === 'events' ? 'events' : V.dms ? 'dms' : 'rooms') === k}">${ico(i, 22)}<span>${t}</span>${n}</button>`).join(''));
       fit(); say();
@@ -578,7 +601,7 @@ export function createView(A) {
 
   // кто говорит: меняется только класс, волны и подсветку рисует видеокарта. Подписей «Говорит …» нет: они бегали и мешали
   function talkTxt() {
-    for (const e of $$('[data-talk]')) { const id = e.closest('.talk, .hd') ? S.sel : S.voiceRoom || S.rooms[0]?.id, l = ins(id), t = l.length > 1 || !S.voiceRoom ? (l.length ? `${ppl(l.length)} в разговоре` : 'Никого нет') : 'Вы здесь одни'; if (e._t !== t) { e._t = t; e.textContent = t; } }
+    for (const e of $$('[data-talk]')) { const id = e.closest('.talk, .hd') ? S.sel : S.voiceRoom || vr0(), l = ins(id), t = l.length > 1 || !S.voiceRoom ? (l.length ? `${ppl(l.length)} в разговоре` : 'Никого нет') : 'Вы здесь одни'; if (e._t !== t) { e._t = t; e.textContent = t; } }
   }
   function say() { for (const e of $$('[data-w]')) e.classList.toggle('say', S.speaking.has(e.dataset.w)); talkTxt(); }
   setInterval(() => { if (document.hidden) return; for (const e of $$('[data-t]')) { const t = fmt(secs(e.dataset.t)); if (e.textContent !== t) e.textContent = t; } const r = $('[data-rec]'); if (r && S.rec2) r.textContent = fmt(Math.floor((Date.now() - S.rec2.since) / 1000)); }, 1000);
@@ -637,6 +660,7 @@ export function createView(A) {
     const q = fq.trim().toLowerCase(), hit = (t) => !q || String(t || '').toLowerCase().includes(q), g = (t, a) => (a.length ? `<h6>${t}</h6>${a.join('')}` : '');
     const people = A.allPeople().filter((x) => hit(x.u.name)).slice(0, q ? 30 : 6);
     return g('Комнаты', S.rooms.filter((r) => hit(r.name)).map((r) => mi('open:' + r.id, icoOf(r), nt(r.name), ins(r.id).length ? ppl(ins(r.id).length) : '')))
+      + (q ? g('Темы', [...S.topics.values()].filter((t) => hit(t.title)).sort((a, b) => (b.lastTs || b.ts) - (a.lastTs || a.ts)).slice(0, 8).map((t) => mi('open:' + t.id, 'topics', nt(t.title), nt(raw(t.up)?.name || '')))) : '')
       + g('Группы', dms().filter((r) => r.group && hit(r.name)).map((r) => mi('open:' + r.id, 'users', nt(r.name))))
       + g('Люди', people.map(({ u, on, srv }) => `<button type="button" class="mi" data-a="dm:${u.id}:${srv || ''}">${face(u, 28)}<span data-nt>${esc(u.name)}</span><span class="r">${srv ? nt(A.srvTitle(srv)) : on ? 'в сети' : 'не в сети'}</span></button>`))
       + (q.length > 1 ? g('Сообщения', fr.slice(0, 8).map((m) => `<button type="button" class="mi" data-go="${esc(m.room)}" data-mid="${m.id}">${face(m.author, 28)}<span class="el"><small data-nt>${esc(m.author.name)}, ${esc(A.room(m.room)?.name || '')}</small>${m.poll ? `📊 ${nt(m.poll.q)}` : m.text ? nt(U.plain(m.text)) : m.voice ? 'Голосовое сообщение' : nt(m.files?.[0]?.name || '')}</span><span class="r">${ago(m.ts)}</span></button>`)) : '')
@@ -660,7 +684,8 @@ export function createView(A) {
   const el_ = (el, q) => (el?.isConnected ? el : $(q)) || $('#v-more') || B;
   const ACT = {
     async open(k) { V.pop = null; pop(); A.closeModal(); if (!V.page && S.sel === k && !(G.nar && V.list) && A.canUse(A.room(k))) return; await A.selectRoom(k); return 1; },
-    async join(k) { V.pop = null; pop(); await A.selectRoom(k); if (S.sel === k && A.canUse(A.room(k))) A.joinVoice(k); return 1; },
+    async join(k) { V.pop = null; pop(); await A.selectRoom(k); if (S.sel === k && vc(A.room(k)) && A.canUse(A.room(k))) A.joinVoice(k); return 1; },
+    newtopic(id) { V.pop = null; pop(); T().newTopic(id); return 1; }, tsort(k) { T().F.sort = k; }, tall(id) { A.net.send({ t: 'topics', room: id }); return 1; },
     async joinv(k) { await A.selectRoom(k); A.joinVoice(k, { video: true }); return 1; },
     dm(id, srv) { A.closeModal(); V.pop = null; pop(); A.openPerson(id, srv); return 1; },
     leave() { A.leaveVoice(); return 1; }, mic() { A.setMuted(!S.muted); return 1; }, deaf() { A.setDeaf(!S.deaf); return 1; }, quiet() { A.setQuiet(!S.quiet); if (V.pop) pop(); return 1; }, cam() { if (S.cam) A.stopCam(); else A.startCam(); return 1; },
@@ -670,12 +695,12 @@ export function createView(A) {
     async watch(id) { if (S.sel !== S.voiceRoom || V.page) await A.selectRoom(S.voiceRoom); A.openWatch(id); return 1; }, skip(id) { V.skip.add(id); },
     who(id, _, el) { if (isMe({ id })) A.statusMenu(el); else A.userPop(el, id); return 1; },
     find() { findDlg(); return 1; }, search() { V.pop = null; pop(); A.searchDialog(); return 1; }, pins() { V.pop = null; pop(); A.pinsDialog(); return 1; }, pin(id) { A.jumpTo(id); return 1; },
-    fav() { V.pop = null; pop(); const r = A.room(S.sel); if (r?.dm && !r.group) A.toggleFav(r.with); return 1; }, group(id) { V.pop = null; pop(); A.groupDialog(id ? [id] : undefined); return 1; }, grpmenu() { V.pop = null; pop(); A.groupMenu($('#h-more'), A.room(S.sel)); return 1; }, roommenu(id) { V.pop = null; pop(); A.roomMenu($('#h-more'), A.room(id)); return 1; }, invite() { V.pop = null; pop(); A.inviteDialog(A.room(S.sel)?.dm ? undefined : S.sel); return 1; },
+    fav() { V.pop = null; pop(); const r = A.room(S.sel); if (r?.dm && !r.group) A.toggleFav(r.with); return 1; }, group(id) { V.pop = null; pop(); A.groupDialog(id ? [id] : undefined); return 1; }, grpmenu() { V.pop = null; pop(); A.groupMenu($('#h-more'), A.room(S.sel)); return 1; }, roommenu(id) { V.pop = null; pop(); A.roomMenu($('#h-more'), A.room(id)); return 1; }, invite() { V.pop = null; pop(); A.inviteDialog(A.room(S.sel)?.dm ? undefined : G.tp?.up.id || S.sel); return 1; },
     gather(id) { V.pop = null; pop(); A.closeModal(); A.plus.gDialog(id || undefined); return 1; }, ntf(id, v) { A.plus.setNtf(id, v); }, mom() { V.pop = null; pop(); A.plus.momToggle(); return 1; }, momsave() { V.pop = null; pop(); A.plus.momSave(); return 1; },
     newroom() { V.pop = null; pop(); A.newRoomDialog(); return 1; }, newev() { A.eventDialog(); return 1; }, newdm(_, __, el) { A.openMenu(el, [{ label: 'Написать человеку', icon: 'chat', fn: findDlg }, { label: 'Новая группа — чат и звонок на несколько человек', icon: 'userPlus', fn: () => A.groupDialog() }]); return 1; },
     img(id, _, el) { A.openLightbox(id, el.dataset.name || ''); return 1; }, async photo(r, m) { await A.goMsg(r, m); return 1; },
     go(id) { A.net.send({ t: 'event_go', id }); return 1; }, evmenu(id, _, el) { A.eventMenu(el, id); return 1; }, evgo(id) { const e = $('#ev-' + CSS.escape(id)); e?.scrollIntoView({ block: 'center' }); e?.animate([{ background: 'rgb(var(--veil) / .14)' }, {}], 900); return 1; },
-    home() { V.pop = null; V.page = 'home'; V.list = true; V.dms = false; V.edit = false; }, events() { V.pop = null; V.page = V.page === 'events' && !G.nar ? (ui('view') === 'cards' ? 'home' : null) : 'events'; V.list = false; V.edit = false; }, close() { V.edit = false; if (G.nar) V.list = true; V.page = ui('view') === 'cards' ? 'home' : null; }, back() { V.edit = false; V.list = true; V.panel = G.nar ? null : V.panel; V.page = ui('view') === 'cards' && !(G.nar && V.dms) ? 'home' : null; },
+    home() { V.pop = null; V.page = 'home'; V.list = true; V.dms = false; V.edit = false; }, events() { V.pop = null; V.page = V.page === 'events' && !G.nar ? (ui('view') === 'cards' ? 'home' : null) : 'events'; V.list = false; V.edit = false; }, close() { V.edit = false; if (G.nar) V.list = true; V.page = ui('view') === 'cards' ? 'home' : null; }, back() { if (G.tp && !V.page) { A.selectRoom(G.tp.up.id); return 1; } V.edit = false; V.list = true; V.panel = G.nar ? null : V.panel; V.page = ui('view') === 'cards' && !(G.nar && V.dms) ? 'home' : null; },
     dms() { const a = dms(); V.dms = true; if (G.nar) { V.page = null; V.list = true; return; } const t = (V.dml && a.find((r) => r.id === V.dml)) || a.find((r) => unr(r.id)) || a[0]; if (!t) { findDlg(); return 1; } A.selectRoom(t.id); return 1; },
     tab(k) { V.pop = null; V.edit = false; V.panel = null; if (k === 'set') { A.openSettings(); return 1; } if (k === 'events') { V.page = 'events'; V.list = false; return; } V.dms = k === 'dms'; V.list = true; V.page = null; if (G.isle && k === 'dms') { V.pop = ['isle']; } },
     split() { setUi({ split: G.side ? 'top' : 'side' }); }, spl(v) { setUi({ split: v || null }); }, panel() { V.pop = null; V.panel = !G.panel; }, grow() { V.grow = !G.big; S.stageBig = false; }, big() { S.stageBig = !S.stageBig; }, nochat() { V.nochat = !V.nochat; },
@@ -698,7 +723,7 @@ export function createView(A) {
   }
   addEventListener('click', (e) => { const b = e.target.closest?.('[data-a]'); if (!b || b.disabled || e.target.closest('[data-watch], [data-camfs], [data-focus], [data-rs], [data-g]')) return; if (V.edit && b.matches('.hc')) return; e.preventDefault(); run(b.dataset.a, b); });
   addEventListener('contextmenu', (e) => { if (V.edit) return; const r = e.target.closest?.('[data-room]'), ev = e.target.closest?.('[data-evm]'), w = e.target.closest?.('.chip[data-uid], .seat[data-uid], .tile[data-uid]'); if (w && !isMe({ id: w.dataset.uid })) { e.preventDefault(); A.userPop(w, w.dataset.uid); return; } if (r) { e.preventDefault(); const x = A.room(r.dataset.room); V.pop = null; pop(); if (x) A.roomMenu(r, x); } else if (ev) { e.preventDefault(); A.eventMenu(ev, ev.dataset.evm); } });
-  addEventListener('dblclick', (e) => { const g = e.target.closest?.('[data-grip]'); if (g) { V[g.dataset.grip] = null; setUi({ [g.dataset.grip]: null }); render(); return; } const r = e.target.closest?.('.rw[data-room]'); if (r && !e.target.closest('button')) A.joinVoice(r.dataset.room); });
+  addEventListener('dblclick', (e) => { const g = e.target.closest?.('[data-grip]'); if (g) { V[g.dataset.grip] = null; setUi({ [g.dataset.grip]: null }); render(); return; } const r = e.target.closest?.('.rw[data-room]'); if (r && !e.target.closest('button') && vc(raw(r.dataset.room))) A.joinVoice(r.dataset.room); });
   addEventListener('input', (e) => {
     const x = e.target; if (x.id === 'dq') { V.dq = x.value; nav(); }
     if (x.id === 'fq') { fq = x.value; put($('#fr'), results()); askSrv(); }
